@@ -8,6 +8,8 @@ Live sessions for open models. Video, audio and text stream in over one open con
 
 It is early. The connection may still change, and there is no speech out yet.
 
+[Why we build it](MANIFESTO.md)
+
 ## Start
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the right Python by itself. The same two lines work on Windows, a Mac and Linux:
