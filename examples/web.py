@@ -35,8 +35,10 @@ def access(server: str, key: str, model: str) -> dict:
             return json.load(answer)
 
     models = {m["id"]: m["input_modalities"] for m in call("/v1/models")["data"]}
+    if not model and len(models) == 1:
+        [model] = models
     if model not in models:
-        raise ValueError(f"the server has no {model}, only {', '.join(models)}")
+        raise ValueError(f"name one of the server's models: {', '.join(models)}")
     short = call("/v1/realtime/client_secrets", "POST")["value"] if key else None
     return {"server": server, "model": model, "hears": "audio" in models[model], "key": short}
 
@@ -83,7 +85,7 @@ def serve(server: str, key: str, model: str, port: int) -> ThreadingHTTPServer:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--server", default=os.environ.get("OPENPERSIST_SERVER", "ws://127.0.0.1:8080"))
-    p.add_argument("--model", default="qwen3.5-9b")
+    p.add_argument("--model", default="", help="needed if the server has several")
     p.add_argument("--port", type=int, default=8000)
     a = p.parse_args()
     print(f"Open http://localhost:{a.port}")

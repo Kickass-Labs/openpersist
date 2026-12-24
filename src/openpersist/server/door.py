@@ -15,6 +15,7 @@ class Guest:
     name: str = ""  # sessions open only for the guest who began them
     max_sessions: int | None = None  # at once; None leaves it to the service's own limit
     any_page: bool = False  # whether they may connect from any web page
+    max_idle: float | None = None  # seconds that a session can stay open with nothing for the model to do
     stop: str = ""  # why they can't open or go on with a session right now
 
 

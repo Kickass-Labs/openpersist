@@ -168,7 +168,7 @@ def main() -> None:
     p.add_argument("--text", help="something to say in writing at the start")
     p.add_argument("--once", action="store_true", help="stop when the model answers without an action")
     p.add_argument("--server", default="ws://127.0.0.1:8080")
-    p.add_argument("--model", default="gemma-4-e2b")
+    p.add_argument("--model", default="", help="needed if the server has several")
     p.add_argument("--record", metavar="FOLDER", help="save a video of the window there")
     p.add_argument("--headless", action="store_true")
     a = p.parse_args()

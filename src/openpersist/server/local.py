@@ -6,6 +6,7 @@ that and the model. Sessions are saved in one file.
 
 import argparse
 import asyncio
+import ctypes
 import hashlib
 import logging
 import os
@@ -310,6 +311,28 @@ def _size(place: Path) -> int:
     return total
 
 
+def _go_before_others() -> None:
+    """On a busy Windows computer, finding speech would fall far behind the sound: Silero uses four threads there that
+    wait for each other, and has no setting for that. This service needs little time, but at once. The model server
+    that it starts keeps the usual priority."""
+    if sys.platform == "win32":
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x8000)  # above normal; if it fails, all goes on
+
+
+def _in_use(port: int) -> bool:
+    with socket.socket() as s:
+        if os.name == "posix":  # there, a port that was closed a moment ago counts as in use without this
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -349,6 +372,11 @@ async def running(name: str, port: int, home: Path, program: Path | str, origins
 
 
 async def up(a: argparse.Namespace) -> None:
+    if _in_use(a.port):  # said before anything is downloaded
+        raise Problem(
+            f"Port {a.port} is in use, perhaps by another `openpersist up`. Stop that one, or add --port {a.port + 1}."
+        )
+    _go_before_others()
     computer = this_computer()
     chosen = a.model or computer.model()
     name, model = find(chosen)

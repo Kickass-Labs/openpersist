@@ -19,18 +19,14 @@ async def test_the_guide_works_as_written(store, entry, tmp_path):
     openai_way, sdk_way = python_in("start.md")
     [events] = [code for code in python_in("python.md") if code.startswith("async for event")]
     door, key = entry
-    engine = Talker([[SWITCH]], ["It is on."], ["Yes."])
+    engine = Talker([[SWITCH]], ["It is on."], [[SWITCH]], ["It is on."], ["Yes."])
     engine.model = "gemma-4-12b"
     async with serving(engine, store=store, app="", door=door) as url:
         env = os.environ | {
             "OPENPERSIST_SERVER": url.split("/v1/")[0],
             "OPENPERSIST_KEY": key or "none",
         }
-        body = "print((await live.recv()).type)"
-        lines = openai_way.replace("...", body).split("async with")
-        openai_way = lines[0] + "async def main():\n    async with" + lines[1].replace("\n    ", "\n        ")
-        openai_way = "import asyncio\n" + openai_way + "\nasyncio.run(main())\n"
-        assert await run(openai_way, tmp_path, env) == ["session.created"]
+        assert await run(openai_way, tmp_path, env) == ["It is on.", "{'kitchen': True}"]
         assert await run(sdk_way, tmp_path, env) == ["It is on.", "{'kitchen': True}"]
         asks = re.search(r" +print\(await live\.ask\(.*\n +print\(lights\)", sdk_way)[0]
         reading = "        await live.say('Is it on?')\n" + indent(events, "        ").replace(

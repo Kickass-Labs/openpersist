@@ -62,7 +62,7 @@ class LiveSession {
   #onItsWay = ""; // the frame that the server has not confirmed yet
   #arrival;
 
-  constructor({ server = "ws://127.0.0.1:8080", model, key, instructions, tools = [], session = "", pause = 0.5 }) {
+  constructor({ server = "ws://127.0.0.1:8080", model = "", key, instructions, tools = [], session = "", pause = 0.5 }) {
     this.id = session;
     this.model = model;
     this.#options = { server: server.replace(/\/$/, ""), key };
@@ -233,7 +233,7 @@ class LiveSession {
     const { server, key } = this.#options;
     const secret = typeof key === "function" ? await key() : key;
     if (this.#failure) return {};
-    const query = new URLSearchParams({ model: this.model, ...(this.id && { session: this.id }) });
+    const query = new URLSearchParams({ ...(this.model && { model: this.model }), ...(this.id && { session: this.id }) });
     // A page can't set headers here, so the key goes along as a protocol, as in OpenAI's API.
     const socket = new WebSocket(`${server}/v1/realtime?${query}`, ["realtime", ...(secret ? [`openai-insecure-api-key.${secret}`] : [])]);
     let calls;
@@ -249,6 +249,7 @@ class LiveSession {
             if (this.#socket) return this.#take(event);
             if (event.type === "session.created") {
               this.id = event.session.id;
+              this.model = event.session.model;
               calls = event.session.unconfirmed_calls;
               socket.send(JSON.stringify({ type: "session.update", session: this.#settings }));
             } else if (event.type === "error") {

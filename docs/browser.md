@@ -45,6 +45,6 @@ One WebSocket at `/v1/realtime?model=qwen3.5-9b&app=browser`, with JSON events. 
 | `response.done` | The model looked and chose to wait |
 | `error` | Something was wrong with an event, or the model server failed. The session stays open |
 
-The server closes with code 4001 when the session was opened on another connection, and 4003 when the key was revoked or its hours ran out. After any other break, connect again with the session's id.
+The server closes with code 4001 when the session was opened on another connection, 4003 when the key was revoked or its hours ran out, and 4004 when the model had nothing to do for some minutes, if the service has such a limit. The session is saved, so you can open it again when you need it. After any other break, connect again with the session's id.
 
 `input_image_buffer.append` is our own addition. It works like OpenAI's `input_audio_buffer.append`.

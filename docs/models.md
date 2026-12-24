@@ -1,6 +1,6 @@
 # Models
 
-Your app names a model when it connects. To use another one, change that name. Nothing else in your app changes.
+Your app names a model when it connects. To use another one, change that name. Nothing else in your app changes. A server with only one model needs no name.
 
 ```python
 openpersist.connect("gemma-4-12b")

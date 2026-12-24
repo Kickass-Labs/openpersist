@@ -57,7 +57,7 @@ def worth_retrying(e: Exception) -> bool:
 
 @asynccontextmanager
 async def connect(
-    model: str,
+    model: str = "",
     *,
     instructions: str | None = None,
     tools: Iterable[Callable | Tool] = (),
@@ -69,6 +69,7 @@ async def connect(
 ) -> AsyncIterator["LiveSession"]:
     """Opens a session, or picks up an earlier one if you give its id as `session`.
 
+    A server that has only one model needs no `model`, such as `openpersist up`.
     `server` and `key` come from OPENPERSIST_SERVER and OPENPERSIST_KEY if you leave them out. `rate` is the sample
     rate of what you give to `hear`. A `pause` in speech of this many seconds starts an answer; with None, only
     `answer` does.
@@ -218,7 +219,7 @@ class LiveSession:
     async def _stay_connected(self) -> None:
         give_up_at, pause = 0.0, FIRST_PAUSE
         while True:
-            query = {"model": self.model} | ({"session": self.id} if self.id else {})
+            query = {k: v for k, v in (("model", self.model), ("session", self.id)) if v}
             try:
                 async with open_socket(
                     f"{self._server}/v1/realtime?{urlencode(query)}",
@@ -247,7 +248,7 @@ class LiveSession:
 
     async def _receive(self, socket) -> None:
         session = json.loads(await socket.recv())["session"]
-        self.id = session["id"]
+        self.id, self.model = session["id"], session["model"]
         changed = {k: v for k, v in self._settings.items() if k in ("instructions", "tools", "audio")}
         if any(session.get(k) != v for k, v in changed.items()):
             await _send_on(socket, "session.update", session=self._settings)

@@ -9,6 +9,7 @@ pip install git+https://github.com/Kickass-Labs/openpersist
 ```python
 import openpersist
 
+# inside an async function
 async with openpersist.connect(
     "gemma-4-12b", instructions="You run the front desk.", tools=[open_door]
 ) as live:
@@ -20,7 +21,7 @@ New here? Start with the [quick start](start.md), which has a program you can ru
 
 ## Connect
 
-`openpersist.connect(model, ...)` opens a session, and leaving the `async with` closes it.
+`openpersist.connect(model, ...)` opens a session, and leaving the `async with` closes it. It goes inside an `async` function. A server with only one model, such as `openpersist up`, needs no name.
 
 | Setting | Meaning |
 | --- | --- |

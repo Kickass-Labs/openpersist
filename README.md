@@ -23,7 +23,7 @@ Then go on to [build with it](#build-with-it). Does your app already talk to Ope
 
 ## Run it yourself
 
-One command runs everything on your own computer: Windows or Linux with a graphics card, or a Mac with an Apple chip. You need Python 3.11 or newer, and nothing else.
+One command runs everything on your own computer: Windows or Linux with a graphics card, or a Mac with an Apple chip. You need Python 3.11 or newer, and nothing else. The one that comes with Apple's developer tools is 3.9, which is too old.
 
 1. Get the code.
 
@@ -34,10 +34,19 @@ One command runs everything on your own computer: Windows or Linux with a graphi
 
 2. Install it.
 
+   On a Mac or Linux:
+
+   ```
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -e '.[server]'
+   ```
+
+   On Windows, in PowerShell:
+
    ```
    python -m venv .venv
-   .venv\Scripts\Activate.ps1          # Windows, in PowerShell
-   source .venv/bin/activate           # Mac or Linux
+   .venv\Scripts\Activate.ps1
    pip install -e '.[server]'
    ```
 
@@ -51,10 +60,10 @@ One command runs everything on your own computer: Windows or Linux with a graphi
 
    The first start downloads [llama.cpp](https://github.com/ggml-org/llama.cpp) and a model that suits your computer, 4 to 8 GB. It then prints the model's name.
 
-4. In a second window, run the smallest example, in which the model turns up the heating. Activate `.venv` there too, and give the model's name.
+4. In a second window, run the smallest example, in which the model turns up the heating. Go to the same folder there and run the line with `activate` again.
 
    ```
-   python examples/thermostat.py gemma-4-12b
+   python examples/thermostat.py
    ```
 
 | Your computer | Model |

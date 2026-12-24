@@ -148,6 +148,24 @@ async def test_a_new_program_does_not_repeat_a_call_it_knows_nothing_about(store
     assert engine.prompts[1][-1]["content"] == client.UNKNOWN
 
 
+async def test_a_server_with_one_model_needs_no_name(store):
+    async with serving(Talker(["Hello."]), store=store, app="") as url:
+        async with openpersist.connect(server=place(url)) as live:
+            assert await live.ask("Hi") == "Hello."
+            assert live.model == "test"
+        async with openpersist.connect(server=place(url), session=live.id) as again:
+            assert again.id == live.id
+
+
+async def test_a_server_with_several_models_needs_a_name(store):
+    other = Talker()
+    other.model = "other"
+    async with serving(Talker(), other, store=store, app="") as url:
+        with pytest.raises(openpersist.SessionError, match="name a model; this server has test, other"):
+            async with openpersist.connect(server=place(url)):
+                pass
+
+
 async def test_a_refusal_says_why(store):
     async with serving(Talker(), store=store, app="") as url:
         with pytest.raises(openpersist.SessionError, match="unknown model; this server has test"):

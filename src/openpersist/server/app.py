@@ -39,7 +39,7 @@ OFF = (None, "", "0", "false")  # an environment variable that is not used
 PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web pages offer when they connect
 
 # Reasons to close that a client should not answer by connecting again.
-TAKEN_OVER, NOT_ALLOWED = 4001, 4003
+TAKEN_OVER, NOT_ALLOWED, IDLE = 4001, 4003, 4004
 
 # What a session is for: whatever tools the developer brings, or controlling a browser.
 APPS = {"": Conversation, "browser": Session}
@@ -116,8 +116,11 @@ class Service:
             return connection.respond(403, f"{guest.stop}\n")
 
         model, app, session_id = (query.get(name, "") for name in ("model", "app", "session"))
+        if not model and len(self.engines) == 1:
+            [model] = self.engines
         if model not in self.engines:
-            return connection.respond(404, f"unknown model; this server has {', '.join(self.engines)}\n")
+            unknown = "unknown model" if model else "name a model"
+            return connection.respond(404, f"{unknown}; this server has {', '.join(self.engines)}\n")
         if app not in APPS:
             return connection.respond(404, "unknown app; leave it out, or use browser\n")
         if app and not self.engines[model].keeps_to_patterns:
@@ -201,12 +204,14 @@ class Service:
 
     async def _run(self, session, task: asyncio.Task, asked: Asked) -> tuple[int, str]:
         """Waits for the session to end while counting its time. Returns why it should be closed."""
-        counted = time.monotonic()
+        counted = worked = time.monotonic()
 
         async def count() -> None:
-            nonlocal counted
+            nonlocal counted, worked
             now, used = time.monotonic(), session.used
             seconds, counted, session.used = now - counted, now, Usage()
+            if used != Usage():
+                worked = now
             await self.door.used(asked.guest, asked.engine.model, seconds, used)
 
         try:
@@ -217,6 +222,8 @@ class Service:
                     return NOT_ALLOWED, "your key was revoked"
                 if guest.stop:
                     return NOT_ALLOWED, guest.stop
+                if guest.max_idle is not None and counted - worked >= guest.max_idle:
+                    return IDLE, "nothing happened for a while; open the session again to go on"
             if task.cancelled():
                 raise TakenOver
             task.result()

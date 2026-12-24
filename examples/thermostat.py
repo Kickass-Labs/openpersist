@@ -1,6 +1,6 @@
 """The smallest app: a model that can do something in your program.
 
-python examples/thermostat.py             # or name another model at the end, such as gemma-4-12b
+python examples/thermostat.py             # a server with several models needs the name of one at the end
 """
 
 import asyncio
@@ -21,7 +21,7 @@ async def set_temperature(degrees: Annotated[int, "Celsius", {"minimum": 5, "max
 
 async def main() -> None:
     async with openpersist.connect(
-        sys.argv[1] if len(sys.argv) > 1 else "qwen3.5-9b",
+        sys.argv[1] if len(sys.argv) > 1 else "",
         instructions="You look after a room. Answer in one short sentence.",
         tools=[set_temperature],
     ) as live:

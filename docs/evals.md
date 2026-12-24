@@ -45,10 +45,11 @@ A run passes on what the page shows at the end, not on what the model says, and 
 python evals/counting.py ws://127.0.0.1:8080 --model qwen3.5-9b --restart "docker compose restart sessions" --times 3
 ```
 
-`pipes.py` needs no GPU and no real model. It runs a long session through the real service while the network, the service and the model server fail in turn, and says what was lost or repeated, how soon the session went on, and what delay the pipes add. Run it after every change to the service or the Python client.
+`pipes.py` needs no GPU and no real model. It runs a long session through the real service while the network, the service and the model server fail in turn, and says what was lost or repeated, how soon the session went on, and what delay the pipes add. Run it after every change to the service or to one of the clients.
 
 ```
 python evals/pipes.py --minutes 10
+python evals/pipes.py --minutes 10 --web     # the app is a web page in Chromium; needs Playwright
 python evals/pipes.py --minutes 1 --every 0 --bandwidth 0.12 --delay 0.1      # a slow line, without faults
 ```
 

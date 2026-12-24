@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import socket
+import subprocess
 import sys
 import tarfile
 import textwrap
@@ -235,8 +237,36 @@ async def test_a_model_that_cannot_start_says_why(monkeypatch, tmp_path):
             pass
 
 
+def test_a_port_in_use_is_said_before_anything_is_downloaded(monkeypatch, tmp_path):
+    monkeypatch.setattr(local, "llama_server", lambda *a: pytest.fail("it went on"))
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(SystemExit, match=f"Port {port} is in use"):
+            local.main(["--port", str(port), "--folder", str(tmp_path)])
+    assert not local._in_use(port)
+
+
 @pytest.mark.parametrize("typed", [[], ["--help"]])
 def test_the_bare_command_says_how_to_start(typed, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["openpersist", *typed])
     main.main()
     assert "openpersist up" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows needs it")
+def test_the_service_goes_before_other_programs_but_the_model_server_does_not():
+    show = """import ctypes
+kernel = ctypes.WinDLL("kernel32")
+kernel.GetCurrentProcess.restype = ctypes.c_void_p
+kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+print(kernel.GetPriorityClass(kernel.GetCurrentProcess()), flush=True)
+"""
+    first = "from openpersist.server import local\nlocal._go_before_others()\n"
+    child = f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {show!r}])\n"
+    done = subprocess.run(
+        [sys.executable, "-c", first + show + child], capture_output=True, text=True, check=False
+    )
+    above_normal, normal = "32768", "32"
+    assert done.stdout.split() == [above_normal, normal], done.stderr

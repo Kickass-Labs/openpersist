@@ -8,7 +8,7 @@ async with client.realtime.connect(model="gemma-4-12b") as live:
     ...
 ```
 
-Our additions are `input_image_buffer.append`, for video, and `&session=ID`, which picks up a saved session. If the server needs a key, send it as `Authorization: Bearer KEY`. Web pages [do it differently](web.md). `GET /v1/models` lists the models, what each takes, and under `sent_to` the other companies that get what a session on it contains.
+Our additions are `input_image_buffer.append`, for video, and `&session=ID`, which picks up a saved session. A server with only one model takes connections without `model`. If the server needs a key, send it as `Authorization: Bearer KEY`. Web pages [do it differently](web.md). `GET /v1/models` lists the models, what each takes, and under `sent_to` the other companies that get what a session on it contains.
 
 | You send | Meaning |
 | --- | --- |
@@ -36,7 +36,7 @@ Our additions are `input_image_buffer.append`, for video, and `&session=ID`, whi
 | `response.done` | The end of an answer, with everything in `output`, and its tokens in `usage`. `status` is `incomplete` when it hit `max_output_tokens`. An empty one means the model chose to keep watching. It looks again by itself when the screen changes, or after 5 seconds. If you never showed a frame, there is nothing to watch: the model had nothing to add, and no more follows |
 | `error` | Something was wrong with an event, or the model server is away. The session stays open, and an answer that waits for the model server comes once it is back |
 
-The server closes with code 4001 when the session was opened on another connection, and 4003 when the key was revoked or its hours ran out. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
+The server closes with code 4001 when the session was opened on another connection, 4003 when the key was revoked or its hours ran out, and 4004 when the model had nothing to do for some minutes, if the service has such a limit. The session is saved, so you can open it again when you need it. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
 
 ## A whole session
 

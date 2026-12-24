@@ -2,6 +2,7 @@
 going wrong: a bad network, crashes, and a model server that goes away.
 
     python evals/pipes.py --minutes 10
+    python evals/pipes.py --minutes 10 --web     # the app is a web page in Chromium, with web/openpersist.js
 
 Needs no GPU. The model is a stand-in that calls `count` with the next number and always knows what it should have been
 sent, so nothing here depends on how clever a model is.
@@ -24,7 +25,7 @@ import tempfile
 import time
 import wave
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import openpersist
@@ -223,6 +224,100 @@ class Service:
         return 0
 
 
+PAGE = """async ([server, offset, frame, clip]) => {
+    const { connect } = await import("/openpersist.js");
+    const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    const parameters = { type: "object", properties: { number: { type: "integer" } }, required: ["number"] };
+    const run = ({ number }) => counted(number);
+    window.live = await connect({ server, model: "stand-in", tools: [{ name: "count", parameters, run }] });
+    live.on("closed", ({ error }) => ended(error.message));
+    live.watch(() => {
+        const taken = (Date.now() / 1000 + offset).toFixed(6).padStart(20, "0");
+        return `data:image/jpeg;base64,${btoa("\xff\xd8" + taken + "  ")}${frame}`;
+    });
+    const context = new AudioContext();
+    const microphone = context.createMediaStreamDestination();
+    const samples = new Int16Array(bytes(clip).buffer);
+    const buffer = context.createBuffer(1, samples.length, 16000);
+    buffer.copyToChannel(Float32Array.from(samples, (s) => s / 32768), 0);
+    window.speak = () => {
+        const source = new AudioBufferSourceNode(context, { buffer });
+        source.connect(microphone);
+        source.start();
+    };
+    await live.listen(microphone.stream);
+}"""
+
+
+class WebPage:
+    """The same app as a page in Chromium, as far as this file needs it."""
+
+    def __init__(self, count: Callable[[int], Awaitable[int]]):
+        self._count, self._failure = count, None
+
+    async def serve(self) -> str:
+        """The page's origin."""
+
+        async def answer(reader, writer):
+            with suppress(ConnectionError, asyncio.IncompleteReadError):
+                script = (await reader.readuntil(b"\r\n\r\n")).startswith(b"GET /openpersist.js")
+                file = Path(__file__).parents[1] / "web" / "openpersist.js"
+                kind, body = ("javascript", file.read_bytes()) if script else ("html", b"<!doctype html>")
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-type: text/%s\r\ncontent-length: %d\r\n\r\n%s"
+                    % (kind.encode(), len(body), body)
+                )
+                await writer.drain()
+            writer.close()
+
+        self._server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        self._origin = f"http://localhost:{self._server.sockets[0].getsockname()[1]}"
+        return self._origin
+
+    @asynccontextmanager
+    async def open(self, address: str):
+        from playwright.async_api import async_playwright  # only this part needs it
+
+        def ended(why: str) -> None:
+            self._failure = why
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+            self._page = await browser.new_page()
+            await self._page.expose_function("counted", self._count)
+            await self._page.expose_function("ended", ended)
+            await self._page.goto(self._origin)
+            offset = time.perf_counter() - time.time()
+            frame, clip = (base64.b64encode(data).decode() for data in (FRAME, CLIP))
+            await self._page.evaluate(PAGE, [address, offset, frame, clip])
+            yield self
+            await browser.close()
+
+    async def answer(self) -> None:
+        await self._page.evaluate("live.answer()")
+
+    async def say(self, text: str, answer: bool = True) -> None:
+        await self._page.evaluate("([text, answer]) => live.say(text, { answer })", [text, answer])
+
+    async def speak(self) -> None:
+        await self._page.evaluate("speak()")
+        await asyncio.sleep(len(CLIP) / 32_000)
+
+
+@asynccontextmanager
+async def python_app(address: str, count: Callable, picture: Callable):
+    async with openpersist.connect("stand-in", server=address, tools=[count], rate=16_000) as live:
+
+        async def speak() -> None:
+            for i in range(0, len(CLIP), 3200):
+                await live.hear(CLIP[i : i + 3200])
+                await asyncio.sleep(0.1)
+
+        live.speak = speak
+        live.watch(picture)
+        yield live
+
+
 def options() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--minutes", type=float, default=5)
@@ -237,6 +332,7 @@ def options() -> argparse.ArgumentParser:
     p.add_argument(
         "--gpu-bandwidth", type=float, default=0, help="MB per second to the model; 0 for no limit"
     )
+    p.add_argument("--web", action="store_true", help="the app is a web page; needs Playwright with Chromium")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--log", default="/tmp/pipes.log", help="where the service's own log goes")
     return p
@@ -265,6 +361,7 @@ async def main(
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:  # Windows frees a killed one late
         model = model or Model()
+        page = WebPage(count) if a.web else None
         way = Network(await model.serve(), a.gpu_delay, a.gpu_bandwidth * 1e6)
         at = f"http://127.0.0.1:{await way.serve()}"
         port = random.randrange(20_000, 30_000)
@@ -274,6 +371,7 @@ async def main(
                 "ENGINE_URL": at,
                 "MODEL": "stand-in",
                 "HEARS": "1",
+                "ORIGINS": await page.serve() if page else "",
                 "PORT": str(port),
                 "METRICS_PORT": str(port + 10_000),
                 **more_env(folder, at),
@@ -350,9 +448,7 @@ async def main(
                 said += 1
                 await live.say(f"say {said}.", answer=False)
                 if said % 4 == 0:
-                    for i in range(0, len(CLIP), 3200):
-                        await live.hear(CLIP[i : i + 3200])
-                        await asyncio.sleep(0.1)
+                    await live.speak()
 
         async def goes_on(since: int) -> bool:
             with suppress(TimeoutError):
@@ -368,8 +464,7 @@ async def main(
         await asyncio.sleep(2)
         memory = []
         try:
-            async with openpersist.connect("stand-in", server=address, tools=[count], rate=16_000) as live:
-                live.watch(picture)
+            async with page.open(address) if page else python_app(address, count, picture) as live:
                 await live.answer()
                 talking = asyncio.create_task(talk(live))
                 if not await goes_on(0):

@@ -152,6 +152,12 @@ async def test_losing_the_network_and_leaving(store):
         assert "closed by this page" in await page.evaluate("live.say('x').catch((e) => e.message)")
 
 
+async def test_a_page_needs_no_model_name_if_the_server_has_one(store):
+    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url, model=None))
+        assert await page.evaluate("live.model") == "test"
+
+
 async def test_frames_wait_for_each_other_on_a_slow_line(store):
     """The page draws a new picture every time, and the server confirms each one only when it is told to."""
     async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
