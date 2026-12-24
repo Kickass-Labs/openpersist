@@ -1,0 +1,34 @@
+# Only for finding out why a test sometimes never ends on Windows. Goes away before this is merged.
+name: silent
+on:
+  pull_request:
+jobs:
+  silent:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [newest, without the last change]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - if: matrix.code != 'newest'
+        run: git apply -R .github/without.patch
+      - run: pip install -q -e '.[dev]'
+      - run: |
+          hung=0
+          for i in $(seq 100); do
+            timeout 60 python .github/silent.py 0 -v > out.txt 2>&1 || echo "run $i: exit $?"
+            if ! grep -q "Hi\." out.txt; then hung=$((hung+1)); echo "=== run $i"; [ $hung -le 3 ] && tail -c 15000 out.txt; fi
+            [ $i = 1 ] && { echo "=== a first run"; tail -60 out.txt; }
+            [ $hung -ge 6 ] && break
+          done
+          echo "$hung hung in $i runs"

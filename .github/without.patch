@@ -1,0 +1,173 @@
+diff --git a/src/openpersist/client/rtc.py b/src/openpersist/client/rtc.py
+index 014121b..8582b93 100644
+--- a/src/openpersist/client/rtc.py
++++ b/src/openpersist/client/rtc.py
+@@ -23,7 +23,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedError, Inval
+ from websockets.frames import Close
+ from websockets.http11 import Response
+ 
+-from openpersist.ipv6 import name_in_full
++from openpersist.peers import improve
+ from openpersist.pictures import read, smaller, spots
+ 
+ TO_CONNECT = 6  # seconds until a WebSocket is used instead
+@@ -112,7 +112,7 @@ class Line:
+ 
+     async def _offer(self) -> str:
+         await self._peer.setLocalDescription(await self._peer.createOffer())
+-        name_in_full(self._peer)
++        improve(self._peer)
+         return self._peer.localDescription.sdp
+ 
+     async def _set_answer(self, sdp: str) -> None:
+diff --git a/src/openpersist/ipv6.py b/src/openpersist/ipv6.py
+deleted file mode 100644
+index faf071b..0000000
+--- a/src/openpersist/ipv6.py
++++ /dev/null
+@@ -1,26 +0,0 @@
+-"""WebRTC over IPv6 on Windows, where asyncio only sends to addresses in all four parts, and aioice names two."""
+-
+-from aiortc import RTCPeerConnection
+-
+-
+-class _Whole:
+-    def __init__(self, transport):
+-        self._transport = transport
+-
+-    def sendto(self, data, addr=None) -> None:
+-        self._transport.sendto(data, (*addr, 0, 0) if addr and len(addr) == 2 else addr)
+-
+-    def __getattr__(self, name):
+-        return getattr(self._transport, name)
+-
+-
+-def name_in_full(peer: RTCPeerConnection) -> None:
+-    """Once the peer has its own addresses, which it has after `setLocalDescription`."""
+-    transports = {t.sender.transport for t in peer.getTransceivers()}
+-    if peer.sctp:
+-        transports.add(peer.sctp.transport)
+-    for transport in transports:
+-        for protocol in transport.transport.iceGatherer._connection._protocols:
+-            ours = protocol.local_candidate
+-            if ours.type == "host" and ":" in ours.host and not isinstance(protocol.transport, _Whole):
+-                protocol.transport = _Whole(protocol.transport)
+diff --git a/src/openpersist/peers.py b/src/openpersist/peers.py
+new file mode 100644
+index 0000000..15cd015
+--- /dev/null
++++ b/src/openpersist/peers.py
+@@ -0,0 +1,56 @@
++"""What aiortc needs at both ends."""
++
++from aiortc import RTCPeerConnection
++from aiortc.rtcsctptransport import InitChunk
++
++AGAIN = 0.4  # seconds, at first and at least, until an event that nobody confirmed is sent again
++
++
++class _Whole:
++    """asyncio on Windows only sends to IPv6 addresses in all four parts, and aioice names two."""
++
++    def __init__(self, transport):
++        self._transport = transport
++
++    def sendto(self, data, addr=None) -> None:
++        self._transport.sendto(data, (*addr, 0, 0) if addr and len(addr) == 2 else addr)
++
++    def __getattr__(self, name):
++        return getattr(self._transport, name)
++
++
++def improve(peer: RTCPeerConnection) -> None:
++    """Once the peer has its own addresses, which it has after `setLocalDescription`."""
++    if peer.sctp:
++        _hurry(peer.sctp)
++    transports = {t.sender.transport for t in peer.getTransceivers()}
++    if peer.sctp:
++        transports.add(peer.sctp.transport)
++    for transport in transports:
++        for protocol in transport.transport.iceGatherer._connection._protocols:
++            ours = protocol.local_candidate
++            if ours.type == "host" and ":" in ours.host and not isinstance(protocol.transport, _Whole):
++                protocol.transport = _Whole(protocol.transport)
++
++
++def _hurry(events) -> None:
++    """aiortc waits 3 seconds at first and 1 later. With a few packets lost, connecting then takes longer than a client
++    waits for, and an event comes a second late."""
++    events._rto = AGAIN
++    update, send, ask_again = events._update_rto, events._send_chunk, events._t1_expired
++
++    def update_and_stay_quick(trip: float) -> None:
++        update(trip)
++        events._rto = max(AGAIN, events._srtt + 4 * events._rttvar)
++
++    async def send_rightly(chunk, verification_tag: int | None = None) -> None:
++        # Both ends begin. Once aiortc knows the other end's tag, it puts that on its own beginning when it sends it
++        # again, and the other end throws it away, for good if the answers to the first ones got lost.
++        await send(chunk, 0 if isinstance(chunk, InitChunk) else verification_tag)
++
++    def never_give_up() -> None:  # the other end may take longer; if it is gone, the connection below ends
++        events._t1_failures = 0
++        ask_again()
++
++    events._update_rto, events._send_chunk = update_and_stay_quick, send_rightly
++    events._t1_expired = never_give_up
+diff --git a/src/openpersist/server/rtc.py b/src/openpersist/server/rtc.py
+index 86d8445..498e918 100644
+--- a/src/openpersist/server/rtc.py
++++ b/src/openpersist/server/rtc.py
+@@ -27,7 +27,7 @@ from aiortc.rtcrtpreceiver import NackGenerator
+ from aiortc.rtp import RtcpSrPacket
+ from websockets.exceptions import ConnectionClosedError
+ 
+-from openpersist.ipv6 import name_in_full
++from openpersist.peers import improve
+ from openpersist.pictures import jpeg, spots
+ from openpersist.server.udp import Port
+ 
+@@ -162,7 +162,7 @@ class Call:
+                 self._share(transceiver.sender.transport)
+             self._share(self._peer.sctp.transport)
+         await self._peer.setLocalDescription(await self._peer.createAnswer())
+-        name_in_full(self._peer)
++        improve(self._peer)
+         answer = _tuned(self._peer.localDescription.sdp)
+         return _also_at(await _addresses(host), self._port.number, answer) if self._port and host else answer
+ 
+diff --git a/tests/test_client_rtc.py b/tests/test_client_rtc.py
+index 9b8cc36..843a705 100644
+--- a/tests/test_client_rtc.py
++++ b/tests/test_client_rtc.py
+@@ -11,6 +11,7 @@ from asyncio import selector_events
+ 
+ import pytest
+ from aioice import ice
++from aiortc import rtcsctptransport
+ from PIL import Image
+ from service import serving
+ from test_client import place
+@@ -221,6 +222,22 @@ def has_ipv6() -> bool:
+     return True
+ 
+ 
++async def test_it_connects_though_the_first_answers_get_lost(store, monkeypatch):
++    """Both ends begin the data channel, and in aiortc both then wait for each other for good."""
++    send, lost = rtcsctptransport.RTCSctpTransport._send_chunk, []
++
++    async def lose_two(self, chunk, verification_tag=None):
++        if isinstance(chunk, rtcsctptransport.InitAckChunk) and len(lost) < 2:
++            return lost.append(chunk)
++        await send(self, chunk, verification_tag)
++
++    monkeypatch.setattr(rtcsctptransport.RTCSctpTransport, "_send_chunk", lose_two)
++    began = time.perf_counter()
++    async with serving(Talker(["Hi."]), store=store, app="") as url, call(url) as live:
++        assert live.transport == "webrtc" and len(lost) == 2
++        assert time.perf_counter() - began < 3
++
++
+ async def test_a_refusal_says_why(store):
+     async with serving(Talker(), store=store, app="") as url:
+         with pytest.raises(openpersist.SessionError, match="unknown model"):
