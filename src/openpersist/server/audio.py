@@ -1,11 +1,29 @@
 """Finds where someone starts and stops speaking in a stream of 16-bit mono PCM."""
 
 import io
+import os
 import wave
 from array import array
 from collections.abc import Iterator
 
-from pysilero_vad import SileroVoiceActivityDetector
+
+def _silero() -> type:
+    """Loads Silero so that it works in one thread. On Linux it otherwise uses four that wait for each other, and on a
+    busy processor falls far behind the sound. It has no setting for that, only this variable, read while it loads. The
+    variable must not stay, because a model server started from here would work in one thread too."""
+    before = os.environ.get("OMP_THREAD_LIMIT")
+    os.environ["OMP_THREAD_LIMIT"] = "1"
+    try:
+        from pysilero_vad import SileroVoiceActivityDetector
+    finally:
+        if before is None:
+            del os.environ["OMP_THREAD_LIMIT"]
+        else:
+            os.environ["OMP_THREAD_LIMIT"] = before
+    return SileroVoiceActivityDetector
+
+
+SileroVoiceActivityDetector = _silero()
 
 WINDOW_MS = 32  # what Silero looks at in one go
 UNSURE = 0.15  # speech goes on until it is this much less likely than it had to be to begin
@@ -51,12 +69,16 @@ class Ear:
         self._is_speech = DETECTOR(threshold) if silence_ms is not None else None
         self.speaking = False
         self._window = rate * WINDOW_MS // 1000 * 2  # in bytes
+        self._loud = self._quiet = 0  # milliseconds in a row
         self.clear()
 
     def clear(self) -> None:
+        """Forgets the sound so far. Whoever is speaking still is: some apps clear at each "started", and would get
+        another one for the same speech, for ever."""
         self._kept, self._rest = bytearray(), b""
-        self._loud = self._quiet = 0  # milliseconds in a row
-        self.speaking = False
+        self._spoken = 0  # milliseconds of speech in what is kept
+        if not self.speaking:
+            self._loud = 0
 
     @property
     def seconds(self) -> float:
@@ -76,14 +98,16 @@ class Ear:
             self._loud = self._loud + WINDOW_MS if loud else 0
             self._quiet = 0 if loud else self._quiet + WINDOW_MS
             self._kept += window
+            self._spoken += WINDOW_MS if loud and self.speaking else 0
             if not self.speaking:
                 del self._kept[: -self.rate * (self.lead_ms + START_MS) // 1000 * 2]
                 if self._loud >= START_MS:
-                    self.speaking = True
+                    self.speaking, self._spoken = True, self._loud
                     yield "started"
             elif self._quiet >= self.silence_ms or self.seconds >= MAX_SPEECH:
                 self.speaking = False
-                yield "stopped"
+                if self._spoken >= START_MS:  # or it was all cleared, and there is nothing to answer
+                    yield "stopped"
 
     def take(self) -> list[bytes]:
         """Empties the buffer into WAV recordings, each short enough for the model."""

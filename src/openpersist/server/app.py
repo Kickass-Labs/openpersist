@@ -207,7 +207,7 @@ class Service:
             nonlocal counted
             now, used = time.monotonic(), session.used
             seconds, counted, session.used = now - counted, now, Usage()
-            await self.door.used(asked.guest, seconds, used)
+            await self.door.used(asked.guest, asked.engine.model, seconds, used)
 
         try:
             while not (await asyncio.wait({task}, timeout=COUNT_EVERY if self.door.watches else None))[0]:

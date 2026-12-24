@@ -1,4 +1,4 @@
-"""The code in docs/start.md, run as it stands there."""
+"""The code in docs/start.md and the event loop of docs/python.md, run as they stand there."""
 
 import asyncio
 import os
@@ -11,14 +11,13 @@ from textwrap import indent
 from service import serving
 from test_conversation import Talker
 
-GUIDE = Path(__file__).parents[1] / "docs" / "start.md"
+DOCS = Path(__file__).parents[1] / "docs"
 SWITCH = {"name": "switch_light", "arguments": '{"room": "kitchen", "on": true}'}
 
 
 async def test_the_guide_works_as_written(store, entry, tmp_path):
-    openai_way, sdk_way, events = re.findall(
-        r"```python\n(.*?)```", GUIDE.read_text(encoding="utf-8"), re.DOTALL
-    )
+    openai_way, sdk_way = python_in("start.md")
+    [events] = [code for code in python_in("python.md") if code.startswith("async for event")]
     door, key = entry
     engine = Talker([[SWITCH]], ["It is on."], ["Yes."])
     engine.model = "gemma-4-12b"
@@ -38,6 +37,10 @@ async def test_the_guide_works_as_written(store, entry, tmp_path):
             "print()", "return"
         )
         assert await run(sdk_way.replace(asks, reading), tmp_path, env) == ["Yes."]
+
+
+def python_in(page: str) -> list[str]:
+    return re.findall(r"```python\n(.*?)```", (DOCS / page).read_text(encoding="utf-8"), re.DOTALL)
 
 
 async def run(code: str, folder: Path, env: dict) -> list[str]:

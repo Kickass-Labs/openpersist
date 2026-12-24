@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pipes" viewBox="0 36 960 316" role="img" aria-labelledby="pipes-title" font-family="'Host Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title id="pipes-title">Your app streams video, sound and text to openpersist over one open connection. openpersist shows the model what matters now. Words and function calls stream back the same way, and your app carries the calls out.</title>
+<style>
+.pipes { --ink: #111113; --mut: #5e5e68; --edge: #cdcdd3; --fill: #f7f7f8; --hot: #c2320a }
+@media (prefers-color-scheme: dark) { .pipes { --ink: #f3f3f4; --mut: #a0a0a9; --edge: #37373d; --fill: #111113; --hot: #ff7443 } }
+.pipes .box { fill: var(--fill); stroke: var(--edge); stroke-width: 1.5 }
+.pipes .us { stroke: var(--hot); stroke-width: 2 }
+.pipes .name { fill: var(--ink); font-size: 24px; font-weight: 600; letter-spacing: -.02em }
+.pipes text { fill: var(--mut); font-size: 16px }
+.pipes .in { stroke: var(--ink); stroke-width: 2; fill: none }
+.pipes .out { stroke: var(--hot); stroke-width: 2; fill: none }
+.pipes .tip-in { fill: var(--ink) }
+.pipes .tip-out { fill: var(--hot) }
+.pipes .on-in { fill: var(--ink); font-weight: 600 }
+.pipes .on-out { fill: var(--hot); font-weight: 600 }
+</style>
+<rect class="box" x="8" y="48" width="208" height="248" rx="10"/>
+<text class="name" x="112" y="140" text-anchor="middle">Your app</text>
+<text x="112" y="172" text-anchor="middle">or an open source agent</text>
+<text x="112" y="214" text-anchor="middle">Carries out</text>
+<text x="112" y="236" text-anchor="middle">the function calls</text>
+<rect class="box us" x="376" y="48" width="208" height="248" rx="10"/>
+<text class="name" x="480" y="98" text-anchor="middle">openpersist</text>
+<text x="480" y="140" text-anchor="middle">Hears when you stop</text>
+<text x="480" y="172" text-anchor="middle">Picks what to show</text>
+<text x="480" y="204" text-anchor="middle">Checks each call</text>
+<text x="480" y="236" text-anchor="middle">Saves the session</text>
+<text x="480" y="268" text-anchor="middle">Picks up after a break</text>
+<rect class="box" x="744" y="48" width="208" height="248" rx="10"/>
+<text class="name" x="848" y="140" text-anchor="middle">Any open model</text>
+<text x="848" y="172" text-anchor="middle">Gemma, Qwen or yours</text>
+<text x="848" y="214" text-anchor="middle">On your computer</text>
+<text x="848" y="236" text-anchor="middle">or a rented GPU</text>
+<text class="on-in" x="296" y="84" text-anchor="middle">Video</text>
+<path class="in" d="M224 96H358"/><path class="tip-in" d="M370 96l-13-6v12z"/>
+<text class="on-in" x="296" y="126" text-anchor="middle">Sound</text>
+<path class="in" d="M224 138H358"/><path class="tip-in" d="M370 138l-13-6v12z"/>
+<text class="on-in" x="296" y="168" text-anchor="middle">Text</text>
+<path class="in" d="M224 180H358"/><path class="tip-in" d="M370 180l-13-6v12z"/>
+<text class="on-out" x="296" y="218" text-anchor="middle">Words</text>
+<path class="out" d="M234 230H368"/><path class="tip-out" d="M222 230l13-6v12z"/>
+<text class="on-out" x="296" y="260" text-anchor="middle">Function calls</text>
+<path class="out" d="M234 272H368"/><path class="tip-out" d="M222 272l13-6v12z"/>
+<text class="on-in" x="664" y="126" text-anchor="middle">What matters now</text>
+<path class="in" d="M592 138H726"/><path class="tip-in" d="M738 138l-13-6v12z"/>
+<text class="on-out" x="664" y="218" text-anchor="middle">Its answer</text>
+<path class="out" d="M602 230H736"/><path class="tip-out" d="M590 230l13-6v12z"/>
+<text x="296" y="334" text-anchor="middle">One open connection, in OpenAI’s Realtime format</text>
+<text x="664" y="334" text-anchor="middle">Change the model by its name</text>
+</svg>

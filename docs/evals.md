@@ -69,3 +69,7 @@ This sends a new screen with a spoken request every few seconds, for several ses
 ```
 python evals/talking.py ws://127.0.0.1:8080 --model gemma-4-12b --sessions 1,2,4,8
 ```
+
+## Check that other people's agents still connect
+
+This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](../evals/agents/README.md).

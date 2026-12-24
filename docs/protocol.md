@@ -19,14 +19,15 @@ Our additions are `input_image_buffer.append`, for video, and `&session=ID`, whi
 | `conversation.item.delete` with `item_id` | The model no longer sees the item, also after a break. Deleting a call deletes its result. Useful for old pictures, which cost tokens in every answer |
 | `conversation.item.retrieve` with `item_id` | Asks for one item |
 | `response.create` | Asks for an answer: after a text message, or once every call has its result. Send in this order: the results, a frame taken after them, then this. A frame that came before a result can look to the model as if the action changed nothing. Under `response`, `instructions`, `tools`, `tool_choice` and `max_output_tokens` count for this answer only, and `metadata` comes back with it |
-| `response.cancel` | Stops the answer that is being written |
+| `input_audio_buffer.clear` | Forgets the sound so far. If someone is speaking, the rest of what they say still counts |
+| `response.cancel` | Stops the answer that is being written. If there is none, an `error` comes back with the code `response_cancel_not_active`, as at OpenAI |
 
 | You receive | Meaning |
 | --- | --- |
 | `session.created`, `session.updated` | The session with all its settings. `unconfirmed_calls` are calls still waiting for a result after a break: send the results you have |
 | `conversation.item.added` and `.done` | An item is saved: yours, what was said out loud, or the model's. `previous_item_id` is the one before it |
 | `conversation.item.deleted`, `.retrieved` | The answers to those two requests |
-| `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
+| `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. `item_id` is the item that it will be. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
 | `conversation.item.input_audio_transcription.completed` | What was said, in words. It comes before the answer, because the model gets the recording and the words: it types more names right that way. This takes about 0.3 s. Set `transcription` to null for answers that start sooner, from the sound alone. A model that doesn't hear always gets the words, and only those. If a recording can't be written down, `.failed` comes instead |
 | `response.created` | An answer has begun |
 | `response.output_text.delta` and `.done` | The answer, as it is written and complete |
@@ -36,6 +37,30 @@ Our additions are `input_image_buffer.append`, for video, and `&session=ID`, whi
 | `error` | Something was wrong with an event, or the model server is away. The session stays open, and an answer that waits for the model server comes once it is back |
 
 The server closes with code 4001 when the session was opened on another connection, and 4003 when the key was revoked or its hours ran out. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
+
+## A whole session
+
+This is all it takes in any language: a WebSocket and JSON. `>` is what you send, `<` is what comes back. Long parts are cut to `...`, and events that you can ignore are left out.
+
+```text
+connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
+
+< {"type": "session.created", "session": {"id": "4f0c...", ...}}
+> {"type": "session.update", "session": {"type": "realtime", "instructions": "You look after a house.", "tools": [{"type": "function", "name": "switch_light", "description": "Turns the light in a room on or off.", "parameters": {"type": "object", "properties": {"room": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["room", "on"]}}]}}
+< {"type": "session.updated", ...}
+
+> {"type": "input_image_buffer.append", "image": "data:image/jpeg;base64,..."}
+> {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Turn on the kitchen light."}]}}
+> {"type": "response.create"}
+< {"type": "response.function_call_arguments.done", "call_id": "call_1...", "name": "switch_light", "arguments": "{\"room\": \"kitchen\", \"on\": true}", ...}
+< {"type": "response.done", ...}
+
+> {"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": "call_1...", "output": "done"}}
+> {"type": "input_image_buffer.append", "image": "data:image/jpeg;base64,..."}
+> {"type": "response.create"}
+< {"type": "response.output_text.delta", "delta": "The kitchen light is on.", ...}
+< {"type": "response.done", ...}
+```
 
 ## Where we differ from OpenAI
 

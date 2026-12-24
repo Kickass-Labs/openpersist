@@ -1,6 +1,9 @@
 """Finding speech in sound, with real recordings."""
 
+import os
 import random
+import subprocess
+import sys
 import wave
 from array import array
 from pathlib import Path
@@ -54,3 +57,31 @@ def test_the_beginning_is_kept():
             assert 1.9 < len(wav) / 32_000 < 3
             return
     raise AssertionError("it never stopped")
+
+
+def test_clearing_does_not_make_the_same_speech_start_again():
+    ear, speech = Ear(16_000), recording(16_000)
+    at = 16_000 * 2 * 3  # a second into the speech
+    assert heard(ear, speech[:at]) == ["started"]
+    ear.clear()
+    assert heard(ear, speech[at:]) == ["stopped"]
+
+
+def test_nothing_is_left_to_answer_when_everything_that_was_said_was_cleared():
+    ear = Ear(16_000)
+    assert heard(ear, recording(16_000)[: 16_000 * 2 * 3]) == ["started"]
+    ear.clear()
+    assert heard(ear, bytes(16_000 * 2 * 2)) == []
+    assert heard(ear, recording(16_000)) == ["started", "stopped"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="counts threads in /proc")
+def test_finding_speech_takes_one_thread():
+    """Several threads would wait for each other, and fall far behind on a busy processor."""
+    code = """import os
+from openpersist.server.audio import Voice
+Voice()(bytes(1024), 16_000, False)
+print(len(os.listdir("/proc/self/task")), os.environ.get("OMP_THREAD_LIMIT"))"""
+    env = {k: v for k, v in os.environ.items() if k != "OMP_THREAD_LIMIT"}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert done.stdout.split() == ["1", "None"]  # the variable is gone again

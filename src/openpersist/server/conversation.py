@@ -74,6 +74,10 @@ TURNS = {
 KNOWN_TURNS = {"type", "threshold", "prefix_padding_ms", "silence_duration_ms", *TURNS}
 
 
+class TooLate(BadEvent):
+    """There was no answer left to cancel. Apps cancel whenever the user speaks, and tell this error by its code."""
+
+
 class WrongCall(EngineError):
     """The model called a tool in a way that must not reach the developer."""
 
@@ -191,6 +195,7 @@ class Conversation:
         self.options = Options()
         self.used = Usage()  # tokens that are not counted for the customer yet
         self._ear, self._turns = Ear(), TURNS
+        self._speech: str | None = None  # the id that what is being said will have as an item
         self._ears = engine.ears or engine  # what turns recordings into words
         self._writes_down = True  # whether it does; always, if the model itself doesn't hear
         self._unwritten: asyncio.Queue[tuple[str, list[Part]]] = asyncio.Queue()
@@ -237,8 +242,12 @@ class Conversation:
         async with self._saving:
             await self.saved.add(kind, data)
 
-    async def _send_error(self, type: str, message: str, event_id: str | None = None) -> None:
-        await self._send("error", error={"type": type, "message": message, "event_id": event_id})
+    async def _send_error(
+        self, type: str, message: str, event_id: str | None = None, code: str | None = None
+    ) -> None:
+        await self._send(
+            "error", error={"type": type, "code": code, "message": message, "event_id": event_id}
+        )
 
     def _describe(self) -> dict:
         silence = self._ear.silence_ms
@@ -396,6 +405,9 @@ class Conversation:
                     event = {}
                     raise BadEvent("an event must be a JSON object")
                 await self._receive(event)
+            except TooLate as e:
+                code = "response_cancel_not_active"
+                await self._send_error("invalid_request_error", str(e), event.get("event_id"), code)
             except BadEvent as e:
                 await self._send_error("invalid_request_error", str(e), event.get("event_id"))
 
@@ -429,7 +441,7 @@ class Conversation:
                 await self._ask(event.get("response"))
             case "response.cancel":
                 if not self._stop("client_cancelled"):
-                    raise BadEvent("no answer is being written")
+                    raise TooLate("there is no answer to cancel")
             case other:
                 raise BadEvent(f"unsupported event type: {str(other)[:80]}")
 
@@ -528,7 +540,9 @@ class Conversation:
         if self._ear.silence_ms is None and self._ear.seconds > MAX_UNSENT_SECONDS:
             raise BadEvent("too much audio without a commit")
         for what in self._ear.hear(pcm):
-            await self._send(f"input_audio_buffer.speech_{what}")
+            if what == "started" or self._speech is None:
+                self._speech = _id("item")
+            await self._send(f"input_audio_buffer.speech_{what}", item_id=self._speech)
             if what == "started" and self._turns["interrupt_response"]:
                 self._stop("turn_detected")
             if what == "stopped":
@@ -537,7 +551,8 @@ class Conversation:
                     self._want_answer()
 
     async def _commit(self) -> None:
-        id, before = _id("item"), self._last_item()
+        id, before = self._speech or _id("item"), self._last_item()
+        self._speech = None
         parts = [_recording(wav) for wav in self._ear.take()]
         for part in parts:
             for server in {self._ears} | ({self.engine} if self.engine.hears else set()):

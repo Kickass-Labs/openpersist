@@ -37,5 +37,5 @@ class Door:
         """The guest as things are now, or None if their key stopped working."""
         return guest
 
-    async def used(self, guest: Guest, seconds: float, tokens: Usage) -> None:
+    async def used(self, guest: Guest, model: str, seconds: float, tokens: Usage) -> None:
         """What a session took since the last call."""

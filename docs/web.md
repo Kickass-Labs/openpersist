@@ -32,7 +32,7 @@ console.log(await live.ask("Who is there?"));
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer |
 | `answer()`, `stop()` | Ask for an answer now, or stop the one being written |
 | `change(instructions)` | Give it a new job partway through |
-| `on(type, listener)` | Hear every event of [the connection](protocol.md); `closed` means the session can't go on |
+| `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed` means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |
 
 `watch` and `listen` return a function that stops them. The page connects again by itself after a break.

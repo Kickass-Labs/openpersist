@@ -63,7 +63,7 @@ One command runs everything on your own computer: Windows or Linux with a graphi
 | NVIDIA card with 8 GB, or a Mac with 16 GB | `gemma-4-e4b` |
 | Anything smaller, or a card from AMD or Intel | `gemma-4-e2b` |
 
-All three see, hear and call your functions. `openpersist up --model NAME` takes another one, and `openpersist up --help` lists the rest. Nothing is downloaded twice. If you already have a model as a `.gguf` file with its `mmproj` file beside it, give its path to `--model`, and give your own llama.cpp to `--llama-server`. On an RTX 4080 with `gemma-4-12b`, a function call begins about 0.2 seconds after a new picture and a request, and an answer to speech is complete about 0.6 seconds after the pause was noticed (medians of `evals/speed.py`). That takes 10.4 GB of the card's memory. With less than 11 GB free when it starts, it says so and takes a slower way that needs 9 GB. Speed on a Mac has not been measured yet.
+All three see, hear and call your functions. `openpersist up --model NAME` takes another one, and `openpersist up --help` lists the rest. Nothing is downloaded twice. If you already have a model as a `.gguf` file with its `mmproj` file beside it, give its path to `--model`, and give your own llama.cpp to `--llama-server`. On an RTX 4080 with `gemma-4-12b`, a function call begins about 0.2 seconds after a new picture and a request, and an answer to speech is complete about 0.6 seconds after the pause was noticed (medians of `evals/speed.py`). That takes 10.4 GB of the card's memory. With less than 11 GB free when it starts, it says so and takes a slower way that needs 9 GB. On a MacBook with an M2 Pro chip and 16 GB, with `gemma-4-e4b`, a call begins after about 1.1 seconds, and an answer to speech is complete about 1.5 seconds after the pause. Nearly all of the wait for a call is the model reading the new picture.
 
 Everything stays on your computer. Sessions are saved in one file, without pictures or recordings.
 
@@ -123,6 +123,8 @@ python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12
 
 ## How it works
 
+![Your app sends video, sound and text over one open connection. The model's words and function calls come back the same way.](docs/how-it-works.svg)
+
 | Part | Where | What it does |
 | --- | --- | --- |
 | Client | `src/openpersist/client/session.py`, `tools.py` | Stays connected, calls your functions, reports their results |
@@ -133,7 +135,7 @@ python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12
 | Everything on one computer | `src/openpersist/server/local.py` | `openpersist up`: fetches and runs llama.cpp and a model |
 | Door | `src/openpersist/server/door.py` | Who may connect. Everyone on this computer, unless a service built around this one brings its own |
 
-More: [connect your app](docs/start.md), [the connection](docs/protocol.md), [web pages](docs/web.md), [the browser agent](docs/browser.md), [checks with a real model](docs/evals.md).
+[The documentation](docs/README.md) has the rest: a [quick start](docs/start.md), [how it works](docs/how-it-works.md), [open source agents](docs/agents.md), [models](docs/models.md) and [every event](docs/protocol.md).
 
 ## Develop
 

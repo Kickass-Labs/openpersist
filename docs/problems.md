@@ -1,0 +1,44 @@
+# Fix a problem
+
+Look for what you see. Our own client says what is wrong in the last line of the error. OpenAI's package shows the number.
+
+## Connecting
+
+| What you see | What to do |
+| --- | --- |
+| `there is no server at ws://127.0.0.1:8080` | Start one with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
+| `a working key is needed`, or `401` | The key is missing or wrong. Check that `OPENPERSIST_KEY` is set in this window |
+| `a key must not be sent over an open connection` | Use an address that begins with `wss://` |
+| `403` with a key | The key has used up its hours for this month |
+| `this web page may not connect`, or `403` in a browser | [Name the page](web.md#keys) in `ORIGINS`, or with `openpersist up --origin` |
+| `unknown model`, or `404` | The server has no model with that name. The message lists those it has, and so does `GET /v1/models` |
+| `this session belongs to the model ...`, or `409` | Pick a session up with the model it started on |
+| `unknown session` | The id is wrong, or the session was saved on another server or by another customer |
+| `429`, `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
+| Close code `4001` | The same session was opened somewhere else. Only the newest connection counts |
+
+## In a session
+
+| What you see | What to do |
+| --- | --- |
+| `the model is starting or away`, and then nothing for a while | Usually the model is starting, because nobody has used it for some time. This can take a few minutes, and the answer then comes by itself |
+| `needs a type hint` | Give each argument of your function a type, such as `room: str` |
+| The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](models.md#a-model-server-that-already-runs) |
+| Speech gets no answer | The model has to hear: `audio` is under `input_modalities` in `GET /v1/models`. A recording also needs [silence at its end](python.md#let-it-hear-you) |
+| An answer is empty | The model chose to keep watching. It looks again when the picture changes, or after 5 seconds |
+| It acts on an old screen | Send the result of a call first, then a fresh frame, then `response.create`. Our clients do that for you |
+| It forgets something from the beginning | [Long sessions](protocol.md#long-sessions) drop their older half. Put what must always hold in `instructions` |
+
+## `openpersist up`
+
+| What you see | What to do |
+| --- | --- |
+| `Answers will start later than they could` | Other programs use the graphics memory. Close them and start again, or take a smaller model |
+| `No NVIDIA card found` | It also uses cards from AMD and Intel. Without any, answers take very long |
+| `The model could not be started` | The lines below it say why. Most often there is too little memory: try `--model gemma-4-e2b` |
+| `Macs with an Intel chip are too slow` | Use a server somewhere else |
+| `running scripts is disabled`, in PowerShell | Run `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window and try again |
+
+## Still stuck?
+
+[Open an issue](https://github.com/Kickass-Labs/openpersist/issues) with the last lines of the error, your system and the model's name. Leave out your key and anything private from the session.

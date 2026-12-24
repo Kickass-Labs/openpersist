@@ -87,8 +87,8 @@ class LiveSession {
 
   // What you use
 
-  /** Calls `listener` with every event of this type, as docs/protocol.md describes them. "*" is all of them, and
-   * "closed" comes once with an `error` when the session can't go on. */
+  /** Calls `listener` with every event of this type, as docs/protocol.md describes them. "*" is all of them. Our own
+   * are "disconnected" and "connected" around a break, and "closed", once, with an `error` when it can't go on. */
   on(type, listener) {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
     return this;
@@ -213,6 +213,7 @@ class LiveSession {
       const { code, reason } = await this.#connection().catch((e) => ({ code: 0, reason: String((error = e)?.message ?? e) }));
       const wasReady = this.#socket !== null;
       this.#socket = null;
+      if (wasReady && !this.#failure) this.#tell("disconnected", { type: "disconnected" });
       this.#arrived();
       if (this.#failure) return;
       if (error instanceof SessionError) throw error;
@@ -258,6 +259,7 @@ class LiveSession {
               this.#catchUp(calls);
               this.#began = true;
               this.#waiting.splice(0).forEach(({ resolve }) => resolve());
+              this.#tell("connected", { type: "connected" });
             }
           } catch (error) {
             reject(error);

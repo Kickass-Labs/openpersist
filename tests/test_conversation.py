@@ -293,6 +293,37 @@ async def test_nothing_is_written_down_if_the_client_says_so(store):
     assert engine.recordings == 0
 
 
+async def test_a_cancel_that_comes_too_late_has_the_code_that_apps_look_for(store):
+    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "response.cancel")
+        assert (await receive(socket))["error"]["code"] == "response_cancel_not_active"
+
+
+async def test_speech_has_the_id_of_its_item_from_the_start(store):
+    async with serving(Talker(["One."], ["Two."]), store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        spoken = []
+        for _ in range(2):
+            await speak(socket, sound(1) + sound(0.6, loud=False))
+            events = await until(socket, "response.done")
+            named = [e["item_id"] for e in events if e["type"].startswith("input_audio_buffer.")]
+            assert len(named) == 3 and len(set(named)) == 1
+            spoken.append(named[0])
+        assert spoken[0] != spoken[1]
+
+
+async def test_an_app_that_clears_the_sound_whenever_speech_starts_is_told_once_and_answered(store):
+    async with serving(Talker(["Yes."]), store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, sound(0.4))
+        await until(socket, "input_audio_buffer.speech_started")
+        await send(socket, "input_audio_buffer.clear")
+        await speak(socket, sound(1) + sound(0.6, loud=False))
+        events = await until(socket, "response.done")
+        assert "input_audio_buffer.speech_started" not in [e["type"] for e in events]
+
+
 async def test_audio_without_turn_detection_waits_for_commit_and_response_create(store):
     engine = Talker(["Heard."])
     listening = {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None}
