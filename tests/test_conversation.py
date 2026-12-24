@@ -928,3 +928,22 @@ async def test_a_wrong_call_is_asked_for_once_more_and_never_passed_on(store):
         assert events[-1]["response"]["status"] == "failed"
         assert not any(e["type"] == "response.function_call_arguments.done" for e in events)
     assert "was not carried out" not in json.dumps(engine.prompts[2])
+
+
+async def test_a_model_that_is_done_and_says_nothing_is_not_asked_over_and_over(store):
+    """After a press there is no new frame, and that must not count as a change of the screen."""
+    engine = Talker([press("Export")], *[[] for _ in range(50)])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await type_text(socket, "Press Export.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await asyncio.sleep(0.3)
+        assert len(engine.prompts) == 2
+        await show(socket, "two")  # it still looks when something changes
+        await until(socket, "response.done")
+        assert len(engine.prompts) == 3

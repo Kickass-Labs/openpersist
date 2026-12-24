@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.1.0"
+version = "0.1.1"
 dynamic = ["readme"]
 description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
 license = "Apache-2.0"

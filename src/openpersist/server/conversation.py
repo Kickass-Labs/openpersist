@@ -968,7 +968,9 @@ class Conversation:
             await self._keep(answer, actions, status)
             if self._frame in answer.frames:
                 self._frame = None
-        elif self._watching and self._frame not in answer.frames:  # the screen changed while it was thinking
+        elif (
+            self._watching and self._frame and self._frame not in answer.frames
+        ):  # the screen changed while it was thinking
             self._want_answer()
         if answer.text:
             item = _message(
