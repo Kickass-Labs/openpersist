@@ -120,14 +120,14 @@ async def test_an_answer_waits_for_its_own_picture_and_not_for_an_older_one(stor
 
 
 async def test_of_many_frames_only_the_newest_is_read_next(store):
-    engine = Reader(takes=0.5)  # longer than a slow computer needs to send them all
+    engine = Reader(takes=0.5)  # longer than sending them all
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await begin(socket)
         for i in range(20):
             await show(socket, f"{i:04}")
-        await have(lambda: engine.finished >= 2)
+        await have(lambda: engine.starts and frames(engine.starts[-1][0]) == ["0019"])
         await asyncio.sleep(0.2)
-    assert len(engine.starts) <= 3
+    assert len(engine.starts) <= 3  # fewer if they all came before the first was read
     assert frames(engine.starts[-1][0]) == ["0019"]
 
 
