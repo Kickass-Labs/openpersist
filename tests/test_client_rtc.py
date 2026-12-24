@@ -5,11 +5,13 @@ import base64
 import io
 import os
 import socket
+import time
 import wave
 from asyncio import selector_events
 
 import pytest
 from aioice import ice
+from aiortc import rtcsctptransport
 from PIL import Image
 from service import serving
 from test_client import place
@@ -83,6 +85,26 @@ async def test_what_was_said_is_all_there_before_the_answer(store, transport):
         assert seconds(part) == pytest.approx(length, abs=0.12)
 
 
+async def test_lost_sound_is_sent_again(store):
+    engine = Talker(["I heard you."])
+    async with serving(engine, store=store, app="") as url, call(url, rate=RATE, pause=None) as live:
+        transport, once = live._socket._video.transport, set()
+        send, ours = transport._send_rtp, live._socket._peer.getSenders()[0]._ssrc.to_bytes(4)
+
+        async def lose_some(packet):
+            number = int.from_bytes(packet[2:4])
+            if packet[8:12] == ours and number % 5 == 0 and number not in once:
+                return once.add(number)
+            await send(packet)
+
+        transport._send_rtp = lose_some
+        await live.hear(sound(3))
+        assert await live.ask("What did I say?") == "I heard you."
+    assert len(once) > 20
+    [part] = [p for m in engine.prompts[0] for p in m["content"] if p["type"] == "input_audio"]
+    assert seconds(part) == pytest.approx(3, abs=0.12)
+
+
 def seconds(part):
     with wave.open(io.BytesIO(base64.b64decode(part["input_audio"]["data"]))) as file:
         return file.getnframes() / file.getframerate()
@@ -96,6 +118,31 @@ async def test_a_pause_in_speech_starts_an_answer(store):
             async for event in live:
                 if event["type"] == "response.output_text.done":
                     break
+
+
+async def test_a_pause_is_noticed_soon(store):
+    """Sound that waits somewhere on the way makes every answer later."""
+    engine = Talker(*[["Yes."] for _ in range(3)])
+    ended, waited = 0.0, []
+    async with serving(engine, store=store, app="") as url, call(url, rate=RATE, pause=0.5) as live:
+
+        async def notice():
+            async for event in live:
+                if event["type"] == "input_audio_buffer.speech_stopped":
+                    waited.append(time.perf_counter() - ended)
+
+        noticing = asyncio.create_task(notice())
+        due = time.perf_counter()
+        for _ in range(3):
+            for loud in (True, False):
+                for _ in range(50):  # a second, as a microphone gives it
+                    due += 0.02
+                    await asyncio.sleep(max(0, due - time.perf_counter()))
+                    await live.hear(sound(0.02, loud))
+                ended = time.perf_counter() if loud else ended
+        noticing.cancel()
+        assert live.transport == "webrtc"
+    assert len(waited) == 3 and min(waited) < 0.75, waited
 
 
 @pytest.mark.parametrize("when", ["while the function runs", "while the model writes"])
@@ -173,6 +220,22 @@ def has_ipv6() -> bool:
     except OSError:
         return False
     return True
+
+
+async def test_it_connects_though_the_first_answers_get_lost(store, monkeypatch):
+    """Both ends begin the data channel, and in aiortc both then wait for each other for good."""
+    send, lost = rtcsctptransport.RTCSctpTransport._send_chunk, []
+
+    async def lose_two(self, chunk, verification_tag=None):
+        if isinstance(chunk, rtcsctptransport.InitAckChunk) and len(lost) < 2:
+            return lost.append(chunk)
+        await send(self, chunk, verification_tag)
+
+    monkeypatch.setattr(rtcsctptransport.RTCSctpTransport, "_send_chunk", lose_two)
+    began = time.perf_counter()
+    async with serving(Talker(["Hi."]), store=store, app="") as url, call(url) as live:
+        assert live.transport == "webrtc" and len(lost) == 2
+        assert time.perf_counter() - began < 3
 
 
 async def test_a_refusal_says_why(store):

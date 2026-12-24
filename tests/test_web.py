@@ -355,9 +355,10 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
                 }"""
             )
         elif why == "not in this browser":
-            await page.evaluate("delete window.RTCPeerConnection")
+            await page.evaluate("delete window.RTCPeerConnection; delete window.MediaStream")
         await page.evaluate(CONNECT, options(url, transport="webrtc"))
         assert await page.evaluate("live.transport") == "websocket"
+        await page.evaluate("live.watch(document.createElement('canvas')); 0")
         assert await page.evaluate("live.ask('Hi')") == "Hello."
 
 

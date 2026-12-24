@@ -212,7 +212,7 @@ async def test_the_app_can_say_which_tools_to_use_and_how_much_to_write(store):
 
 
 async def test_an_answer_that_is_cut_short_says_so(store):
-    engine = Talker(["Once upon", TooLong("the answer was too long")], ["Go on."])
+    engine = Talker(["Once upon", TooLong("the answer was too long")], [" a time."], ["The end."])
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Tell me a story")
@@ -220,7 +220,10 @@ async def test_an_answer_that_is_cut_short_says_so(store):
         assert (done["status"], done["status_details"]["reason"]) == ("incomplete", "max_output_tokens")
         assert done["output"][0]["status"] == "incomplete"
         await ask(socket)
+        await ask(socket)
     assert engine.prompts[1][-1] == {"role": "assistant", "content": "Once upon"}
+    # The model servers refuse a prompt that ends with two answers.
+    assert [m["role"] for m in engine.prompts[2][-3:]] == ["assistant", "assistant", "user"]
 
 
 async def test_an_earlier_conversation_can_be_loaded(store):
@@ -244,7 +247,8 @@ async def test_an_earlier_conversation_can_be_loaded(store):
     first, again = engine.prompts
     assert [m["role"] for m in first] == ["system", "user", "assistant", "user"]
     assert "Sam" in seen(first[1]) and "I like tea" in seen(first[1]) and first[2]["content"] == "Noted."
-    assert again == [*first, {"role": "assistant", "content": "Tea again?"}]
+    assert again[:-1] == [*first, {"role": "assistant", "content": "Tea again?"}]
+    assert again[-1]["role"] == "user"
 
 
 async def test_a_place_in_the_conversation_that_we_cannot_give_is_named(store):

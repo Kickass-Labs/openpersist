@@ -21,6 +21,7 @@ only has the recording, and starts sooner. A model that doesn't hear gets the wo
 import asyncio
 import base64
 import binascii
+import copy
 import json
 import logging
 import re
@@ -29,10 +30,12 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from operator import is_
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from openpersist.server.ahead import Ahead, Start
 from openpersist.server.audio import LEAD_MS, Ear
 from openpersist.server.engine import (
     MAX_REPLY,
@@ -79,6 +82,17 @@ FINISHED = (
     "(The user has finished speaking, and what they said is complete now. Do what is left of it. If nothing is left, "
     "answer them.)"
 )
+# After what the user asked for. Without it, each look seems to be the first, and asks the model to wait once more.
+LOOKS_AGAIN = (
+    "(You are already waiting, and this is the screen now. If what the user asked for can be done or answered now, "
+    f"do it at once, without explaining. Otherwise call {WAIT}.)"
+)
+# When the app asks for an answer and nothing came since the last one. Without a user's turn at the end, llama.cpp goes on
+# with the model's own sentence, and refuses a prompt that ends with two of them.
+NOTHING_NEW = (
+    f"(Nothing is new since your last answer. If there is nothing more to do or say yet, call {WAIT}.)"
+)
+GO_ON = "(Go on.)"
 MAX_EARLY_TEXT = 200  # letters after which a model that talks instead of calling something is not listened to
 OPTIONS = ("instructions", "output_modalities", "tools", "tool_choice", "max_output_tokens")
 NOT_WRITTEN = "(The user said something here that could not be written down.)"
@@ -149,6 +163,7 @@ class Answer:
     def __init__(self, options: Options, early: bool = False):
         self.id, self.item_id, self.options = _id("resp"), _id("item"), options
         self.early = early  # while someone is still speaking
+        self.again = False  # whether the model chose to wait, and only the screen is new
         self.told = False  # whether the client knows of it
         self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
         self.text, self.calls, self.output = "", [], []
@@ -267,7 +282,9 @@ class Conversation:
         self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
+        self._waits_for: list[Part] = []  # what the user had said when it chose that
         self._changed = asyncio.Event()
+        self._ahead = Ahead(engine, customer, self.id, self._next_start) if engine.ahead else None
 
     async def run(self) -> None:
         self._restore(await self.saved.events())
@@ -275,6 +292,8 @@ class Conversation:
         answering = asyncio.create_task(self._answer_forever())
         receiving = asyncio.create_task(self._receive_forever())
         tasks = {answering, receiving, asyncio.create_task(self._write_down_forever())}
+        if self._ahead:
+            tasks.add(asyncio.create_task(self._ahead.run()))
         try:
             finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in finished:
@@ -459,6 +478,8 @@ class Conversation:
                     event = {}
                     raise BadEvent("an event must be a JSON object")
                 await self._receive(event)
+                if self._ahead and event.get("type") != "input_audio_buffer.append":
+                    self._ahead.look()
             except TooLate as e:
                 code = "response_cancel_not_active"
                 await self._send_error("invalid_request_error", str(e), event.get("event_id"), code)
@@ -745,6 +766,8 @@ class Conversation:
         await self._send_item(item, before)
         if self._writes_down:
             self._unwritten.put_nowait((id, parts, following))
+        if self._ahead:
+            self._ahead.look()
 
     async def _write_down_forever(self) -> None:
         """Keeps in words what was said out loud, because recordings are not saved and names are easier to read."""
@@ -944,11 +967,19 @@ class Conversation:
             if self._due and self._growing and not self._once and not self._has_typed():
                 self._due, self._postponed, self._more, self._last_words = False, True, True, ""
             if self._due:
+                again = self._looks_again()
                 self._due = self._watching = self._more = False
-                await self._answer()
+                await self._answer(again=again)
             elif self._more and self._growing:
                 self._more = self._watching = False
                 await self._answer(early=True)
+            if self._ahead:
+                self._ahead.answered()
+
+    def _looks_again(self) -> bool:
+        """Whether the model chose to wait, and nothing was asked since."""
+        same = len(self._said) == len(self._waits_for) and all(map(is_, self._said, self._waits_for))
+        return self._watching and same and not self._once
 
     def _has_typed(self) -> bool:
         """Whether something in writing is not answered yet. That doesn't wait until someone stops speaking."""
@@ -960,9 +991,10 @@ class Conversation:
             answer.told = True
             await self._send("response.created", response=answer.describe("in_progress"))
 
-    async def _answer(self, early: bool = False) -> None:
+    async def _answer(self, early: bool = False, again: bool = False) -> None:
         """An early answer comes while someone is still speaking. The client only hears of it once it begins a call."""
         answer = self._now = Answer(self._once or self.options, early)
+        answer.again = again
         self._once = None
         if not early:
             await self._begin(answer)
@@ -1005,6 +1037,7 @@ class Conversation:
         self._watching = (
             bool(self._shown) and not actions and (bool(answer.calls) or bool(silent and may_watch))
         )
+        self._waits_for = self._said[: answer.said]
         before = self._last_item()
         if answer.text or actions:
             await self._keep(answer, actions, status)
@@ -1078,12 +1111,17 @@ class Conversation:
         await self._wait_for_picture()
         if answer.early:
             return await self._write_early(answer)
+        if self._ahead:  # the time until the words are there is enough to read a picture
+            self._ahead.look()
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
             await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
         pause, failed, wrong_call = 0, 0, []
         while True:
             try:
-                return await self._stream(answer, self._prompt(answer) + wrong_call)
+                prompt = self._prompt(answer) + wrong_call
+                if self._ahead:
+                    await self._ahead.make_way(prompt)
+                return await self._stream(answer, prompt)
             except WrongCall as e:
                 await self._take_back(answer)
                 if answer.text or wrong_call:
@@ -1133,7 +1171,42 @@ class Conversation:
             if text in ("", self._last_words):
                 raise NotYet("no new words")
             self._heard[id] = self._last_words = text
-        await self._stream(answer, self._prompt(answer))
+        prompt = self._prompt(answer)
+        if self._ahead:
+            await self._ahead.make_way(prompt)
+        await self._stream(answer, prompt)
+
+    def _next_start(self) -> Start | None:
+        """How the next prompt will begin, up to where something is still open. Changes nothing."""
+        if self._calls or self._due or not (self._frame or self._history):
+            return None
+        if self._result_at is not None:  # the picture that shows what a call changed is still on its way
+            return None
+        said = []
+        for part in self._said:
+            unwritten = part["type"] == "input_audio" and not self.engine.hears
+            if any(part is p for p in self._growing) or (unwritten and part.item_id not in self._heard):
+                break
+            said.append(part)
+        # After a call's result the model goes on by itself. Otherwise the user will say something new, and then older
+        # frames go. What that will be stands here as a part of its own, and is cut off below.
+        open_end = _words("")
+        goes_on = not self._said and self._history and self._history[-1]["role"] == "tool"
+        guess = copy.copy(self)
+        guess._history = [
+            message | {"content": list(message["content"])} if message["role"] == "user" else message
+            for message in self._history
+        ]
+        guess._earlier, guess._growing = list(self._earlier), []
+        guess._said = said if goes_on else [*said, open_end]
+        messages = guess._prompt(Answer(self.options))
+        parts = messages[-1]["content"]
+        if isinstance(parts, list):
+            end = next((i for i, part in enumerate(parts) if part is open_end), len(parts))
+            messages[-1] = messages[-1] | {"content": parts[:end]}
+            if not end:
+                messages.pop()
+        return messages, self._tools(Answer(self.options))[0]
 
     def _prompt(self, answer: "Answer") -> list[dict]:
         if (
@@ -1160,11 +1233,23 @@ class Conversation:
         hint = []
         if answer.early or self._finished:
             hint = [_words(STILL_SPEAKING if answer.early else FINISHED)]
+        elif not (answer.said or answer.frames) and self._has_said_all():
+            hint = [_words(NOTHING_NEW if self._may_wait(answer) else GO_ON)]
+        elif answer.again and self._may_wait(answer):
+            hint = [_words(LOOKS_AGAIN)]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             content = answer.frames + self._with_words(self._said[: answer.said]) + hint
             messages.append({"role": "user", "content": content})
         return messages
+
+    def _has_said_all(self) -> bool:
+        """Whether the last thing in the history is an answer of the model, and not one that it should finish."""
+        roles = [message["role"] for message in self._history[-2:]]
+        if roles[-1:] != ["assistant"]:
+            return False
+        last = self._items.get(self._history[-1].item_id, {})
+        return last.get("status") != "incomplete" or roles[0] == "assistant" and len(roles) == 2
 
     def _with_words(self, parts: list[Part]) -> list[dict]:
         """Puts what was written down behind each recording. With both, Gemma 4 12B typed more names right (20 of 30)
@@ -1189,10 +1274,13 @@ class Conversation:
         able = self.engine.calls_tools and answer.options.choice == "auto"
         return able and bool(self._shown or self._turns.get(EARLY))
 
-    async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
+    def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
+        """What the model may call now, and whether it must."""
         tools, must_call = answer.options.usable()
-        if self._may_wait(answer):
-            tools.append(WAIT_TOOL)
+        return tools + [WAIT_TOOL] * self._may_wait(answer), must_call
+
+    async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
+        tools, must_call = self._tools(answer)
         most, calls, unsaid = answer.options.most, [], 0
         started, first = time.monotonic(), True
         async for part in self.engine.stream(

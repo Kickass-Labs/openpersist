@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
+from math import inf
 from pathlib import Path
 
 import httpx
@@ -148,6 +149,9 @@ def find(name: str) -> tuple[str, Model] | None:
     return None
 
 
+BIG = 15  # GB; an NVIDIA card sold with 16 says a little less
+
+
 @dataclass(frozen=True)
 class Computer:
     system: str  # Windows, Darwin or Linux
@@ -160,7 +164,7 @@ class Computer:
     def model(self) -> str:
         """The best model that leaves room for what else is open."""
         # A Mac's memory is for everything that runs, and not only for the model.
-        big, middle = (24, 16) if self.system == "Darwin" else (15, 8)
+        big, middle = (24, 16) if self.system == "Darwin" else (BIG, 8)
         if self.memory >= big:
             return "gemma-4-12b"
         return "gemma-4-e4b" if self.memory >= middle else "gemma-4-e2b"
@@ -302,6 +306,13 @@ def _fast_from(model: Model) -> float:
     """The GB that have to be free for it."""
     own = model.weights.stat().st_size / 1e9 if isinstance(model.weights, Path) else model.download
     return own + ROOM
+
+
+def reads_ahead(computer: Computer, model: Model) -> bool:
+    """Whether reading each picture as it arrives is worth it, if nobody said. It keeps an RTX 4080 busy for a fifth of
+    the time, but a laptop for most of it."""
+    big = computer.system != "Darwin" and bool(computer.gpu) and computer.memory >= BIG
+    return big and computer.free >= _fast_from(model)
 
 
 def command(program: Path | str, model: Model, port: int, free: float) -> list[str]:
@@ -476,14 +487,18 @@ async def running(
     origins: list[str],
     free: float = 0,
     ears: Callable[[], Words | None] | None = None,
+    ahead: bool = False,
 ):
-    """The service with a model in our own llama.cpp, ready to take sessions."""
+    """The service with a model in our own llama.cpp, ready to take sessions. With `ahead`, the model reads new pictures
+    before anyone asks for an answer, which only always helps if llama.cpp keeps everything that it has read."""
     home.mkdir(parents=True, exist_ok=True)
     url = f"http://127.0.0.1:{_free_port()}"
     name, model = find(name)
-    process = ModelProcess(command(program, model, int(url.rsplit(":", 1)[1]), free), url, home)
+    process = ModelProcess(
+        command(program, model, int(url.rsplit(":", 1)[1]), inf if ahead else free), url, home
+    )
     engine = LlamaCpp(url, name)
-    engine.hears, engine.context = bool(model.hears), CONTEXT
+    engine.hears, engine.context, engine.ahead = bool(model.hears), CONTEXT, ahead
     try:
         # The port first: if another one is running already, this says so before a long download.
         async with serving(engine, port, home, origins, ears) as listening:
@@ -628,6 +643,9 @@ async def up(a: argparse.Namespace) -> None:
                 )
             if not engine.hears and a.ears == "none":
                 print("It takes no sound. Leave out --ears to have speech written down for it.", flush=True)
+            engine.ahead = bool(a.ahead) and engine.keeps_prompts
+            if a.ahead and not engine.ahead:
+                print("--ahead does nothing here: it needs llama.cpp or vLLM.", flush=True)
             if downloads := _speech_download(a.ears, a.folder):
                 print(_said(downloads).strip(), flush=True)
             return await _serve(serving(engine, a.port, a.folder, a.origin, ears), a.port, engine.model)
@@ -647,7 +665,10 @@ async def up(a: argparse.Namespace) -> None:
             f" {needed:.0f} would be better. Close other programs and start again to change that.",
             flush=True,
         )
-    await _serve(running(chosen, a.port, a.folder, program, a.origin, computer.free, ears), a.port, name)
+    ahead = reads_ahead(computer, model) if a.ahead is None else a.ahead
+    await _serve(
+        running(chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead), a.port, name
+    )
 
 
 async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
@@ -744,6 +765,12 @@ def main(arguments: list[str]) -> None:
         default=next(iter(EARS)),
         help="what writes down speech for the model: nemotron-3.5 knows 28 languages, fastconformer is lighter and"
         " knows English only. With none, the model hears by itself, if it can",
+    )
+    p.add_argument(
+        "--ahead",
+        action=argparse.BooleanOptionalAction,
+        help="let the model read each new picture at once, so that answers start sooner. Keeps the graphics card"
+        " busier. On if you leave it out and an NVIDIA card with 16 GB or more has room for it",
     )
     p.add_argument(
         "--port", type=int, default=8080, help="where your program connects; 8080 if you leave it out"

@@ -192,6 +192,47 @@ async def test_it_keeps_watching_until_there_is_something_to_do(store):
     assert "once it is ready" in json.dumps(engine.prompts[2])  # still not answered, so still there
     assert json.dumps(engine.prompts[2]).count(IMAGE) == 1  # only the newest
     assert engine.tools[0] == ["press", "keep_watching"]
+    hints = ["already waiting" in json.dumps(prompt) for prompt in engine.prompts]
+    assert hints == [False, True, True]  # or each look would seem to be the first
+
+
+async def test_something_new_that_is_asked_is_not_taken_for_another_look(store):
+    engine = Talker([WAIT], ["Blue."], [WAIT], ["It opened."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await type_text(socket, "Tell me when it opens.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await type_text(socket, "Which colour is it?")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await send(socket, "response.create")  # go on watching
+        await until(socket, "response.done")
+        await show(socket, "two")
+        await until(socket, "response.done")
+    assert ["already waiting" in json.dumps(prompt) for prompt in engine.prompts] == [
+        False,
+        False,
+        False,
+        True,
+    ]
+
+
+async def test_a_prompt_never_ends_with_the_models_own_words(store):
+    engine = Talker(["Hello."], ["Still here."], ["Yes."], ["And I see it."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "hi")
+        for _ in range(3):
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+        await show(socket, "one")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert [prompt[-1]["role"] for prompt in engine.prompts] == ["user"] * 4
+    assert "Go on" in json.dumps(engine.prompts[1][-1])
+    assert "Go on" not in json.dumps(engine.prompts[3])  # said once, and not kept
 
 
 async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
@@ -202,7 +243,9 @@ async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
         await show(socket, "still")
         await send(socket, "response.create")
         await until(socket, "response.output_text.done")
-    assert engine.prompts[0] == engine.prompts[1]
+    first, second = engine.prompts
+    assert second[:-1] == first[:-1]
+    assert second[-1]["content"][: len(first[-1]["content"])] == first[-1]["content"]
 
 
 @pytest.mark.parametrize(

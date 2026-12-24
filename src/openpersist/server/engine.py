@@ -156,6 +156,9 @@ class ModelServer:
     ears: "ModelServer | None" = None  # writes speech down in place of the model itself
     follow = None  # writes speech down while it is being spoken, if it can; see words.py
     context: int | None = None  # tokens that a prompt and its answer can take, if we know
+    ahead = False  # whether it is given frames to read before anyone asks for an answer; see ahead.py
+    keeps_prompts = False  # whether it can do that, and it costs nobody money
+    fewest = 1  # tokens that an answer must at least be allowed to have
     early: Early | None = None  # sends pictures and sound ahead of the request, to a server that keeps them
     company = ""  # who else gets what is sent to this server; empty if it is ours
     marks_data = "data:"  # what each line of a streamed answer begins with
@@ -237,6 +240,30 @@ class ModelServer:
         reply.used = _usage(answer.get("usage"))
         return reply
 
+    def _tools(self, tools: list[dict]) -> list[dict]:
+        # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does.
+        strict = {"strict": True} if self.strict_tools else {}
+        return [{"type": "function", "function": {**tool, **strict}} for tool in tools]
+
+    async def read_ahead(
+        self, messages: list[dict], tools: list[dict], customer: str = "", session: str = ""
+    ) -> None:
+        """Has the server read the start of a prompt, which it then still knows when the whole of it comes."""
+        named = self.early.named(messages, session) if self.early else messages
+        body = self._request(named, None, customer, session) | {"max_tokens": self.fewest}
+        if tools:
+            body["tools"] = self._tools(tools)
+        try:
+            r = await self._http.post(
+                self.path, json=self.written(body), headers=self._headers(session), timeout=self.silence
+            )
+        except httpx.HTTPError as e:
+            raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
+        if r.status_code == 409 and self.early:
+            self.early.forget(session)
+        if r.is_error:
+            raise self.refusal(r.status_code, r.text)
+
     async def stream(
         self,
         messages: list[dict],
@@ -261,9 +288,7 @@ class ModelServer:
             "stream_options": {"include_usage": True},
         }
         if tools:
-            # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does.
-            strict = {"strict": True} if self.strict_tools else {}
-            body["tools"] = [{"type": "function", "function": {**tool, **strict}} for tool in tools]
+            body["tools"] = self._tools(tools)
             if must_call:
                 body["tool_choice"] = "required"
         calls: dict[int, dict] = {}
@@ -352,6 +377,7 @@ class ModelServer:
 
 class VLLM(ModelServer):
     separates_customers = True
+    keeps_prompts = True
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         options = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -363,9 +389,73 @@ class VLLM(ModelServer):
 
 
 class LlamaCpp(ModelServer):
+    keeps_prompts = True
+    fewest = 0
+    _marker: str | None = None  # what stands for a picture or sound in a prompt that is given as text
+
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
         return {"chat_template_kwargs": {"enable_thinking": False}, **held}
+
+    async def read_ahead(
+        self, messages: list[dict], tools: list[dict], customer: str = "", session: str = ""
+    ) -> None:
+        """Ends right where the messages end, without what the chat template writes behind them.
+
+        Some models, such as Qwen3.5, can't forget the last few words again, and would read the picture a second time.
+        """
+        body = self._request(messages, None, customer, session)
+        if tools:
+            body["tools"] = self._tools(tools)
+        try:
+            if self._marker is None:
+                props = await self._http.get("/props", timeout=self.silence)
+                self._marker = props.json().get("media_marker", "") if props.is_success else ""
+            prompt = ""
+            if self._marker:
+                r = await self._http.post("/apply-template", json=body, timeout=self.silence)
+                prompt = _until_the_end(r.json()["prompt"], messages) if r.is_success else ""
+            if not prompt:
+                return await super().read_ahead(messages, tools, customer, session)
+            given = {
+                "prompt_string": MARKER.sub(self._marker, prompt),
+                "multimodal_data": [data for message in messages for data in _media(message)],
+            }
+            body = {"prompt": given, "n_predict": 0, "cache_prompt": True}
+            r = await self._http.post("/completion", json=body, timeout=self.silence)
+        except httpx.HTTPError as e:
+            raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
+        if r.is_error:
+            raise self.refusal(r.status_code, r.text)
+
+
+MARKER = re.compile(r"<__media_\w+__>")  # llama.cpp makes a new one for each prompt that it writes
+
+
+def _media(message: dict) -> list[str]:
+    parts = message.get("content")
+    if not isinstance(parts, list):
+        return []
+    return [
+        part["image_url"]["url"].partition(",")[2]
+        if part["type"] == "image_url"
+        else part["input_audio"]["data"]
+        for part in parts
+        if part["type"] != "text"
+    ]
+
+
+def _until_the_end(prompt: str, messages: list[dict]) -> str:
+    """The prompt as far as the last thing that the messages say. Empty if that can't be found."""
+    if len(MARKER.findall(prompt)) != sum(len(_media(message)) for message in messages):
+        return ""
+    last = messages[-1].get("content")
+    if isinstance(last, list):
+        if last and last[-1]["type"] != "text":
+            return prompt[: max((m.end() for m in MARKER.finditer(prompt)), default=0)]
+        last = last[-1]["text"] if last else ""
+    at = prompt.rfind(last.strip()) if last and last.strip() else -1
+    return prompt[: at + len(last.strip())] if at >= 0 else ""
 
 
 class OpenAIFormat(ModelServer):

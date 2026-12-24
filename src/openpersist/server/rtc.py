@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import socket
+import time
 from dataclasses import dataclass
 from fractions import Fraction
 from ipaddress import ip_address
@@ -19,19 +20,22 @@ from ipaddress import ip_address
 import av
 from aioice.candidate import candidate_foundation as host_foundation
 from aiortc import RTCConfiguration, RTCIceCandidate, RTCIceServer, RTCPeerConnection, RTCSessionDescription
+from aiortc.jitterbuffer import JitterBuffer
 from aiortc.mediastreams import MediaStreamError
 from aiortc.rate import BandwidthUsage
+from aiortc.rtcrtpreceiver import NackGenerator
 from aiortc.rtp import RtcpSrPacket
 from websockets.exceptions import ConnectionClosedError
 
-from openpersist.ipv6 import name_in_full
+from openpersist.peers import improve
 from openpersist.pictures import jpeg, spots
 from openpersist.server.udp import Port
 
 log = logging.getLogger(__name__)
 
 RATE = 24_000  # what a session expects unless it is told otherwise
-SOUND_MS = 100  # of sound in one event
+SOUND_WAITS = 32  # packets of 20 ms that may wait for a lost one; a power of 2
+SOUND_MS = 40  # of sound in one event
 LOOK_EVERY = 0.5  # seconds between looks at the video
 SETTLES = (
     1  # second without a change until the picture is shown once more, because video sharpens after a change
@@ -158,7 +162,7 @@ class Call:
                 self._share(transceiver.sender.transport)
             self._share(self._peer.sctp.transport)
         await self._peer.setLocalDescription(await self._peer.createAnswer())
-        name_in_full(self._peer)
+        improve(self._peer)
         answer = _tuned(self._peer.localDescription.sdp)
         return _also_at(await _addresses(host), self._port.number, answer) if self._port and host else answer
 
@@ -270,9 +274,29 @@ class Call:
         self._tasks.append(
             asyncio.create_task(self._hear(track) if track.kind == "audio" else self._watch(track))
         )
+        if track.kind == "audio":
+            # aiortc keeps 60 ms back for an even flow. Nobody listens to it here, and it is in order without that.
+            receiver = next(r for r in self._peer.getReceivers() if r.track is track)
+            receiver._RTCRtpReceiver__jitter_buffer = JitterBuffer(SOUND_WAITS)
+            # Nor does it ask for lost sound again, and then words are missing.
+            receiver._RTCRtpReceiver__nack_generator = lost = NackGenerator()
+            self._tasks.append(asyncio.create_task(self._ask_for_sound(receiver, lost)))
         if track.kind == "video":
             self._listen_for_reports()
             self._tasks.append(asyncio.create_task(self._look_often()))
+
+    async def _ask_for_sound(self, receiver, lost: NackGenerator) -> None:
+        """What was asked for may get lost too."""
+        while True:
+            await asyncio.sleep(ASK_AGAIN / 4)
+            now = time.monotonic()
+            for number, since in list(lost.missing.items()):
+                if now - since > SOUND_WAITS * 0.02:
+                    del lost.missing[number]  # nobody waits for it any more
+            if lost.missing and now - lost.last_request >= ASK_AGAIN:
+                lost.last_request = now
+                source = next(iter(receiver._RTCRtpReceiver__remote_streams), None)
+                await receiver._send_rtcp_nack(source, sorted(lost.missing))
 
     async def _hear(self, track) -> None:
         to_mono, kept = av.AudioResampler("s16", "mono", RATE), self._rest
@@ -465,6 +489,10 @@ def _tuned(answer: str) -> str:
         if line.startswith("a=rtpmap:") and "VP8/" in line:
             codec = line.removeprefix("a=rtpmap:").split()[0]
             lines.append(f"a=fmtp:{codec} x-google-start-bitrate={START_KBITS}\r\n")
+        if (
+            line.startswith("a=rtpmap:") and "opus/" in line
+        ):  # without this, browsers don't keep sound to send it again
+            lines.append(f"a=rtcp-fb:{line.removeprefix('a=rtpmap:').split()[0]} nack\r\n")
     return "".join(lines)
 
 
