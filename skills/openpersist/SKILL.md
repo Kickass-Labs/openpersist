@@ -90,6 +90,8 @@ Inside the session:
 - **Always set `instructions`:** the model's job, and how to answer. Without them it may only repeat what it hears.
 - **Every function needs a docstring and a type for each argument.** The model sees nothing else of it. Return a short text that says what happened, because that is all the model learns.
 - **Put checks in the function.** The model only asks. Before anything that can't be undone, ask the person there. The function may wait for the answer.
+- **Give the person a way to ask** for whatever the model must not start by itself: `live.listen()`, or `live.say(text)` with what they type.
+- **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Its instructions say to stay silent until something happens. A function that must not run twice for one event, such as ringing a phone, refuses for a while after it ran.
 - **Don't write what the client does already:** connecting again, sending results back, taking a fresh picture after a call.
 - **There is no speech out.** Take out code that plays the model's voice, or add a text-to-speech of your own.
 - **Leave out the model's name** to get the server's first one. If the app listens, that one has to hear: look for `audio` under `input_modalities` in `GET /v1/models`, and otherwise name one that does.
@@ -105,7 +107,7 @@ curl -s http://127.0.0.1:8080/v1/models     # a server that already runs here
 openpersist models                          # models that this computer has or can run
 ```
 
-If there is none, ask the developer which one they want:
+A sandbox without network access can hide a server that runs. If there is none, ask the developer which one they want:
 
 - **This computer:** `openpersist up`. It needs a graphics card or a Mac with an Apple chip, and its first start downloads 4 to 8 GB, so ask before you run it.
 - **A model that runs elsewhere:** `openpersist up --at https://gpu.example.com`, with its key in `ENGINE_KEY`.

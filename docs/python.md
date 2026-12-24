@@ -100,10 +100,12 @@ await live.say("Watch the door. Tell me when someone comes, and stay silent unti
 async for event in live:
     if event["type"] == "response.output_text.done":
         print(event["text"])
-        await live.say("Go on watching.")
+        await live.answer()  # go on watching
 ```
 
-Once it has said something, it has done what you asked. So ask again, as the last line does.
+Once it has said something, it stops watching. `live.answer()` lets it go on. Don't use `say` there: the model replies to each one, and never goes quiet.
+
+A real camera is never quite still, so the model may act more than once for the same visitor. Let your function refuse, for example if the phone rang less than a minute ago.
 
 ## Let it hear you
 
