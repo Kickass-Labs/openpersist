@@ -74,7 +74,7 @@ press = openpersist.Tool(
 )
 ```
 
-The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them as long as it takes: an ordinary one can use `input()`.
+The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them. [Read what they type](#read-what-someone-types) without `input()`, which holds up Ctrl+C.
 
 ## Show it something
 
@@ -98,16 +98,18 @@ Tell it what to watch for. It then looks at each change and stays silent until t
 
 ```python
 live.watch(camera)
-await live.say("Watch the door. Tell me when someone comes, and stay silent until then.")
+await live.say("Watch the door. Tell me each time someone comes, and stay silent in between.")
 async for event in live:
     if event["type"] == "response.output_text.done":
         print(event["text"])
         await live.answer()  # go on watching
 ```
 
+Say "each time". With "when someone comes", it may report only the first one.
+
 Once it has said something, it stops watching. `live.answer()` lets it go on. Don't use `say` there: the model replies to each one, and never goes quiet.
 
-A real camera is never quite still, so the model may act more than once for the same visitor. Let your function refuse, for example if the phone rang less than a minute ago.
+A real camera is never quite still, so the model may act more than once for the same visitor. Give it a second function for when the visitor has left, and let the first one refuse until that was called or some minutes have passed. A fixed pause alone also hides the next visitor.
 
 ## Over WebRTC
 
@@ -136,6 +138,28 @@ For sound from somewhere else, such as a phone call, send it yourself: `await li
 | `await live.change(instructions)` | Gives it a new job partway through |
 
 `ask` and `say` also take pictures: `await live.ask("What is this?", photo)`.
+
+### Read what someone types
+
+```python
+import asyncio
+import sys
+import threading
+
+
+def typed() -> asyncio.Queue:
+    """The lines typed into the terminal, while the program goes on."""
+    loop, lines = asyncio.get_running_loop(), asyncio.Queue()
+
+    def read():
+        for line in sys.stdin:
+            loop.call_soon_threadsafe(lines.put_nowait, line.strip())
+
+    threading.Thread(target=read, daemon=True).start()
+    return lines
+```
+
+`await live.say(await lines.get())` passes a line on. Do it in a task of its own, beside the one that follows the events. With `input()` or `asyncio.to_thread`, the program would wait for one more line before Ctrl+C ends it.
 
 ## Follow what happens
 

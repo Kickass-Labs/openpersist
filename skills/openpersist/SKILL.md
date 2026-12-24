@@ -91,8 +91,8 @@ Inside the session:
 - **Always set `instructions`:** the model's job, and how to answer. Without them it may only repeat what it hears.
 - **Every function needs a docstring and a type for each argument.** The model sees nothing else of it. Return a short text that says what happened, because that is all the model learns.
 - **Put checks in the function.** The model only asks. Before anything that can't be undone, ask the person there. The function may wait for the answer.
-- **Give the person a way to ask** for whatever the model must not start by itself: `live.listen()`, or `live.say(text)` with what they type.
-- **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Its instructions say to stay silent until something happens. A function that must not run twice for one event, such as ringing a phone, refuses for a while after it ran.
+- **Give the person a way to ask** for whatever the model must not start by itself: `live.listen()`, or `live.say(text)` with what they type. Read that as in `python`, under "Read what someone types": `input()` holds up Ctrl+C.
+- **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Tell it to act "each time" something happens and to stay silent in between: with "when", it may act only once. If a function must not run twice for one event, such as ringing a phone, add another for the end of the event, and let the first refuse until then.
 - **Don't write what the client does already:** connecting again, sending results back, taking a fresh picture after a call.
 - **There is no speech out.** Take out code that plays the model's voice, or add a text-to-speech of your own.
 - **Leave out the model's name** to get the server's first one. If the app listens, that one has to hear: look for `audio` under `input_modalities` in `GET /v1/models`, and otherwise name one that does.

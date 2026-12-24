@@ -4,6 +4,9 @@ import asyncio
 import itertools
 import os
 import re
+import signal
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from textwrap import indent
@@ -74,6 +77,42 @@ async def test_it_speaks_up_by_itself_as_in_the_guide(store, capsys):
                 said += capsys.readouterr().out
         task.cancel()
     assert said == "Someone is at the door.\nThey have left.\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a Unix terminal")
+def test_typed_lines_do_not_hold_up_ctrl_c(tmp_path):
+    import pty
+
+    text = (ROOT / "docs/python.md").read_text(encoding="utf-8")
+    code = re.search(r"```python\n(import asyncio\nimport sys\nimport threading.*?)```", text, re.DOTALL)[1]
+    code += """
+async def main():
+    lines = typed()
+    print("ready", flush=True)
+    while True:
+        print("typed:", await lines.get(), flush=True)
+
+try:
+    asyncio.run(main())
+except KeyboardInterrupt:
+    print("stopped")
+"""
+    (tmp_path / "program.py").write_text(code, encoding="utf-8")
+    ours, theirs = pty.openpty()
+    program = subprocess.Popen(
+        [sys.executable, tmp_path / "program.py"], stdin=theirs, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert program.stdout.readline() == "ready\n"
+        os.write(ours, b"who is there?\n")
+        assert program.stdout.readline() == "typed: who is there?\n"
+        program.send_signal(signal.SIGINT)
+        assert program.communicate(timeout=5)[0] == "stopped\n"
+        assert program.returncode == 0
+    finally:
+        program.kill()
+        os.close(ours)
+        os.close(theirs)
 
 
 def test_what_the_skill_names_is_there():
