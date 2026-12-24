@@ -23,7 +23,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedError, Inval
 from websockets.frames import Close
 from websockets.http11 import Response
 
-from openpersist.peers import improve
+from openpersist.peers import improve, shut
 from openpersist.pictures import read, smaller, spots
 
 TO_CONNECT = 6  # seconds until a WebSocket is used instead
@@ -179,7 +179,7 @@ class Line:
         self._end()
         if self._alive:
             self._alive.cancel()
-        await self._peer.close()
+        await shut(self._peer)
 
     # Inside
 

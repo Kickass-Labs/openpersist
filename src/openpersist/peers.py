@@ -1,8 +1,12 @@
 """What aiortc needs at both ends."""
 
+import asyncio
+from contextlib import suppress
+
 from aiortc import RTCPeerConnection
 from aiortc.rtcsctptransport import InitChunk
 
+TO_CLOSE = 2  # seconds
 AGAIN = 0.4  # seconds, at first and at least, until an event that nobody confirmed is sent again
 
 
@@ -31,6 +35,13 @@ def improve(peer: RTCPeerConnection) -> None:
             ours = protocol.local_candidate
             if ours.type == "host" and ":" in ours.host and not isinstance(protocol.transport, _Whole):
                 protocol.transport = _Whole(protocol.transport)
+
+
+async def shut(peer: RTCPeerConnection) -> None:
+    """aiortc also closes by itself when the other end goes away. If that is cancelled halfway, as at the end of a
+    program, everyone else who closes would wait for it for good."""
+    with suppress(TimeoutError):
+        await asyncio.wait_for(peer.close(), TO_CLOSE)
 
 
 def _hurry(events) -> None:

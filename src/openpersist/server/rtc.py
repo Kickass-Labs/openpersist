@@ -27,7 +27,7 @@ from aiortc.rtcrtpreceiver import NackGenerator
 from aiortc.rtp import RtcpSrPacket
 from websockets.exceptions import ConnectionClosedError
 
-from openpersist.peers import improve
+from openpersist.peers import improve, shut
 from openpersist.pictures import jpeg, spots
 from openpersist.server.udp import Port
 
@@ -228,7 +228,7 @@ class Call:
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-        await self._peer.close()
+        await shut(self._peer)
 
     # What comes in
 

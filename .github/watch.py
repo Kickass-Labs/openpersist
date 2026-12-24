@@ -11,7 +11,7 @@ timer = None
 
 
 def tell(name):
-    out = open("stuck.txt", "w")  # pytest keeps what is printed
+    out = open("stuck.txt", "w")  # noqa: SIM115 - pytest keeps what is printed
     print(f"=== STUCK in {name}", file=out)
     faulthandler.dump_traceback(file=out, all_threads=True)
     for loop in [o for o in gc.get_objects() if isinstance(o, asyncio.BaseEventLoop)]:

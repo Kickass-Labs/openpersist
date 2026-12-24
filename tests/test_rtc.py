@@ -332,6 +332,20 @@ async def test_a_client_can_name_the_first_frame_that_counts(store, monkeypatch)
             )  # one that is far off is not believed
 
 
+async def test_it_ends_though_aiortc_was_stopped_while_it_closed():
+    call, other = rtc.Call(False, []), RTCPeerConnection()
+    other.createDataChannel("oai-events")
+    await other.setLocalDescription(await other.createOffer())
+    await call.answer(other.localDescription.sdp)
+    closing = asyncio.create_task(call._peer.close())
+    await asyncio.sleep(0)
+    closing.cancel()
+    await asyncio.wait({closing})
+    assert closing.cancelled()
+    await asyncio.wait_for(call.finish(), 5)
+    await other.close()
+
+
 async def test_lost_packets_are_not_asked_for_many_times_over(monkeypatch):
     asked = []
 
