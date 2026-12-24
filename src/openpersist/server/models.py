@@ -21,14 +21,16 @@ from collections.abc import Mapping
 
 from openpersist.server.early import Early
 from openpersist.server.engine import ENGINES, ModelServer
+from openpersist.server.words import Words
 
 SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
 SETTINGS |= {"ears": str, "company": str, "early": bool}
+KINDS = ENGINES | {"sherpa-onnx": Words}
 NO = ("", "0", "false")
 
 
 def load(
-    env: Mapping[str, str] = os.environ, engines: Mapping[str, type[ModelServer]] = ENGINES
+    env: Mapping[str, str] = os.environ, engines: Mapping[str, type[ModelServer]] = KINDS
 ) -> list[ModelServer]:
     """`engines` are the kinds of model servers there are. Raises ValueError if something is missing or misspelt."""
     if path := env.get("MODELS"):
@@ -63,7 +65,7 @@ def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> 
     if not isinstance(table, dict):
         raise ValueError(f"{name} must be a table, such as [{name}]")  # noqa: TRY004
     engine = table.get("engine", "vllm")
-    if engine not in engines or not table.get("url"):
+    if engine not in engines or (engines[engine].needs_url and not table.get("url")):
         raise ValueError(f"{name} needs a url, and an engine out of {', '.join(engines)}")
     own = engines[engine].settings
     for setting, value in table.items():
@@ -79,7 +81,7 @@ def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> 
     more = {setting: table[setting] for setting in own if setting in table}
     if "model" in more:
         more["named"] = more.pop("model")
-    server = engines[engine](table["url"], name, key, table.get("session_header", ""), **more)
+    server = engines[engine](table.get("url", ""), name, key, table.get("session_header", ""), **more)
     server.company = table.get("company", "")
     server.hears = table.get("hears", False)
     if table.get("early"):

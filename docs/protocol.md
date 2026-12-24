@@ -30,6 +30,7 @@ Web pages can also use [WebRTC](#over-webrtc), with the same events.
 | `conversation.item.added` and `.done` | An item is saved: yours, what was said out loud, or the model's. `previous_item_id` is the one before it |
 | `conversation.item.deleted`, `.retrieved` | The answers to those two requests |
 | `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. `item_id` is the item that it will be. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
+| `conversation.item.input_audio_transcription.delta` | The next words, while someone is still speaking. Only from a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) |
 | `conversation.item.input_audio_transcription.completed` | What was said, in words. It comes before the answer, because the model gets the recording and the words: it types more names right that way. This takes about 0.3 s. Set `transcription` to null for answers that start sooner, from the sound alone. A model that doesn't hear always gets the words, and only those. If a recording can't be written down, `.failed` comes instead |
 | `response.created` | An answer has begun |
 | `response.output_text.delta` and `.done` | The answer, as it is written and complete |
@@ -108,7 +109,7 @@ It needs functions, `tool_choice` `auto` and `create_response`. The model is ask
 
 **What it costs:** more requests. With 300 ms, a request of two seconds with four more words behind it took 8 answers and 8 transcripts instead of 2 and 1. The model server still knows the start of the prompt, so most of each is not read again, but a company that hosts the model may charge for it. `GET /v1/usage` counts them.
 
-**How well it works depends on the model.** It has to know when half a sentence is enough. In a small test with four sentences in made-up voices, Gemma 4 12B closed a garage door in the middle of a sentence as asked, but it also misheard the first second or two of all four, and made a wrong call each time. A model of its own for [writing speech down](models.md) (`ears`) can help, and so can `instructions` that say what must be certain first. With `transcription` null it goes by the sound alone, which is faster, but Gemma 4 12B then mostly failed on half sentences in the same test.
+**How well it works depends on the model.** It has to know when half a sentence is enough. Of 24 spoken requests, Gemma 4 12B got [20 right](evals.md#check-speech) with a speech model of its own beside it, and 6 when it wrote the speech down itself. Waiting for the pause, it got all 24 right either way. The mistakes were calls that came too soon, such as a light in a room that nobody had named yet. So use [a speech model](models.md#write-speech-down-while-it-is-spoken) for this mode. It also helps to have `instructions` that say what must be certain first. With `transcription` null it goes by the sound alone, which is faster, but Gemma 4 12B then mostly failed on half sentences in a small test.
 
 ## With OpenAI's package
 

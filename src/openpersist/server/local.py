@@ -1,13 +1,15 @@
 """`openpersist up`: the service and a model on this computer, with nothing else to install or start.
 
-The model runs in llama.cpp, which has ready-made programs for Windows, macOS and Linux. The first start downloads
-that and the model. Sessions are saved in one file.
+A model that Ollama, LM Studio, vLLM or llama.cpp already offers here is used where it is; platforms.py finds it.
+Otherwise the model runs in a llama.cpp of our own, which has ready-made programs for Windows, macOS and Linux. The
+first start downloads that and the model. Sessions are saved in one file.
 """
 
 import argparse
 import asyncio
 import ctypes
 import hashlib
+import importlib.util
 import logging
 import os
 import platform
@@ -19,31 +21,28 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from contextlib import asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
+from openpersist.server import platforms
 from openpersist.server.app import Service
-from openpersist.server.engine import LlamaCpp
+from openpersist.server.engine import CONTEXT, LlamaCpp, ModelServer
+from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
+from openpersist.server.words import Words
 
 log = logging.getLogger(__name__)
 
 BUILD = "b13636"  # of llama.cpp; the one that our tests with real models used
 RELEASE = f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{BUILD}"
-CONTEXT = (
-    14_336  # tokens; room for the prompt that the service builds with 6 frames, and for writing down speech
-)
 ROOM = 3  # GB beside the model's own that the fast way takes, with some to spare
+BESIDE = 1.5  # GB beside the model's own that it needs at least
 # At once. The model answers them in turn; more than one is for programs that were just restarted.
 SESSIONS = 4
 SILENCE = 120  # seconds until the model is asked again; without a good card, one picture can take a minute
-
-
-class Problem(Exception):
-    """Something the person at the computer has to know, in words for them."""
 
 
 @dataclass(frozen=True)
@@ -61,16 +60,24 @@ MODELS = {
 }
 
 
-def find(name: str) -> tuple[str, Model]:
+# What writes speech down with --words: NVIDIA's small streaming model, 80 ms of sound at a time.
+SPEECH = "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
+SPEECH_FILE = {
+    "name": f"{SPEECH}.tar.bz2",
+    "size": 102_813_625,
+    "digest": "sha256:7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
+    "browser_download_url": f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SPEECH}.tar.bz2",
+}
+
+
+def find(name: str) -> tuple[str, Model] | None:
     """One of ours by its name, or a .gguf file by its path. Gives what programs call it, and the model."""
     if name in MODELS:
         return name, MODELS[name]
     file = Path(name).expanduser()
-    if file.suffix != ".gguf" or not file.is_file():
-        raise Problem(
-            f"There is no model {name}. Take {', '.join(MODELS)}, or give the path of a .gguf file."
-        )
-    return file.stem, Model(file.resolve(), 0, hears=None)
+    if file.suffix == ".gguf" and file.is_file():
+        return file.stem, Model(file.resolve(), 0, hears=None)
+    return None
 
 
 @dataclass(frozen=True)
@@ -89,6 +96,13 @@ class Computer:
         if self.memory >= big:
             return "gemma-4-12b"
         return "gemma-4-e4b" if self.memory >= middle else "gemma-4-e2b"
+
+    def fits(self, size: float) -> bool:
+        """Whether a model of this many GB can answer soon. An unknown card is taken for a small one."""
+        memory = (
+            self.memory / 2 if self.system == "Darwin" else self.memory
+        )  # a Mac shares it with everything
+        return size + BESIDE <= (memory or 8)
 
     def files(self) -> list[str]:
         """Patterns for the files of a llama.cpp release that this computer needs."""
@@ -178,6 +192,20 @@ def llama_server(computer: Computer, home: Path) -> Path:
     if program is None:
         raise Problem(f"{place} has no {name}. Delete that folder and try again.")
     return program
+
+
+def speech_model(home: Path) -> Path:
+    """The folder of the model that writes speech down, downloaded if it isn't here yet."""
+    place = home / "speech" / SPEECH
+    if not place.exists():
+        place.parent.mkdir(parents=True, exist_ok=True)
+        with (
+            tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
+            httpx.Client(follow_redirects=True, timeout=60) as http,
+        ):
+            _unpack(_download(http, SPEECH_FILE, Path(unfinished)), Path(unfinished))
+            (Path(unfinished) / SPEECH).rename(place)
+    return place
 
 
 def _download(http: httpx.Client, asset: dict, to: Path) -> Path:
@@ -343,23 +371,48 @@ def _free_port() -> int:
 
 
 @asynccontextmanager
-async def running(name: str, port: int, home: Path, program: Path | str, origins: list[str], free: float = 0):
-    """The service with its model, ready to take sessions."""
+async def serving(engine: ModelServer, port: int, home: Path, origins: list[str], words: Words | None = None):
+    """The service on this computer, with one model. With `words`, it reads what is said instead of hearing it."""
+    home.mkdir(parents=True, exist_ok=True)
+    engine.silence, store = SILENCE, FileStore(home / "sessions.db")
+    if words:
+        engine.hears, engine.ears = False, words
+    await store.open()
+    try:
+        async with Service([engine], store, max_sessions=SESSIONS, origins=origins).serve("127.0.0.1", port):
+            yield
+    finally:
+        await engine.close()
+        if words:
+            await words.close()
+        await store.close()
+
+
+@asynccontextmanager
+async def running(
+    name: str,
+    port: int,
+    home: Path,
+    program: Path | str,
+    origins: list[str],
+    free: float = 0,
+    words: Words | None = None,
+):
+    """The service with a model in our own llama.cpp, ready to take sessions."""
     home.mkdir(parents=True, exist_ok=True)
     url = f"http://127.0.0.1:{_free_port()}"
     name, model = find(name)
     process = ModelProcess(command(program, model, int(url.rsplit(":", 1)[1]), free), url, home)
-    engine, store = LlamaCpp(url, name), FileStore(home / "sessions.db")
-    engine.hears, engine.silence, engine.context = bool(model.hears), SILENCE, CONTEXT
-    await store.open()
+    engine = LlamaCpp(url, name)
+    engine.hears, engine.context = bool(model.hears), CONTEXT
     try:
         # The port first: if another one is running already, this says so before a long download.
-        async with Service([engine], store, max_sessions=SESSIONS, origins=origins).serve("127.0.0.1", port):
+        async with serving(engine, port, home, origins, words):
             await process.ready()
-            if model.hears is None:
-                async with httpx.AsyncClient() as http:
-                    about = (await http.get(f"{url}/props", timeout=30)).json()
-                engine.hears = about.get("modalities", {}).get("audio", False)
+            if model.hears is None:  # someone's own file, which may be any model
+                [about] = await platforms.at(url)
+                engine.hears = bool(about.hears and not words)
+                await _try(engine, about)
             again = asyncio.create_task(process.keep_running())
             try:
                 yield
@@ -367,8 +420,73 @@ async def running(name: str, port: int, home: Path, program: Path | str, origins
                 again.cancel()
     finally:
         process.stop()
-        await engine.close()
-        await store.close()
+
+
+async def _try(engine: ModelServer, model: Found) -> None:
+    if model.lacks:
+        raise Problem(f"{engine.model} {model.lacks}. `openpersist models` lists what works here.")
+    print(f"Trying {engine.model}: it gets two pictures and has to call a function.", flush=True)
+    try:
+        await platforms.try_out(engine, model.hears)
+    except Problem as e:
+        raise Problem(f"{engine.model} can't be used. {e} `openpersist models` lists others.") from e
+
+
+# Models that are here already
+
+
+def best(found: list[Found], computer: Computer) -> list[Found]:
+    """Those that can be taken without asking: the ones that hear first, and of these the largest that fits."""
+    fitting = [model for model in found if model.known and not model.lacks and computer.fits(model.size)]
+    return sorted(fitting, key=lambda model: (not model.hears, -model.size))
+
+
+async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
+    """Connects to a model that another program here offers, or a server elsewhere, and sees that it works.
+
+    None if nothing was asked for and nothing suitable is there.
+    """
+    key = os.environ.get("ENGINE_KEY", "") if at else ""  # it is for that server, and no other
+    if at:
+        try:
+            found = await platforms.at(at, key)
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+            raise Problem(f"No model server could be reached at {at}: {e or type(e).__name__}") from e
+    else:
+        found, _ = await platforms.here()
+    if name:
+        candidates = [model for model in found if name in (model.name, model.name.removesuffix(":latest"))]
+    elif at:
+        usable = [model for model in found if not model.lacks] or found
+        candidates = usable if len(usable) == 1 else []
+    else:
+        candidates = best(found, computer)
+    if not candidates and (name or at):
+        names = [model.name for model in found if not model.lacks] + [*MODELS] * (not at)
+        some = ", ".join(names[:20]) + ", ..." * (len(names) > 20)
+        wrong = f"There is no model {name}" if name else "Say which model with --model"
+        raise Problem(f"{wrong}. {at or 'This computer'} has {some or 'none that can be used'}.")
+    for model in candidates:
+        engine = platforms.connect(model, key)
+        try:
+            if not model.lacks:
+                print(f"Found {model.name} in {model.platform}{f' at {at}' if at else ''}.", flush=True)
+            await _try(engine, model)
+            return engine
+        except Problem as e:
+            await engine.close()
+            if name or at:
+                raise
+            print(e, flush=True)
+    return None
+
+
+def _words(home: Path) -> Words:
+    if not importlib.util.find_spec("sherpa_onnx"):  # said before the download
+        raise Problem(
+            '--words needs one more package. Install "openpersist[words]" in place of "openpersist".'
+        )
+    return Words("", SPEECH, folder=str(speech_model(home)))
 
 
 async def up(a: argparse.Namespace) -> None:
@@ -379,7 +497,22 @@ async def up(a: argparse.Namespace) -> None:
     _go_before_others()
     computer = this_computer()
     chosen = a.model or computer.model()
-    name, model = find(chosen)
+    ours = None if a.at else find(chosen)
+    # Without a name, our own model is taken if it was downloaded before, and then whatever else is here.
+    if ours is None or not (a.model or _is_here(ours[1], _weights(a.folder))):
+        engine = await borrow(a.model or "", a.at, computer)
+        if engine:
+            if engine.context and engine.context < CONTEXT:
+                print(
+                    f"It was started with room for {engine.context:,} tokens, so it forgets sooner in a long session."
+                    f" {CONTEXT:,} are better.",
+                    flush=True,
+                )
+            if not (engine.hears or a.words):
+                print("It takes no sound. Add --words to have speech written down for it.", flush=True)
+            words = await asyncio.to_thread(_words, a.folder) if a.words else None
+            return await _serve(serving(engine, a.port, a.folder, a.origin, words), a.port, engine.model)
+    name, model = ours
     if computer.gpu:
         print(f"{computer.gpu}, {computer.memory:.0f} GB")
     else:
@@ -395,9 +528,63 @@ async def up(a: argparse.Namespace) -> None:
             f" {needed:.0f} would be better. Close other programs and start again to change that.",
             flush=True,
         )
-    async with running(chosen, a.port, a.folder, program, a.origin, computer.free):
-        print(f"\nReady at ws://127.0.0.1:{a.port} with the model {name}. Ctrl+C stops it.", flush=True)
+    words = await asyncio.to_thread(_words, a.folder) if a.words else None
+    await _serve(running(chosen, a.port, a.folder, program, a.origin, computer.free, words), a.port, name)
+
+
+async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
+    async with service:
+        print(f"\nReady at ws://127.0.0.1:{port} with the model {name}. Ctrl+C stops it.", flush=True)
         await asyncio.Event().wait()
+
+
+async def list_models(home: Path) -> None:
+    """Prints which models can be used on this computer, which can't and why, and what to type."""
+    computer = this_computer()
+    found, notes = await platforms.here()
+    if computer.gpu:
+        print(f"This computer: {computer.gpu}, {computer.memory:.0f} GB\n")
+    rows = []
+    for model in best(found, computer) + [m for m in found if not m.lacks and not m.known]:
+        senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
+        rows.append((model.name, model.platform, senses if model.known else "tried when you start it"))
+    for name, model in MODELS.items():
+        here = _is_here(model, _weights(home))
+        if computer.fits(model.download) or name == computer.model():
+            senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
+            best_one = ", suits this computer best" if name == computer.model() else ""
+            rows.append(
+                (name, "downloaded" if here else f"{model.download} GB to download", senses + best_one)
+            )
+    print("You can use:")
+    _print_table(rows)
+    if unfit := [(m.name, m.platform, m.lacks) for m in found if m.lacks]:
+        print("\nYou can't use:")
+        _print_table(unfit)
+    if large := [m for m in found if not m.lacks and m.known and not computer.fits(m.size)]:
+        print("\nToo large to answer soon on this computer, as far as we can tell:")
+        _print_table([(m.name, m.platform, f"{m.size:.0f} GB") for m in large])
+    for note in notes:
+        print(f"\n{note}")
+    print(
+        "\nStart one with `openpersist up --model NAME`. Without --model, the best one that is here is taken."
+    )
+
+
+def _print_table(rows: list[tuple[str, ...]]) -> None:
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    for row in rows:
+        print("  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip())
+
+
+def models(arguments: list[str]) -> None:
+    p = argparse.ArgumentParser(
+        prog="openpersist models",
+        description="List the models that can be used on this computer: those that Ollama, LM Studio, vLLM or "
+        "llama.cpp has here, and those that openpersist can download.",
+    )
+    p.add_argument("--folder", type=Path, default=folder(), help="where `openpersist up` keeps its downloads")
+    asyncio.run(list_models(p.parse_args(arguments).folder))
 
 
 def main(arguments: list[str]) -> None:
@@ -407,7 +594,18 @@ def main(arguments: list[str]) -> None:
     p.add_argument(
         "--model",
         metavar="MODEL",
-        help=f"instead of the one that suits this computer: {', '.join(MODELS)}, or a .gguf file that you have",
+        help="instead of the best one that is here: a name from `openpersist models`, or a .gguf file that you have",
+    )
+    p.add_argument(
+        "--at",
+        default="",
+        metavar="URL",
+        help="use a model that runs elsewhere, such as https://gpu.example.com; ENGINE_KEY is its key, if it has one",
+    )
+    p.add_argument(
+        "--words",
+        action="store_true",
+        help="write speech down while it is spoken, with a small model of its own on the processor (English only)",
     )
     p.add_argument(
         "--port", type=int, default=8080, help="where your program connects; 8080 if you leave it out"

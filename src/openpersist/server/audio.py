@@ -88,6 +88,15 @@ class Ear:
     def seconds(self) -> float:
         return len(self._kept) / 2 / self.rate
 
+    def after(self, start: int) -> bytes:
+        """The sound that is kept, from this byte on."""
+        return bytes(memoryview(self._kept)[start:])
+
+    @property
+    def quiet_ms(self) -> int:
+        """How long nobody has spoken, if this listens for that."""
+        return self._quiet
+
     @property
     def new_ms(self) -> int:
         """How much sound came since `so_far`, while someone speaks. 0 if they said nothing in it."""
@@ -130,7 +139,7 @@ class Ear:
         """The same without emptying it, for a look at what is still being said."""
         kept, most = bytes(self._kept), self.rate * MAX_SECONDS * 2
         self._new, self._new_speech = 0, False
-        return [_wav(kept[i : i + most], self.rate) for i in range(0, len(kept), most)]
+        return [wav(kept[i : i + most], self.rate) for i in range(0, len(kept), most)]
 
 
 DETECTOR: type[Voice] | type[Loudness] = Voice
@@ -158,7 +167,7 @@ def _loudness(pcm: bytes) -> float:
     return (sum(s * s for s in samples) / len(samples)) ** 0.5
 
 
-def _wav(pcm: bytes, rate: int) -> bytes:
+def wav(pcm: bytes, rate: int) -> bytes:
     file = io.BytesIO()
     with wave.open(file, "wb") as w:
         w.setnchannels(1)

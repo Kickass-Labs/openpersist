@@ -34,10 +34,20 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from openpersist.server.audio import LEAD_MS, Ear
-from openpersist.server.engine import MAX_REPLY, EngineError, Piece, TooLong, TooMuch, Unavailable, Usage
+from openpersist.server.engine import (
+    MAX_REPLY,
+    EngineError,
+    Piece,
+    Reply,
+    TooLong,
+    TooMuch,
+    Unavailable,
+    Usage,
+)
 from openpersist.server.metrics import metrics
 from openpersist.server.session import MAX_IMAGE_CHARS, BadEvent
 from openpersist.server.store import SavedSession
+from openpersist.server.words import Following
 
 log = logging.getLogger(__name__)
 
@@ -229,7 +239,10 @@ class Conversation:
         self._last_words = ""  # that an early answer was given
         self._ears = engine.ears or engine  # what turns recordings into words
         self._writes_down = True  # whether it does; always, if the model itself doesn't hear
-        self._unwritten: asyncio.Queue[tuple[str, list[Part]]] = asyncio.Queue()
+        self._unwritten: asyncio.Queue[tuple[str, list[Part], Following | None]] = asyncio.Queue()
+        self._following: Following | None = (
+            None  # what writes speech down while it is being spoken, if it can
+        )
         self._heard: dict[str, str] = {}  # what was said in a recording, by item id
         self._saving = asyncio.Lock()  # so that things are saved in the order in which they happened
         self._now: Answer | None = None  # the answer that is being given
@@ -461,6 +474,7 @@ class Conversation:
             case "input_audio_buffer.clear":
                 await self._drop_speech()
                 self._ear.clear()
+                self._following = None
                 await self._send("input_audio_buffer.cleared")
             case "conversation.item.create":
                 await self._add_item(_dict(event.get("item"), "item"), event.get("previous_item_id"))
@@ -499,6 +513,7 @@ class Conversation:
                 ignored += _unknown(listening["transcription"], "audio.input.transcription.", {"model"})
         if ear is not self._ear:
             await self._drop_speech()
+            self._following = None
         self.options = options
         self._ear, self._turns, self._writes_down = ear, turns, writes_down
         described = self._describe()
@@ -585,12 +600,28 @@ class Conversation:
                 await self._commit()
                 if self._turns["create_response"]:
                     self._want_answer()
+        if self._ear.speaking or self._ear.silence_ms is None:
+            self._follow()
         early = self._turns.get(EARLY)
         if early and self.options.tools and self.options.choice == "auto" and self._ear.new_ms >= early:
             if not self._growing:
                 await self._begin_speech()
             self._more = True
             self._changed.set()
+
+    def _follow(self) -> Following | None:
+        """Passes on the sound that is new to what writes it down while someone speaks, if there is such a thing."""
+        if self._writes_down and self._ears.follow:
+            if not self._following:
+                self._speech = id = self._speech or _id("item")
+                self._following = self._ears.follow(self._ear.rate, lambda more: self._send_words(id, more))
+            self._following.hear(self._ear.after(self._following.heard))
+        return self._following
+
+    async def _send_words(self, id: str, more: str) -> None:
+        await self._send(
+            "conversation.item.input_audio_transcription.delta", item_id=id, content_index=0, delta=more
+        )
 
     async def _begin_speech(self) -> None:
         """Makes what is being said an item before it is complete, so that an early answer has something to follow."""
@@ -655,10 +686,10 @@ class Conversation:
             await self._save("deleted", {"id": id})
             await self._send("conversation.item.deleted", item_id=id)
 
-    async def _finish_item(self, id: str, parts: list[Part]) -> None:
+    async def _finish_item(self, id: str, parts: list[Part], following: Following | None = None) -> None:
         await self._send("conversation.item.done", item=self._items[id], previous_item_id=self._before(id))
         if self._writes_down:
-            self._unwritten.put_nowait((id, parts))
+            self._unwritten.put_nowait((id, parts, following))
 
     def _before(self, id: str) -> str | None:
         ids = list(self._items)
@@ -670,6 +701,9 @@ class Conversation:
                 server.get_ready(part, self.id)
 
     async def _commit(self) -> None:
+        following, self._following = self._follow(), None
+        if following:
+            following.end(self._ear.quiet_ms / 1000)
         if self._growing:
             self._speech = None
             self._grow(self._ear.take())
@@ -677,7 +711,7 @@ class Conversation:
             self._send_ahead(parts)
             await self._send("input_audio_buffer.committed", item_id=id, previous_item_id=self._before(id))
             if id in self._items:
-                await self._finish_item(id, parts)
+                await self._finish_item(id, parts, following)
             return
         id, before = self._speech or _id("item"), self._last_item()
         self._speech = None
@@ -688,25 +722,28 @@ class Conversation:
         await self._send("input_audio_buffer.committed", item_id=id, previous_item_id=before)
         await self._send_item(item, before)
         if self._writes_down:
-            self._unwritten.put_nowait((id, parts))
+            self._unwritten.put_nowait((id, parts, following))
 
     async def _write_down_forever(self) -> None:
         """Keeps in words what was said out loud, because recordings are not saved and names are easier to read."""
         while True:
-            id, parts = await self._unwritten.get()
+            id, parts, following = await self._unwritten.get()
             try:
-                await self._write_down(id, parts)
+                await self._write_down(id, parts, following)
             finally:
                 self._unwritten.task_done()
 
-    async def _write_down(self, id: str, parts: list[Part]) -> None:
+    async def _write_down(self, id: str, parts: list[Part], following: Following | None) -> None:
         pause, told = TRY_AGAIN, False
         while True:
             if id not in self._items:  # deleted in the meantime
                 return
             try:
                 async with asyncio.timeout(self.engine.silence):
-                    reply = await self._ears.write_down(parts, self.customer, self.id)
+                    if following:
+                        reply = Reply(await following.now())
+                    else:
+                        reply = await self._ears.write_down(parts, self.customer, self.id)
                 break
             except (
                 Unavailable,
@@ -1039,7 +1076,10 @@ class Conversation:
         if self._writes_down:  # from half a sentence of sound alone, Gemma 4 12B did not know what was asked
             try:
                 async with asyncio.timeout(self.engine.silence):
-                    reply = await self._ears.write_down(list(self._growing), self.customer, self.id)
+                    if self._following:  # already on its way
+                        reply = Reply(await self._following.now())
+                    else:
+                        reply = await self._ears.write_down(list(self._growing), self.customer, self.id)
             except TimeoutError as e:
                 raise Unavailable("speech was not written down in time") from e
             self.used += reply.used

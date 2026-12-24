@@ -1,6 +1,10 @@
 """The one place that knows which model server is in use, and what a model needs from it.
 
-vLLM is for NVIDIA cards with several sessions at once, llama.cpp for one person's own computer.
+vLLM is for NVIDIA cards with several sessions at once, llama.cpp for one person's own computer. Ollama and LM Studio
+are programs that many people have already.
+
+Everything outside this file speaks OpenAI's chat format. A server that speaks another one has `written` and `read`,
+which translate at the door.
 """
 
 import asyncio
@@ -11,6 +15,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -19,11 +24,15 @@ from openpersist.server.early import Early
 
 log = logging.getLogger(__name__)
 
+LOADING = 600  # seconds that a large model may take to be loaded from a slow disk
 SILENCE = 10  # seconds that a model server may say nothing while it answers, before it is asked again
 # Kept open between answers, because a new connection to a server far away costs several trips there and back.
 LIMITS = httpx.Limits(keepalive_expiry=300)
 # How llama.cpp, vLLM and OpenAI's format say that a prompt has too many tokens.
-TOO_MUCH = r"exceed_context_size|context_length_exceeded|maximum (context|model|input) length"
+TOO_MUCH = r"exceed_context_size|exceeds the available context|context_length_exceeded|maximum (context|model|input) length"
+CONTEXT = (
+    14_336  # tokens; room for the prompt that the service builds with 6 frames, and for writing down speech
+)
 MAX_REPLY = 512  # tokens in one answer with text and tool calls
 # Google's own words for Gemma 4, and before the recording, not after it. Gemma 4 12B wrote down 22 of 23 recordings
 # right this way. With other words after the recording, it often answered that it can't hear.
@@ -115,6 +124,18 @@ class Thoughts:
         return text
 
 
+def with_key(url: str, key: str) -> dict[str, str]:
+    """The headers that carry a key, but not over a connection that others can read."""
+    if key and url.startswith("http://") and not is_here(url):
+        raise ValueError("a key must not be sent over an open connection; use an https:// address")
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def is_here(url: str) -> bool:
+    """Whether an address is on this computer."""
+    return urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+
+
 class ModelServer:
     """What all of them share: OpenAI's chat format over HTTP."""
 
@@ -126,23 +147,25 @@ class ModelServer:
     hears = False  # whether the model takes audio
     silence = SILENCE  # seconds; more for a model on a slow computer
     ears: "ModelServer | None" = None  # writes speech down in place of the model itself
+    follow = None  # writes speech down while it is being spoken, if it can; see words.py
     context: int | None = None  # tokens that a prompt and its answer can take, if we know
     early: Early | None = None  # sends pictures and sound ahead of the request, to a server that keeps them
     company = ""  # who else gets what is sent to this server; empty if it is ours
+    marks_data = "data:"  # what each line of a streamed answer begins with
     settings: ClassVar[
         dict[str, type]
     ] = {}  # what models.toml can say about this kind, besides what it can about all
     elsewhere = False  # whether it always is another company's, which clients must be told
+    needs_url = True  # whether it is somewhere else than in this service
     picked = True  # whether clients can ask for it, or it only serves another model
     max_sessions: int | None = None  # at once on this model; None leaves it to the service's own limit
 
     def __init__(self, url: str, model: str, key: str = "", session_header: str = "", timeout: float = 60):
         """`session_header` names a header that keeps a session on one of several model servers, near its cache."""
         self.model, self._session_header = model, session_header
-        if key and url.startswith("http://"):
-            raise ValueError("a key must not be sent over an open connection; use an https:// address")
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        self._http = httpx.AsyncClient(base_url=url, headers=headers, timeout=timeout, limits=LIMITS)
+        self._http = httpx.AsyncClient(
+            base_url=url, headers=with_key(url, key), timeout=timeout, limits=LIMITS
+        )
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         """How this server is told to keep to a pattern, to keep customers apart and not to think first."""
@@ -155,6 +178,17 @@ class ModelServer:
             "temperature": 0,
             **self._options(pattern, customer),
         }
+
+    def written(self, body: dict) -> dict:
+        """A whole request, as this server takes it."""
+        return body
+
+    def read(self, answer: dict) -> dict:
+        """A whole answer or a part of one, as OpenAI's format has it."""
+        return answer
+
+    async def prepare(self) -> None:
+        """Gets the model ready, where that takes more than asking it something."""
 
     def _headers(self, session: str) -> dict:
         return {self._session_header: session} if self._session_header and session else {}
@@ -181,7 +215,7 @@ class ModelServer:
         named = self.early.named(messages, session) if self.early else messages
         body = self._request(named, pattern, customer, session) | {"max_tokens": max_tokens}
         try:
-            r = await self._http.post(self.path, json=body, headers=self._headers(session))
+            r = await self._http.post(self.path, json=self.written(body), headers=self._headers(session))
         except httpx.HTTPError as e:
             raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
         if r.status_code == 409 and self.early:
@@ -193,7 +227,7 @@ class ModelServer:
         if (working := _worked(r)) is not None:
             kind = "note" if pattern == actions.NOTE else "decision"
             log.info("%s: %.3f s, of it %.3f s in the model server", kind, total, working)
-        answer = r.json()
+        answer = self.read(r.json())
         reply = Reply(answer["choices"][0]["message"]["content"] or "")
         reply.used = _usage(answer.get("usage"))
         return reply
@@ -232,7 +266,11 @@ class ModelServer:
         used, too_long, complete = None, False, False
         try:
             async with self._http.stream(
-                "POST", self.path, json=body, headers=self._headers(session), timeout=self.silence
+                "POST",
+                self.path,
+                json=self.written(body),
+                headers=self._headers(session),
+                timeout=self.silence,
             ) as r:
                 if r.status_code == 409 and self.early:  # asked again at once, with everything in it
                     self.early.forget(session)
@@ -242,11 +280,11 @@ class ModelServer:
                     raise self.refusal(r.status_code, text)
                 # The rest of the first number is the way there and back, mostly for sending the pictures.
                 accepted, working = time.monotonic() - started, _worked(r)
-                async for data in _events(r, self.silence):
+                async for data in _events(r, self.silence, self.marks_data):
                     if data == "[DONE]":
                         complete = True
                         continue
-                    event = json.loads(data)
+                    event = self.read(json.loads(data))
                     if accepted is not None and working is not None:
                         first = time.monotonic() - started - accepted
                         log.info(
@@ -325,6 +363,130 @@ class LlamaCpp(ModelServer):
         return {"chat_template_kwargs": {"enable_thinking": False}, **held}
 
 
+class OpenAIFormat(ModelServer):
+    """Any other server with OpenAI's chat format. Only what the format itself has is sent."""
+
+    keeps_to_patterns = False
+    strict_tools = False  # some refuse it; the session checks each call and asks again if one is wrong
+
+    def _options(self, pattern: str | None, customer: str) -> dict:
+        if pattern:
+            raise EngineError(f"{self.model} can't be held to a pattern here")
+        return {"reasoning_effort": "none"}
+
+
+class LMStudio(OpenAIFormat):
+    """It takes no sound. Unless told otherwise, it loads a model with room for only a few thousand tokens."""
+
+    async def prepare(self) -> None:
+        """Loads the model with enough room. One that is loaded already stays as its owner loaded it."""
+        try:
+            about = (await self._http.get("/api/v1/models")).raise_for_status().json()["models"]
+            mine = next((m for m in about if m["key"] == self.model), None)
+            if mine is None:
+                raise EngineError(f"LM Studio has no model {self.model}")
+            if loaded := mine["loaded_instances"]:
+                self.context = max(one["config"]["context_length"] for one in loaded)
+                return
+            self.context = min(CONTEXT, mine["max_context_length"])
+            asked = {"model": self.model, "context_length": self.context}
+            r = await self._http.post("/api/v1/models/load", json=asked, timeout=LOADING)
+        except httpx.HTTPError as e:
+            raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
+        if r.is_error:
+            raise EngineError(f"LM Studio could not load {self.model}: {r.text[:300]}")
+
+
+class Ollama(OpenAIFormat):
+    """In its own format. In OpenAI's, it can't be told how many tokens to make room for, and with a card under 24 GB
+    it takes 4,096, silently dropping what is older. It also makes a turn of its own out of each picture there."""
+
+    path = "/api/chat"
+    marks_data = ""
+
+    def _options(self, pattern: str | None, customer: str) -> dict:
+        super()._options(pattern, customer)
+        return {}
+
+    def written(self, body: dict) -> dict:
+        """`tool_choice` has no equal there, so the model may answer in words where it should call something."""
+        names = {
+            call["id"]: call["function"]["name"]
+            for message in body["messages"]
+            for call in message.get("tool_calls") or ()
+        }
+        options = {"num_ctx": self.context or CONTEXT, "num_predict": body["max_tokens"]}
+        return {
+            "model": body["model"],
+            "messages": [_for_ollama(message, names) for message in body["messages"]],
+            "tools": body.get("tools", []),
+            "stream": body.get("stream", False),
+            "options": options | {"temperature": body["temperature"]},
+            "think": False,
+            "truncate": False,  # it says that a prompt is too long, instead of dropping the start of it
+            "shift": False,
+            "keep_alive": "30m",  # it would take the model out of memory after 5 minutes without a request
+        }
+
+    def read(self, answer: dict) -> dict:
+        if "error" in answer:
+            return answer
+        message = answer["message"]
+        calls = [
+            {
+                "index": call["function"].get("index", i),
+                "function": {
+                    "name": call["function"]["name"],
+                    "arguments": json.dumps(call["function"]["arguments"], ensure_ascii=False),
+                },
+            }
+            for i, call in enumerate(message.get("tool_calls") or ())
+        ]
+        part = {"content": message.get("content"), "tool_calls": calls}
+        read = {"choices": [{"message": part, "delta": part, "finish_reason": answer.get("done_reason")}]}
+        if answer.get("done"):
+            read["usage"] = {
+                "prompt_tokens": answer.get("prompt_eval_count"),
+                "prompt_tokens_details": {"cached_tokens": answer.get("prompt_eval_cached_count")},
+                "completion_tokens": answer.get("eval_count"),
+            }
+        return read
+
+
+def _for_ollama(message: dict, names: dict[str, str]) -> dict:
+    """Pictures and sound go beside the words. Ollama puts them before the words, as we do. `names` says which
+    function each call was for, because a result has to name it."""
+    content = message.get("content") or ""
+    parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    media = [
+        part["image_url"]["url"].partition(",")[2]
+        if part["type"] == "image_url"
+        else part["input_audio"]["data"]
+        for part in parts
+        if part["type"] != "text"
+    ]
+    told = {
+        "role": message["role"],
+        "content": "\n".join(part["text"] for part in parts if part["type"] == "text"),
+    }
+    if media:
+        told["images"] = media
+    if calls := message.get("tool_calls"):
+        told["tool_calls"] = [
+            {
+                "id": call["id"],
+                "function": {
+                    "name": call["function"]["name"],
+                    "arguments": json.loads(call["function"]["arguments"] or "{}"),
+                },
+            }
+            for call in calls
+        ]
+    if id := message.get("tool_call_id"):
+        told |= {"tool_call_id": id, "tool_name": names.get(id, "")}
+    return told
+
+
 # Inkling's own markers and their token numbers: a model's turn, an answer in it, a thought in it, and the end
 # of either. vLLM checks a request without the model's vocabulary, so it refuses markers given by name.
 TURN, ANSWER, THOUGHT, END = 200001, 200004, 200008, 200010
@@ -367,7 +529,7 @@ def _usage(said: dict | None) -> Usage:
     return Usage(said.get("prompt_tokens") or 0, cached, said.get("completion_tokens") or 0)
 
 
-async def _events(r: httpx.Response, silence: float) -> AsyncIterator[str]:
+async def _events(r: httpx.Response, silence: float, mark: str) -> AsyncIterator[str]:
     """The data of each event. Raises TimeoutError after this many seconds without one.
 
     Comments don't count: some servers send them to keep the line open while nothing happens.
@@ -378,8 +540,8 @@ async def _events(r: httpx.Response, silence: float) -> AsyncIterator[str]:
             line = await asyncio.wait_for(anext(lines), max(0.01, until - time.monotonic()))
         except StopAsyncIteration:
             return
-        if line.startswith("data:"):
-            yield line[5:].strip()
+        if line.strip() and line.startswith(mark):
+            yield line.removeprefix(mark).strip()
             until = time.monotonic() + silence
 
 
@@ -392,7 +554,14 @@ def _worked(r: httpx.Response) -> float | None:
     return max(0.0, float(took["model"]) - float(took.get("early", 0))) / 1000 if "model" in took else None
 
 
-ENGINES = {"vllm": VLLM, "vllm-inkling": InklingOnVLLM, "llama.cpp": LlamaCpp}
+ENGINES = {
+    "vllm": VLLM,
+    "vllm-inkling": InklingOnVLLM,
+    "llama.cpp": LlamaCpp,
+    "ollama": Ollama,
+    "lm-studio": LMStudio,
+    "openai": OpenAIFormat,
+}
 
 
 def grammar(pattern: str) -> str:

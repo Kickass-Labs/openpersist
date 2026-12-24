@@ -5,14 +5,16 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | | `openpersist up` | `openpersist-server` |
 | --- | --- | --- |
 | For | One person, on one computer | [A model server that you already have](models.md#a-model-server-that-already-runs), such as vLLM for several sessions at once |
-| Runs the model | Yes, and downloads it | No, you point it at one |
+| Runs the model | Yes, or uses one that is [here already](models.md#on-your-own-computer) or [elsewhere](models.md#a-model-server-that-already-runs) | No, you point it at one |
 | Settings | Options on the command line | Environment variables |
 
 ## `openpersist up`
 
 | Option | Meaning |
 | --- | --- |
-| `--model NAME` | [Another model](models.md) than the one that suits this computer, or the path of a `.gguf` file |
+| `--model NAME` | One of those that `openpersist models` lists, or the path of a `.gguf` file. Without it, the best one that is here |
+| `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
+| `--words` | [Writes speech down while it is spoken](models.md#write-speech-down-while-it-is-spoken). English only |
 | `--port 8080` | Where programs connect |
 | `--folder PATH` | Where downloads and saved sessions go |
 | `--llama-server PROGRAM` | Your own llama.cpp, instead of a download |
@@ -26,7 +28,7 @@ Without `--folder`, everything is here:
 | Mac | `~/Library/Application Support/openpersist` |
 | Linux | `~/.local/share/openpersist` |
 
-`sessions.db` in it holds the saved sessions, `models` the models, and `model.log` what llama.cpp says. Delete the folder and all of it is gone.
+`sessions.db` in it holds the saved sessions, `models` the models, `speech` the one for `--words`, and `model.log` what llama.cpp says. Delete the folder and all of it is gone.
 
 It listens only to programs on this computer.
 
@@ -36,7 +38,7 @@ It listens only to programs on this computer.
 
 | Variable | Meaning | If left out |
 | --- | --- | --- |
-| `ENGINE` | `vllm`, `llama.cpp` or `vllm-inkling` | `vllm` |
+| `ENGINE` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` or `vllm-inkling` | `vllm` |
 | `ENGINE_URL` | The address of the model server, without `/v1` | needed |
 | `ENGINE_KEY` | Its key | none |
 | `ENGINE_SESSION_HEADER` | A header that keeps a session on the same one of several model servers | none |

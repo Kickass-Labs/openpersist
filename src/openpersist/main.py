@@ -1,9 +1,11 @@
-"""The `openpersist` command: `up`, `connect`, and otherwise the browser agent."""
+"""The `openpersist` command: `up`, `models`, `connect`, and otherwise the browser agent."""
 
 import sys
 
 HELP = """openpersist up           Run a model on this computer, ready for your program.
                          `openpersist up --help` lists the options.
+
+openpersist models       List the models that you can use here, also those in Ollama, LM Studio and vLLM.
 
 openpersist connect AGENT
                          Make an open source agent use it. `openpersist connect --help` lists them.
@@ -20,7 +22,7 @@ def main() -> None:
         from openpersist import agents
 
         return agents.main(sys.argv[2:])
-    if sys.argv[1] != "up":
+    if sys.argv[1] not in ("up", "models"):
         from openpersist.client import cli
 
         return cli.main()
@@ -28,7 +30,7 @@ def main() -> None:
         from openpersist.server import local
     except ModuleNotFoundError as e:
         sys.exit(f"The server part is missing ({e.name}). There is none ready-made for this computer.")
-    local.main(sys.argv[2:])
+    (local.models if sys.argv[1] == "models" else local.main)(sys.argv[2:])
 
 
 if __name__ == "__main__":

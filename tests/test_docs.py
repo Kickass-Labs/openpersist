@@ -90,8 +90,8 @@ async def test_the_session_in_the_guide_goes_as_written(store, entry):
                     assert json.loads(event["arguments"]) == {"room": "kitchen", "on": True}
 
 
-def test_the_list_of_several_models_loads(tmp_path):
-    listed, with_ears = re.findall(
+def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
+    listed, with_ears, with_words = re.findall(
         r"```toml\n(.*?)```", (DOCS / "models.md").read_text(encoding="utf-8"), re.DOTALL
     )
     for text in (listed, listed.split('["qwen')[0] + with_ears):
@@ -99,3 +99,7 @@ def test_the_list_of_several_models_loads(tmp_path):
         first, second = load({"MODELS": str(tmp_path / "models.toml"), "GEMMA_KEY": "x"})
         assert (first.model, second.model) == ("gemma-4-12b", "qwen3.5-9b")
     assert second.ears is first
+    monkeypatch.setattr("openpersist.server.words._load", lambda folder, threads: (folder, threads))
+    [only] = load({"MODELS": with_words})
+    assert only.model == "gemma-4-12b"
+    assert only.ears.follow

@@ -46,6 +46,11 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | What you see | What to do |
 | --- | --- |
 | `Answers will start later than they could` | Other programs use the graphics memory. Close them and start again, or take a smaller model |
+| `... can't take pictures`, `can't call functions` | A live session needs both. `openpersist models` lists the models that have them |
+| `... can't be used`, and what went wrong | The model was tried and failed. Small models often do. The message says how; take another one from `openpersist models` |
+| `vLLM was started without ...` | Start it with [the whole command](models.md#a-model-server-that-already-runs) |
+| `... is installed, but offers no model now` | Start that program, and run `openpersist models` again |
+| `No model server could be reached at ...` | Check the address after `--at`, and that the server lets this computer in |
 | `Port 8080 is in use` | Perhaps another `openpersist up` runs in another window. Use or stop that one, or add `--port 8081` and set `OPENPERSIST_SERVER` to `ws://127.0.0.1:8081` |
 | `No NVIDIA card found` | It also uses cards from AMD and Intel. Without any, answers take very long |
 | `The model could not be started` | The lines below it say why. Most often there is too little memory: try `--model gemma-4-e2b` |

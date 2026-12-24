@@ -79,6 +79,21 @@ python evals/early.py ws://127.0.0.1:8080 --model gemma-4-12b --early 0,300
 
 With a stand-in that takes 0.3 s to write down speech and 0.33 s to answer, the call came 0.88 s after the request with 300 ms, about a second before the speaker stopped. Without it, the call came after 2.75 s, 0.9 s after they stopped (medians of 5).
 
+This one says twelve requests with your computer's own voice and counts which functions were called, and how soon after the last word:
+
+```
+python evals/spoken.py ws://127.0.0.1:8080 --models gemma-4-12b --early 0,300
+```
+
+With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from the last word, and include the half second of silence that ends speech:
+
+| | Waits for the pause: right | First call | Asked every 300 ms: right | First call |
+| --- | --- | --- | --- | --- |
+| Gemma hears and writes down speech itself | 24 of 24 | 1.39 s | 6 of 24 | 2.7 s before the end |
+| A speech model writes it down, Gemma gets words only (`--words`) | 24 of 24 | 1.04 s | 20 of 24 | 2.3 s before the end |
+
+`evals/writing.py` checks only the writing down, on recordings of people reading aloud from [LibriSpeech](https://www.openslr.org/12): how many words are wrong, and how soon they are there. `python evals/writing.py --help` says how.
+
 ## Check that other people's agents still connect
 
 This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](../evals/agents/README.md).

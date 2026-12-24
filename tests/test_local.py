@@ -12,11 +12,13 @@ import zipfile
 
 import httpx
 import pytest
+from test_words import Recognizer
 
 import openpersist
 from openpersist import main
 from openpersist.server import local
 from openpersist.server.local import Computer, Problem
+from openpersist.server.words import Words
 
 ASSETS = [
     f"llama-{local.BUILD}-bin-macos-arm64.tar.gz",
@@ -147,7 +149,9 @@ class Model(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps({"modalities": {"vision": True, "audio": "--mmproj" in sys.argv}}).encode())
+        about = {"build_info": "b1", "modalities": {"vision": True, "audio": "--mmproj" in sys.argv}}
+        about |= {"chat_template_caps": {"supports_tools": True}, "data": [{"id": "/models/My-Model-Q4.gguf"}]}
+        self.wfile.write(json.dumps(about).encode())
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -156,7 +160,11 @@ class Model(BaseHTTPRequestHandler):
             os._exit(1)
         self.send_response(200)
         self.end_headers()
-        event = {"choices": [{"delta": {"content": "Hello."}}]}
+        delta = {"content": "Hello."}
+        if "report_colors" in json.dumps(body.get("tools", [])):
+            call = {"name": "report_colors", "arguments": '{"left": "yellow", "right": "red"}'}
+            delta = {"tool_calls": [{"index": 0, "function": call}]}
+        event = {"choices": [{"delta": delta}]}
         self.wfile.write(f"data: {json.dumps(event)}\\n\\ndata: [DONE]\\n\\n".encode())
 
 HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Model).serve_forever()
@@ -204,11 +212,6 @@ async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):
         assert "audio" in listed["input_modalities"]
         async with openpersist.connect("My-Model-Q4", server=f"ws://127.0.0.1:{port}") as live:
             assert await live.ask("Hi") == "Hello."
-
-
-def test_a_model_that_is_nowhere_is_refused(tmp_path):
-    with pytest.raises(Problem, match="gemma-4-12b"):
-        local.find(str(tmp_path / "missing.gguf"))
 
 
 def test_a_model_is_known_to_be_here_once_it_was_downloaded(tmp_path):
@@ -272,3 +275,44 @@ print(kernel.GetPriorityClass(kernel.GetCurrentProcess()), flush=True)
     )
     above_normal, normal = "32768", "32"
     assert done.stdout.split() == [above_normal, normal], done.stderr
+
+
+def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
+    out, taken = io.BytesIO(), []
+    with tarfile.open(fileobj=out, mode="w:bz2") as t:
+        t.addfile(tarfile.TarInfo(f"{local.SPEECH}/tokens.txt"))
+    client = httpx.Client
+
+    def answer(request):
+        taken.append(request.url.path)
+        return httpx.Response(200, content=out.getvalue())
+
+    monkeypatch.setattr(
+        local.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
+    )
+    with pytest.raises(Problem, match="did not arrive"):
+        local.speech_model(tmp_path)
+    digest = f"sha256:{hashlib.sha256(out.getvalue()).hexdigest()}"
+    monkeypatch.setitem(local.SPEECH_FILE, "digest", digest)
+    for _ in range(2):
+        assert (local.speech_model(tmp_path) / "tokens.txt").is_file()
+    assert len(taken) == 2
+    assert [file.name for file in (tmp_path / "speech").iterdir()] == [local.SPEECH]
+
+
+def test_words_say_which_package_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(Problem, match="openpersist\\[words\\]"):
+        local._words(tmp_path)
+
+
+async def test_with_words_the_model_gets_no_sound(program, tmp_path):
+    port = local._free_port()
+    words = Words("", "words", recognizer=Recognizer())
+    async with (
+        local.running("gemma-4-e2b", port, tmp_path, program, [], words=words),
+        httpx.AsyncClient() as http,
+    ):
+        [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
+        assert "audio" in listed["input_modalities"]
+    assert words._pool._shutdown

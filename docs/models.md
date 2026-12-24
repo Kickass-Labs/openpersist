@@ -28,13 +28,40 @@ All four call your functions. A model that doesn't hear needs a second one that 
 
 ## On your own computer
 
-`openpersist up` picks the model that suits your computer. To choose it yourself:
+See what you can use:
 
 ```
-openpersist up --model gemma-4-e4b
+openpersist models
 ```
 
-The model itself is downloaded once, 4 to 8 GB, and runs in [llama.cpp](https://github.com/ggml-org/llama.cpp).
+It looks into Ollama, LM Studio, vLLM and llama.cpp, and says which of their models work with openpersist, which don't, and why:
+
+```text
+You can use:
+  gemma4:e4b   Ollama            sees, hears, calls functions
+  gemma-4-12b  8 GB to download  sees, hears, calls functions, suits this computer best
+
+You can't use:
+  llama3.2:latest  Ollama  can't take pictures
+```
+
+Then start one:
+
+```
+openpersist up --model gemma4:e4b
+```
+
+Without `--model`, `openpersist up` takes the best one that is here already. If there is none, it downloads the one that suits your computer, once, 4 to 8 GB, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+Before a model from another program is used, `up` tries it: the model gets two pictures and has to call a function with what it sees. If that goes wrong, you are told what happened, instead of finding out in your app.
+
+| Program | What to know |
+| --- | --- |
+| Ollama | Nothing to set up. openpersist asks it for enough room for a session, which Ollama itself doesn't give on most cards |
+| LM Studio | Turn on its server, in the app or with `lms server start`. It takes no sound, so add [`--words`](#write-speech-down-while-it-is-spoken) if people speak |
+| vLLM, llama.cpp | They have to be [started with the right options](#a-model-server-that-already-runs) |
+
+Models that run in Ollama's cloud are left out, because your pictures would leave your computer.
 
 ### Your own model file
 
@@ -44,15 +71,24 @@ Any model that llama.cpp can run and that takes pictures works, as a `.gguf` fil
 openpersist up --model /models/my-model-Q4_K_M.gguf
 ```
 
-Apps then name it `my-model-Q4_K_M`. The server asks llama.cpp whether the model hears. The model should also be able to call functions, or it can only talk.
+Apps then name it `my-model-Q4_K_M`. It is tried first, like a model from another program.
 
 ## A model server that already runs
 
-Do you have vLLM or llama.cpp running, on this computer or on a rented GPU? Then start only the session server and point it there. That part needs no GPU. [vLLM](https://github.com/vllm-project/vllm) answers several sessions at once faster than llama.cpp.
+Is your model on another computer, a rented GPU or at a company? Then only the session server runs here, and needs no GPU. Give it the address:
 
 ```
-uv tool install git+https://github.com/Kickass-Labs/openpersist
-export ENGINE=vllm                          # or llama.cpp
+openpersist up --at https://gpu.example.com
+```
+
+It finds out what runs there, the model's name and whether it hears, and tries it. If the server has several models, say which with `--model`. If it asks for a key, set `ENGINE_KEY` before. Any server with OpenAI's chat format can be tried this way.
+
+Pictures, sound and words travel to that server, so use one you trust, and `https` unless it is on your own network. A key is only sent over `https`.
+
+For many users at once, run `openpersist-server`, which takes [everything from settings](server.md#openpersist-server) and starts without trying the model:
+
+```
+export ENGINE=vllm                          # or llama.cpp, ollama, lm-studio, openai
 export ENGINE_URL=https://gpu.example.com   # without /v1
 export ENGINE_KEY=its-key                   # if it asks for one
 export MODEL=gemma-4-12b                    # the name that the model server knows it by
@@ -60,7 +96,7 @@ export HEARS=1                              # if the model takes sound
 openpersist-server
 ```
 
-The model server must be started so that it can call functions and reuse what it has read. For vLLM, with Gemma 4 12B:
+[vLLM](https://github.com/vllm-project/vllm) answers several sessions at once faster than the others. The model server must be started so that it can call functions and reuse what it has read. For vLLM, with Gemma 4 12B:
 
 ```
 vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
@@ -80,7 +116,7 @@ vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
 
 The chat template is a file from vLLM's own repository. For sound, vLLM also needs `pip install av scipy soundfile soxr`.
 
-Pictures, sound and words travel to that server, so use one you trust, and `https` unless it is on your own network.
+llama.cpp needs `--jinja`, the model's `mmproj` file with `--mmproj`, and room for a session with `--ctx-size 14336`.
 
 ## Several models on one server
 
@@ -105,8 +141,8 @@ MODELS=models.toml openpersist-server
 
 | Setting | Meaning |
 | --- | --- |
-| `engine` | `vllm`, `llama.cpp`, or `vllm-inkling` for Inkling 2 Mini, which only runs [the browser agent](browser.md) |
-| `url` | The address of the model server, without `/v1` |
+| `engine` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` for any other server with OpenAI's chat format, `vllm-inkling` for Inkling 2 Mini, which only runs [the browser agent](browser.md), or `sherpa-onnx` to [write speech down](#write-speech-down-while-it-is-spoken) |
+| `url` | The address of the model server, without `/v1`. Not for `sherpa-onnx` |
 | `key` | The name of the environment variable with its key |
 | `hears` | Whether the model takes sound |
 | `ears` | Another table in the file, whose model writes speech down for this one |
@@ -124,6 +160,43 @@ engine = "llama.cpp"
 url = "http://127.0.0.1:9000"
 ears = "gemma-4-12b"
 ```
+
+### Write speech down while it is spoken
+
+A small speech model can do that part for any other model. It runs inside the server, on the processor and not on the graphics card, and has the words nearly as soon as they are said. The model that answers then gets pictures and text only, whichever one it is.
+
+On your own computer, install `openpersist[words]` in place of `openpersist`, and add one option. It downloads the speech model once, 100 MB:
+
+```
+openpersist up --words
+```
+
+On a server, unpack a streaming model for [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and give its folder a table of its own:
+
+```toml
+[words]
+engine = "sherpa-onnx"
+folder = "/models/sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
+threads = 2                # processor threads for it; 2 if left out
+
+["gemma-4-12b"]
+engine = "llama.cpp"
+url = "http://127.0.0.1:9000"
+ears = "words"
+```
+
+Apps can't pick `words`. With `hears = true` as well, the model that answers gets the recording and the words.
+
+These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA and know English only. Gemma is there to compare:
+
+| Model | Wrong words | The rest of the words come after | Processor time for a second of speech | Wrong words after 2 s of a sentence |
+| --- | --- | --- | --- | --- |
+| FastConformer, 80 ms (`openpersist up --words`) | 3.4% | 0.02 s | 0.15 s | 8.5% |
+| Nemotron Speech Streaming, 560 ms | 2.7% | at once | 0.20 s | 4.3% |
+| Nemotron Speech Streaming, 160 ms | 3.2% | 0.08 s | 0.58 s | 7.2% |
+| Gemma 4 12B, on an RTX 4080 | 4.4% | 0.30 s | none | 21.5% |
+
+Medians of 60 LibriSpeech recordings, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The speech models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. FastConformer writes no capitals and no punctuation. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second. Check the licences before you sell something with them: Nemotron's allows it, and for FastConformer NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
 
 ## What makes a model work well
 
