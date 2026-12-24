@@ -15,7 +15,7 @@ All three can be on one computer, or each somewhere else.
 ## From a frame to an action
 
 1. **Your app sends frames** whenever the screen or camera changes. The server keeps the newest one.
-2. **Someone speaks or types.** Half a second of silence ends what was said, and starts an answer. Text starts one when your app asks for it.
+2. **Someone speaks or types.** Half a second of silence ends what was said, and starts an answer. Text starts one when your app asks for it. If you turn it on, the model is also asked [while someone is still speaking](protocol.md#acting-while-someone-speaks), and can act before they finish.
 3. **The model gets a short prompt:** your instructions, your functions, what was said and done so far, and the newest frame. The model server still remembers the beginning, so it only reads what is new.
 4. **The answer streams back** while the model writes it: words, or a call to one of your functions. The arguments of a finished call always fit your function's schema.
 5. **Your app carries out the call** and sends back the result with a fresh frame.

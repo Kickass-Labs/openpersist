@@ -35,6 +35,8 @@ console.log(await live.ask("Who is there?"));
 | `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed` means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |
 
+With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
+
 `watch` and `listen` return a function that stops them. The page connects again by itself after a break.
 
 ## Over WebRTC

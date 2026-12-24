@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import random
+import ssl
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
@@ -66,17 +67,23 @@ async def connect(
     session: str = "",
     rate: int = 24_000,
     pause: float | None = 0.5,
+    early: float | None = None,
 ) -> AsyncIterator["LiveSession"]:
     """Opens a session, or picks up an earlier one if you give its id as `session`.
 
     A server that has only one model needs no `model`, such as `openpersist up`.
     `server` and `key` come from OPENPERSIST_SERVER and OPENPERSIST_KEY if you leave them out. `rate` is the sample
     rate of what you give to `hear`. A `pause` in speech of this many seconds starts an answer; with None, only
-    `answer` does.
+    `answer` does. With `early`, the model can also call your functions while someone is still speaking: it is asked
+    again after this many seconds of new speech, such as 0.3.
     """
+    if early is not None and pause is None:
+        raise ValueError("early needs a pause, because something has to end what is said")
     server = server or os.environ.get("OPENPERSIST_SERVER", HERE)
     known = {t.name: t for t in map(tool, tools)}
     turns = None if pause is None else {"type": "server_vad", "silence_duration_ms": int(pause * 1000)}
+    if early is not None:
+        turns["early_response_ms"] = int(early * 1000)
     settings = {
         "type": "realtime",
         "tools": [t.describe() for t in known.values()],
@@ -208,9 +215,10 @@ class LiveSession:
             await self._stay_connected()
         except Exception as e:  # noqa: BLE001
             self._failure = _explained(e)
-            if isinstance(e, OSError) and self._server == HERE and not self._began:
+            if isinstance(e, OSError) and not isinstance(e, ssl.SSLError) and not self._began:
                 self._failure = SessionError(
-                    f"there is no server at {HERE}. Start one, or set OPENPERSIST_SERVER to the address of another"
+                    f"there is no server at {self._server}. Start one with `openpersist up`, or set OPENPERSIST_SERVER"
+                    " to the address of another"
                 )
             for ask in self._asks:
                 if not ask.answer.done():

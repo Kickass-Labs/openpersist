@@ -1,6 +1,7 @@
 """Which models this server offers. Clients name one when they connect, and never see where it runs.
 
-One model comes from the environment. For several, MODELS names a TOML file, with a table for each:
+One model comes from the environment. For several, MODELS names a TOML file, or is the text of one, with a
+table for each:
 
     [gemma-4-12b]
     engine = "vllm"                 # or vllm-inkling, llama.cpp
@@ -31,8 +32,11 @@ def load(
 ) -> list[ModelServer]:
     """`engines` are the kinds of model servers there are. Raises ValueError if something is missing or misspelt."""
     if path := env.get("MODELS"):
-        with open(path, "rb") as file:
-            tables = tomllib.load(file)
+        if "\n" in path:
+            path, tables = "MODELS", tomllib.loads(path)
+        else:
+            with open(path, "rb") as file:
+                tables = tomllib.load(file)
         if not tables:
             raise ValueError(f"{path} lists no models")
         servers = {name: _model(name, table, env, engines) for name, table in tables.items()}

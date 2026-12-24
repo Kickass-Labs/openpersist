@@ -42,7 +42,7 @@ It listens only to programs on this computer.
 | `ENGINE_SESSION_HEADER` | A header that keeps a session on the same one of several model servers | none |
 | `MODEL` | The model's name, for the model server and for apps | needed |
 | `HEARS` | `1` if the model takes sound | no |
-| `MODELS` | A file with [several models](models.md#several-models-on-one-server), in place of all of the above | none |
+| `MODELS` | A file with [several models](models.md#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |
 | `MAX_SESSIONS` | Sessions at once | `4` |
 | `ORIGINS` | Web pages that may connect, with spaces between them | none |
 | `SESSIONS_FILE` | Where sessions are saved | `sessions.db` |

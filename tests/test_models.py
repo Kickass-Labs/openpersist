@@ -50,7 +50,11 @@ def test_models_from_a_file(tmp_path):
         '[a]\nurl = "http://a:8000"\nmax_sessions = 2\n'
         '["b-12b"]\nengine = "llama.cpp"\nurl = "https://b"\nkey = "B_KEY"\nhears = true\n'
     )
-    a, b = models.load({"MODELS": str(file), "B_KEY": "secret"})
+    for where in (str(file), file.read_text()):  # some hosts take variables, but no files
+        check(*models.load({"MODELS": where, "B_KEY": "secret"}))
+
+
+def check(a, b):
     assert (a.model, a.max_sessions, a.hears, a.separates_customers) == ("a", 2, False, True)
     assert (b.model, b.max_sessions, b.hears, b.separates_customers) == ("b-12b", None, True, False)
     assert b._http.headers["Authorization"] == "Bearer secret"

@@ -16,7 +16,7 @@ Web pages can also use [WebRTC](#over-webrtc), with the same events.
 | --- | --- |
 | `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`. Also `tool_choice` (`auto`, `none`, `required` or one function) and `max_output_tokens` |
 | `input_image_buffer.append` with `image`, a JPEG or PNG data URL | A new frame. The model is shown the newest one. While it works through several steps for one request, it also sees the last two it acted on. Of older frames it knows what was said and done about them. With an `event_id`, you get `input_image_buffer.appended` once it has arrived: wait for that before you send the next one, or frames pile up on a slow line and hold up everything behind them |
-| `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says otherwise. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself |
+| `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says otherwise. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself. For calls before the pause, see [acting while someone speaks](#acting-while-someone-speaks) |
 | `conversation.item.create` | A `message` with `input_text` and `input_image` parts, or the `function_call_output` of a call. A message with an `id` you sent before is not added twice. To load an earlier conversation, send its `user` and `assistant` messages in order. A `system` message reaches the model as a note from the app |
 | `conversation.item.delete` with `item_id` | The model no longer sees the item, also after a break. Deleting a call deletes its result. Useful for old pictures, which cost tokens in every answer |
 | `conversation.item.retrieve` with `item_id` | Asks for one item |
@@ -81,6 +81,34 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 < {"type": "response.output_text.delta", "delta": "The kitchen light is on.", ...}
 < {"type": "response.done", ...}
 ```
+
+## Acting while someone speaks
+
+There are two ways to listen, and your app picks one:
+
+- **Wait for the pause.** The default, as at OpenAI: the model is asked once someone has stopped speaking.
+- **Keep feeding.** The model is asked again and again while someone is still speaking, each time with everything they said so far. It can call your functions in the middle of a sentence.
+
+Turn the second one on in `session.update`, with the milliseconds of new speech after which the model is asked again:
+
+```json
+{"type": "session.update", "session": {"type": "realtime", "audio": {"input": {"turn_detection": {"type": "server_vad", "early_response_ms": 300}}}}}
+```
+
+`early_response_ms` is 100 to 5000, and is ours, not OpenAI's. In the clients it is `early=0.3`. The rest of the connection stays the same:
+
+- **Calls come as always,** but between `speech_started` and `speech_stopped`. Send the result, a new frame and `response.create` as always. The model then goes on with what it hears next.
+- **Words wait.** While someone speaks, only calls go out. The answer in words comes after the pause, and the model then knows what it already did. A typed question is still answered at once.
+- **You hear nothing of a look that found nothing to do.** One that is still running when the speech ends is dropped, so the answer after the pause is not later than without this mode.
+- **What is said stays one item,** also if calls already followed from it. Its `conversation.item.added` comes early, with the status `in_progress`, and its `conversation.item.done` when it is complete.
+- **The model can correct itself.** After "delete the draft, no, open it", it sees the whole sentence and its own call, and can call something else. It can't undo what your function did. So while someone speaks, hold back what can't be undone, or ask first.
+- `input_audio_buffer.clear` drops what is being said. If nothing followed from it yet, `conversation.item.deleted` comes.
+
+It needs functions, `tool_choice` `auto` and `create_response`. The model is asked one question at a time, so on a slow model the looks are further apart than you asked for.
+
+**What it costs:** more requests. With 300 ms, a request of two seconds with four more words behind it took 8 answers and 8 transcripts instead of 2 and 1. The model server still knows the start of the prompt, so most of each is not read again, but a company that hosts the model may charge for it. `GET /v1/usage` counts them.
+
+**How well it works depends on the model.** It has to know when half a sentence is enough. In a small test with four sentences in made-up voices, Gemma 4 12B closed a garage door in the middle of a sentence as asked, but it also misheard the first second or two of all four, and made a wrong call each time. A model of its own for [writing speech down](models.md) (`ears`) can help, and so can `instructions` that say what must be certain first. With `transcription` null it goes by the sound alone, which is faster, but Gemma 4 12B then mostly failed on half sentences in the same test.
 
 ## With OpenAI's package
 

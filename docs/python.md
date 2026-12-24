@@ -32,6 +32,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `session` | The id of an earlier session, to pick it up |
 | `rate` | Samples a second of the sound you send. 24,000 if you leave it out |
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
+| `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
 
 ## Give it functions
 

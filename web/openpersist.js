@@ -30,8 +30,9 @@ export class SessionError extends Error {}
  * `key` is a function that gets a fresh short-lived key from your own server, because each connection needs one.
  * Leave it out for a server without keys. A tool is `{name, description, parameters, run}`, where `parameters` is
  * a JSON Schema and `run` takes the arguments as one object. With `transport: "webrtc"`, video and sound take less of
- * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in speech of this many seconds starts an
- * answer; with null, only `answer` does.
+ * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in
+ * speech of this many seconds starts an answer; with null, only `answer` does. With `early`, the model can also call
+ * your functions while someone is still speaking: it is asked again after this many seconds of new speech, such as 0.3.
  */
 export async function connect(options) {
   const live = new LiveSession(options);
@@ -72,8 +73,21 @@ class LiveSession {
   #onItsWay = ""; // the frame that the server has not confirmed yet
   #arrival;
 
-  constructor({ server = "ws://127.0.0.1:8080", model = "", key, instructions, tools = [], session = "", pause = 0.5, transport = "websocket" }) {
+  constructor({
+    server = "ws://127.0.0.1:8080",
+    model = "",
+    key,
+    instructions,
+    tools = [],
+    session = "",
+    pause = 0.5,
+    early = null,
+    transport = "websocket",
+  }) {
     if (!["websocket", "webrtc"].includes(transport)) throw new SessionError('transport must be "websocket" or "webrtc"');
+    if (early !== null && pause === null) throw new SessionError("early needs a pause, because something has to end what is said");
+    const turns = pause === null ? null : { type: "server_vad", silence_duration_ms: Math.round(pause * 1000) };
+    if (early !== null) turns.early_response_ms = Math.round(early * 1000);
     this.transport = transport; // the one in use: "webrtc" becomes "websocket" where it can't connect
     this.id = session;
     this.model = model;
@@ -90,7 +104,7 @@ class LiveSession {
       audio: {
         input: {
           format: { type: "audio/pcm", rate: RATE },
-          turn_detection: pause === null ? null : { type: "server_vad", silence_duration_ms: Math.round(pause * 1000) },
+          turn_detection: turns,
         },
       },
     };

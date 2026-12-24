@@ -186,6 +186,12 @@ async def test_a_server_with_several_models_needs_a_name(store):
                 pass
 
 
+async def test_an_address_without_a_server_is_named():
+    with pytest.raises(openpersist.SessionError, match="there is no server at ws://127.0.0.1:9. Start one"):
+        async with openpersist.connect(server="ws://127.0.0.1:9"):
+            pass
+
+
 async def test_a_refusal_says_why(store):
     async with serving(Talker(), store=store, app="") as url:
         with pytest.raises(openpersist.SessionError, match="unknown model; this server has test"):

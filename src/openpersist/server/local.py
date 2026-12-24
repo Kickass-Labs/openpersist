@@ -409,7 +409,9 @@ def main(arguments: list[str]) -> None:
         metavar="MODEL",
         help=f"instead of the one that suits this computer: {', '.join(MODELS)}, or a .gguf file that you have",
     )
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument(
+        "--port", type=int, default=8080, help="where your program connects; 8080 if you leave it out"
+    )
     p.add_argument("--folder", type=Path, default=folder(), help="for downloads and saved sessions")
     p.add_argument("--llama-server", metavar="PROGRAM", help="your own llama-server, instead of a download")
     p.add_argument(

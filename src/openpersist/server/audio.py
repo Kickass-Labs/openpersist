@@ -77,12 +77,21 @@ class Ear:
         another one for the same speech, for ever."""
         self._kept, self._rest = bytearray(), b""
         self._spoken = 0  # milliseconds of speech in what is kept
+        self._new, self._new_speech = (
+            0,
+            False,
+        )  # milliseconds that `so_far` has not given yet, and if any is speech
         if not self.speaking:
             self._loud = 0
 
     @property
     def seconds(self) -> float:
         return len(self._kept) / 2 / self.rate
+
+    @property
+    def new_ms(self) -> int:
+        """How much sound came since `so_far`, while someone speaks. 0 if they said nothing in it."""
+        return self._new if self.speaking and self._new_speech and self._spoken >= START_MS else 0
 
     def hear(self, pcm: bytes) -> Iterator[str]:
         """Takes in more sound. Yields "started" and "stopped" as they happen; call `take` at each "stopped"."""
@@ -99,8 +108,10 @@ class Ear:
             self._quiet = 0 if loud else self._quiet + WINDOW_MS
             self._kept += window
             self._spoken += WINDOW_MS if loud and self.speaking else 0
+            self._new, self._new_speech = self._new + WINDOW_MS, self._new_speech or loud
             if not self.speaking:
                 del self._kept[: -self.rate * (self.lead_ms + START_MS) // 1000 * 2]
+                self._new, self._new_speech = min(self._new, self.lead_ms + START_MS), loud
                 if self._loud >= START_MS:
                     self.speaking, self._spoken = True, self._loud
                     yield "started"
@@ -111,8 +122,14 @@ class Ear:
 
     def take(self) -> list[bytes]:
         """Empties the buffer into WAV recordings, each short enough for the model."""
-        kept, most = bytes(self._kept), self.rate * MAX_SECONDS * 2
+        recordings = self.so_far()
         self._kept.clear()
+        return recordings
+
+    def so_far(self) -> list[bytes]:
+        """The same without emptying it, for a look at what is still being said."""
+        kept, most = bytes(self._kept), self.rate * MAX_SECONDS * 2
+        self._new, self._new_speech = 0, False
         return [_wav(kept[i : i + most], self.rate) for i in range(0, len(kept), most)]
 
 

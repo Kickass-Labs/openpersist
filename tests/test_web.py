@@ -210,6 +210,25 @@ async def test_frames_wait_for_each_other_on_a_slow_line(store):
         await page.wait_for_function("sent === 2")
 
 
+async def test_it_acts_while_someone_is_still_speaking(store, tmp_path, transport):
+    recording = str(tmp_path / "speech.wav")
+    with wave.open(recording, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(RATE)
+        file.writeframes(sound(30))
+    engine = Talker([press("Export")], *([WAIT] for _ in range(200)))
+    async with (
+        serving(engine, store=store, origins=Anyone(), app="") as url,
+        page_for(url, recording=recording) as page,
+    ):
+        await page.evaluate(CONNECT, options(url, early=0.3, transport=transport))
+        await page.evaluate("window.heard = []; live.on('*', ({ type }) => heard.push(type)); 0")
+        await page.evaluate("live.listen().then(() => 0)")
+        await page.wait_for_function("pressed.length === 1")
+        assert "input_audio_buffer.speech_stopped" not in await page.evaluate("heard")
+
+
 async def test_what_a_function_changed_is_in_the_video_before_the_model_goes_on(store):
     """The video and the results travel separately, so the server has to wait for the right frame."""
     engine = Talker(*[[press("Next")] for _ in range(5)], ["Done."])

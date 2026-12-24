@@ -6,7 +6,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 
 | What you see | What to do |
 | --- | --- |
-| `there is no server at ws://127.0.0.1:8080` | Start one with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
+| `there is no server at ...` | Check the address. Start one on this computer with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
 | `a working key is needed`, or `401` | The key is missing or wrong. Check that `OPENPERSIST_KEY` is set in this window |
 | `a key must not be sent over an open connection` | Use an address that begins with `wss://` |
 | `403` with a key | The hours of the key, or the free hours that everyone shares, are used up. The answer says which, and `GET /v1/usage` shows yours |

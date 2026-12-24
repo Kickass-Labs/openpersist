@@ -71,6 +71,14 @@ This sends a new screen with a spoken request every few seconds, for several ses
 python evals/talking.py ws://127.0.0.1:8080 --model gemma-4-12b --sessions 1,2,4,8
 ```
 
+This one compares the two ways to listen: how soon a function is called when someone asks for it and [goes on speaking](protocol.md#acting-while-someone-speaks). With `--stand-in` it needs no model.
+
+```
+python evals/early.py ws://127.0.0.1:8080 --model gemma-4-12b --early 0,300
+```
+
+With a stand-in that takes 0.3 s to write down speech and 0.33 s to answer, the call came 0.88 s after the request with 300 ms, about a second before the speaker stopped. Without it, the call came after 2.75 s, 0.9 s after they stopped (medians of 5).
+
 ## Check that other people's agents still connect
 
 This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](../evals/agents/README.md).
