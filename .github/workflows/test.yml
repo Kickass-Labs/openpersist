@@ -21,6 +21,7 @@ jobs:
       - run: playwright install --with-deps chromium
       - run: npm ci --prefix tests/openai-js
       - run: pytest
+      - run: docker build -t openpersist . && docker run --rm openpersist python -c "import openpersist.server.app, openpersist.guide"
 
   # What developers run on their own computers: the client, the guide and the service. Browser tests stay on Linux.
   desktop:

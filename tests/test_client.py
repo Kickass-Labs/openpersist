@@ -13,6 +13,7 @@ import openpersist
 from openpersist.client import live as browser
 from openpersist.client import session as client
 from openpersist.client.tools import tool
+from openpersist.server import platforms
 
 
 def place(url):
@@ -271,3 +272,14 @@ async def test_a_missing_address_is_explained(monkeypatch, unused_tcp_port):
 async def test_a_key_is_never_sent_unencrypted():
     with pytest.raises(browser.SessionError, match="wss"):
         await browser.run(None, "a goal", "ws://example.com", "test", None, key="op_x")
+
+
+async def test_a_proxy_is_not_asked_for_what_runs_on_this_computer(store, monkeypatch):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    async with serving(Talker(["Hello."]), store=store, app="") as url:
+        async with openpersist.connect("test", server=place(url)) as live:
+            assert await live.ask("Hi") == "Hello."
+        await platforms.at(place(url).replace("ws", "http", 1))  # raises if nothing can be reached

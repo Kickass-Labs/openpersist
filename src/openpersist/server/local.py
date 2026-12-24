@@ -34,7 +34,7 @@ from openpersist.client.tools import SOURCE
 from openpersist.server import platforms
 from openpersist.server.app import Service
 from openpersist.server.door import door
-from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting
+from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting, http_to
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
 from openpersist.server.words import Words
@@ -329,10 +329,10 @@ class ModelProcess:
         self.weights.mkdir(parents=True, exist_ok=True)
         before, shown, waited = _size(self.weights), 0.0, 0
         self._start()
-        async with httpx.AsyncClient() as http:
+        async with http_to(self.url) as http:
             while True:
                 with suppress(httpx.HTTPError):
-                    if (await http.get(f"{self.url}/health", timeout=5)).status_code == 200:
+                    if (await http.get("/health", timeout=5)).status_code == 200:
                         return
                 if self._process.poll() is not None:
                     raise Problem(

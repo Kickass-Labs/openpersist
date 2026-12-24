@@ -30,8 +30,8 @@ from openpersist.server.engine import (
     Starting,
     TooLong,
     Unavailable,
+    http_to,
     is_here,
-    with_key,
 )
 
 ANSWERS_IN = 5  # seconds that a platform has to say what it is
@@ -212,7 +212,7 @@ PLATFORMS = {
 async def at(url: str, key: str = "") -> list[Found]:
     """The models of one server. Raises httpx.HTTPError if there is none, and ValueError if the address is no good."""
     url = url.rstrip("/").removesuffix("/v1")
-    async with httpx.AsyncClient(base_url=url, headers=with_key(url, key), timeout=ANSWERS_IN) as http:
+    async with http_to(url, key, timeout=ANSWERS_IN) as http:
         for name, platform in PLATFORMS.items():
             if (models := await platform.ask(http)) is not None:
                 return [replace(model, platform=name, url=url) for model in models]

@@ -12,7 +12,7 @@ from playwright.async_api import Error as PlaywrightError
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
-from openpersist.client.session import FIRST_PAUSE, KEEP_TRYING, SessionError, headers, worth_retrying
+from openpersist.client.session import FIRST_PAUSE, KEEP_TRYING, SessionError, headers, proxy, worth_retrying
 
 FRAME_EVERY = 0.5  # seconds between looks at the screen
 RESEND_AFTER = 2.0  # an unchanged screen is sent again after this long, so a wrong "wait" gets another chance
@@ -45,6 +45,7 @@ async def run(
             async with connect(
                 f"{server}/v1/realtime?{urlencode(query)}",
                 additional_headers=authorization,
+                proxy=proxy(server),
                 max_size=None,
                 open_timeout=10,
                 ping_interval=5,

@@ -52,6 +52,11 @@ def headers(server: str, key: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def proxy(server: str) -> bool | None:
+    """Whether to go through the proxy that the environment names, if any. It can't reach this computer."""
+    return None if urlsplit(server).hostname in LOCAL else True
+
+
 def worth_retrying(e: Exception) -> bool:
     if isinstance(e, InvalidStatus):
         return e.response.status_code == 429 or e.response.status_code >= 500
@@ -249,6 +254,7 @@ class LiveSession:
                 async with open_socket(
                     f"{self._server}/v1/realtime?{urlencode(query)}",
                     additional_headers=self._headers,
+                    proxy=proxy(self._server),
                     max_size=None,
                     open_timeout=10,
                     ping_interval=5,

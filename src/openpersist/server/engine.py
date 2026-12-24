@@ -129,11 +129,13 @@ class Thoughts:
         return text
 
 
-def with_key(url: str, key: str) -> dict[str, str]:
-    """The headers that carry a key, but not over a connection that others can read."""
+def http_to(url: str, key: str = "", **options) -> httpx.AsyncClient:
+    """For requests to a model server. Its key does not go over a connection that others can read."""
     if key and url.startswith("http://") and not is_here(url):
         raise ValueError("a key must not be sent over an open connection; use an https:// address")
-    return {"Authorization": f"Bearer {key}"} if key else {}
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    # A proxy from the environment, as many companies have, can't reach this computer.
+    return httpx.AsyncClient(base_url=url, headers=headers, trust_env=not is_here(url), **options)
 
 
 def is_here(url: str) -> bool:
@@ -168,9 +170,7 @@ class ModelServer:
     def __init__(self, url: str, model: str, key: str = "", session_header: str = "", timeout: float = 60):
         """`session_header` names a header that keeps a session on one of several model servers, near its cache."""
         self.model, self._session_header = model, session_header
-        self._http = httpx.AsyncClient(
-            base_url=url, headers=with_key(url, key), timeout=timeout, limits=LIMITS
-        )
+        self._http = http_to(url, key, timeout=timeout, limits=LIMITS)
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         """How this server is told to keep to a pattern, to keep customers apart and not to think first."""
