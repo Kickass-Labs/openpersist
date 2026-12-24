@@ -8,7 +8,7 @@ async with client.realtime.connect(model="gemma-4-12b") as live:
     ...
 ```
 
-Our additions are `input_image_buffer.append`, for video, and `&session=ID`, which picks up a saved session. A server with only one model takes connections without `model`. If the server needs a key, send it as `Authorization: Bearer KEY`. Web pages [do it differently](web.md). `GET /v1/models` lists the models, what each takes, and under `sent_to` the other companies that get what a session on it contains.
+Our additions are `input_image_buffer.append`, for video, and `&session=ID`, which picks up a saved session. Without `model`, you get the server's first one. If the server needs a key, send it as `Authorization: Bearer KEY`. Web pages [do it differently](web.md). `GET /v1/models` lists the models, what each takes, and under `sent_to` the other companies that get what a session on it contains.
 
 Web pages can also use [WebRTC](#over-webrtc), with the same events.
 

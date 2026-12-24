@@ -317,6 +317,7 @@ class Conversation:
             "tools": [{"type": "function", **tool} for tool in self.options.tools.values()],
             "tool_choice": self.options.choice,
             "max_output_tokens": self.options.most or "inf",
+            "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
             "output_modalities": ["text"],
             "audio": {"input": listening},
             "unconfirmed_calls": list(self._calls.values()),

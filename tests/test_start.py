@@ -16,7 +16,7 @@ SWITCH = {"name": "switch_light", "arguments": '{"room": "kitchen", "on": true}'
 
 
 async def test_the_guide_works_as_written(store, entry, tmp_path):
-    [sdk_way] = python_in("start.md")
+    sdk_way, _ = python_in("start.md")
     [openai_way] = [code for code in python_in("protocol.md") if "asyncio.run" in code]
     [events] = [code for code in python_in("python.md") if code.startswith("async for event")]
     door, key = entry
@@ -34,6 +34,38 @@ async def test_the_guide_works_as_written(store, entry, tmp_path):
             "print()", "return"
         )
         assert await run(sdk_way.replace(asks, reading), tmp_path, env) == ["Yes."]
+
+
+SOUND_SYSTEM = """
+import threading
+
+class PortAudioError(Exception): ...
+
+class RawInputStream:
+    def __init__(self, rate, blocksize, device, *, channels, dtype, callback):
+        self.pieces = [b"\\0\\x40\\0\\xc0" * (blocksize // 2)] * 10 + [bytes(2 * blocksize)] * 30
+        self.callback = callback
+
+    def start(self):
+        threading.Thread(target=lambda: [self.callback(piece, 0, None, None) for piece in self.pieces]).start()
+
+    def close(self): ...
+"""
+
+
+async def test_the_program_that_sees_and_hears_works_as_written(store, entry, tmp_path):
+    _, watching = python_in("start.md")
+    (tmp_path / "sounddevice.py").write_text(SOUND_SYSTEM)
+    door, key = entry
+    note = {"name": "remember", "arguments": '{"note": "Milk"}'}
+    engine = Talker([[note]], ["Written down."])
+    engine.model, engine.hears = "gemma-4-12b", True
+    async with serving(engine, store=store, app="", door=door) as url:
+        env = os.environ | {"OPENPERSIST_SERVER": url.split("/v1/")[0], "OPENPERSIST_KEY": key or "none"}
+        once = watching.replace('print(event["text"])', 'return print(event["text"])')
+        said = await run(once.replace('"notes.txt"', repr(str(tmp_path / "notes.txt"))), tmp_path, env)
+    assert said == ["Talk to it. Ctrl+C stops it.", "Written down."]
+    assert (tmp_path / "notes.txt").read_text() == "Milk\n"
 
 
 def python_in(page: str) -> list[str]:

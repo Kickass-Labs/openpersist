@@ -30,6 +30,7 @@ SILENCE = 10  # seconds that a model server may say nothing while it answers, be
 LIMITS = httpx.Limits(keepalive_expiry=300)
 # How llama.cpp, vLLM and OpenAI's format say that a prompt has too many tokens.
 TOO_MUCH = r"exceed_context_size|exceeds the available context|context_length_exceeded|maximum (context|model|input) length"
+ENOUGH = 12_288  # tokens; with less room than this, a session forgets early
 CONTEXT = (
     14_336  # tokens; room for the prompt that the service builds with 6 frames, and for writing down speech
 )
@@ -81,6 +82,10 @@ class TooLong(EngineError):
 
 class Unavailable(EngineError):
     """The model server is away or too busy, so the same request may work a little later."""
+
+
+class Starting(Unavailable):
+    """The model server says that the model isn't there yet."""
 
 
 class Thoughts:
@@ -336,7 +341,7 @@ class ModelServer:
             return kind(f"model server answered {status}: {text[:300]}")
         log.warning("%s: model server answered %s: %s", self.model, status or "with an error", text[:300])
         if status == 503:  # what a host says while it starts the model
-            return kind("the model is starting or away; starting can take a few minutes")
+            return Starting("the model is starting or away; starting can take a few minutes")
         if status == 429:
             return kind("the model has too much to do right now")
         return kind(f"model server answered {status}" if status else "model server failed")

@@ -356,6 +356,8 @@ async def test_a_server_elsewhere_gets_its_key_and_is_named_to_apps(servers, mon
     servers[1].clear()
     await platforms.here()  # what runs here has nothing to do with that key
     assert not any("Authorization" in r.headers for r in servers[1])
+    with pytest.raises(Problem, match="https://gpu.example.com"):
+        await local.borrow("", "gpu.example.com", Computer("Linux", False))
     with pytest.raises(Problem, match="open connection"):
         await local.borrow("", "http://gpu.example.com", Computer("Linux", False))
 
@@ -372,3 +374,33 @@ async def test_the_list_says_what_works_what_does_not_and_what_to_type(
     assert "gemma-4-12b" not in use  # too large
     assert "can't call functions" in no
     assert "openpersist up --model" in no
+
+
+async def test_a_server_that_is_still_starting_is_waited_for(servers, monkeypatch, capsys):
+    call = {"index": 0, "id": "a", "function": {"name": "report_colors", "arguments": json.dumps(RIGHT)}}
+    away, answers = httpx.Response(503), [httpx.Response(503), events({"tool_calls": [call]})]
+    server = {"/props": away, "/v1/chat/completions": lambda _: answers.pop(0)}
+    servers[0]["https://gpu.example.com"] = server
+
+    async def sleep(seconds):
+        server.pop("/props", None)
+        server["/v1/models"] = OPEN_ROUTER["/v1/models"]
+
+    monkeypatch.setattr(local.asyncio, "sleep", sleep)
+    engine = await local.borrow("", "https://gpu.example.com", Computer("Linux", False))
+    assert engine.model == "a/sees"
+    assert "still starting" in capsys.readouterr().out
+    assert not answers  # the model was waited for too, after the server
+    monkeypatch.setattr(local, "WAKES_IN", -1)
+    server["/props"] = away
+    with pytest.raises(Problem, match="could be reached"):
+        await local.borrow("", "https://gpu.example.com", Computer("Linux", False))
+
+
+async def test_a_wrong_key_is_told_apart_from_a_missing_one(servers, monkeypatch):
+    servers[0]["https://gpu.example.com"] = {"/props": httpx.Response(401)}
+    with pytest.raises(Problem, match="wants a key"):
+        await local.borrow("", "https://gpu.example.com", Computer("Linux", False))
+    monkeypatch.setenv("ENGINE_KEY", "wrong")
+    with pytest.raises(Problem, match="did not take the key"):
+        await local.borrow("", "https://gpu.example.com", Computer("Linux", False))

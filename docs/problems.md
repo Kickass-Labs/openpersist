@@ -11,7 +11,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `a key must not be sent over an open connection` | Use an address that begins with `wss://` |
 | `403` with a key | The hours of the key, or the free hours that everyone shares, are used up. The answer says which, and `GET /v1/usage` shows yours |
 | `this web page may not connect`, or `403` in a browser | [Name the page](web.md#keys) in `ORIGINS`, or with `openpersist up --origin` |
-| `unknown model`, or `404` | The server has no model with that name. The message lists those it has, and so does `GET /v1/models`. A server with only one needs no name from our clients |
+| `unknown model`, or `404` | The server has no model with that name. The message lists those it has, and so does `GET /v1/models`. Without a name, you get the first of them |
 | `this session belongs to the model ...`, or `409` | Pick a session up with the model it started on |
 | `unknown session` | The id is wrong, or the session was saved on another server or by another customer |
 | `429`, `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
@@ -36,6 +36,9 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `needs a type hint` | Give each argument of your function a type, such as `room: str` |
 | The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](models.md#a-model-server-that-already-runs) |
 | Speech gets no answer | The model has to hear: `audio` is under `input_modalities` in `GET /v1/models`. A recording also needs [silence at its end](python.md#let-it-hear-you) |
+| `takes no sound` | Pick a model with `audio` under `input_modalities` in `GET /v1/models` |
+| `the microphone gives no sound at all` | It is muted, or the system doesn't let your terminal hear. On a Mac, allow it under System Settings > Privacy & Security > Microphone |
+| It sees your desktop, but no windows | On a Mac, allow your terminal under System Settings > Privacy & Security > Screen Recording, then quit and open the terminal |
 | It repeats what was said, and doesn't answer | Set `instructions`: what its job is, and that it should answer, such as "You run the front desk. Answer in one short sentence." |
 | An answer is empty | The model chose to keep watching. It looks again when the picture changes, or after 5 seconds. Or it had nothing to add after a call: say in `instructions` that it should always say what it did |
 | It acts on an old screen | Send the result of a call first, then a fresh frame, then `response.create`. Our clients do that for you |
@@ -50,6 +53,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `... can't be used`, and what went wrong | The model was tried and failed. Small models often do. The message says how; take another one from `openpersist models` |
 | `vLLM was started without ...` | Start it with [the whole command](models.md#a-model-server-that-already-runs) |
 | `... is installed, but offers no model now` | Start that program, and run `openpersist models` again |
+| `... did not take the key in ENGINE_KEY` | The key is wrong, or for another server |
 | `No model server could be reached at ...` | Check the address after `--at`, and that the server lets this computer in |
 | `Port 8080 is in use` | Perhaps another `openpersist up` runs in another window. Use or stop that one, or add `--port 8081` and set `OPENPERSIST_SERVER` to `ws://127.0.0.1:8081` |
 | `No NVIDIA card found` | It also uses cards from AMD and Intel. Without any, answers take very long |

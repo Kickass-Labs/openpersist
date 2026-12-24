@@ -1,6 +1,6 @@
 """The smallest app: a model that can do something in your program.
 
-python examples/thermostat.py             # a server with several models needs the name of one at the end
+python examples/thermostat.py             # with the name of a model at the end, it takes that one
 """
 
 import asyncio

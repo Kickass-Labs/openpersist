@@ -27,6 +27,7 @@ from openpersist.server.engine import (
     LOADING,
     EngineError,
     ModelServer,
+    Starting,
     TooLong,
     Unavailable,
     is_here,
@@ -75,10 +76,14 @@ class Found:
 
 
 async def _get(http: httpx.AsyncClient, path: str, ask: dict | None = None) -> dict:
-    """What a server answers, or nothing if it doesn't know the question. Only a missing server is an error."""
+    """What a server answers, or nothing if it doesn't know the question. Raises httpx.HTTPError if it is away."""
     answer = await (http.post(path, json=ask) if ask else http.get(path))
     if answer.status_code in (401, 403):
+        if "Authorization" in http.headers:
+            raise Problem(f"{http.base_url} did not take the key in ENGINE_KEY.")
         raise Problem(f"{http.base_url} wants a key. Set ENGINE_KEY to it, and name the address with --at.")
+    if answer.status_code in (502, 503, 504):  # what stands in front of a server that is still starting
+        answer.raise_for_status()
     with suppress(ValueError):
         if answer.is_success and isinstance(said := answer.json(), dict):
             return said
@@ -228,14 +233,17 @@ def addresses() -> list[str]:
 
 async def here() -> tuple[list[Found], list[str]]:
     """All models on this computer that a running platform offers, and what to know about the other platforms."""
-    asked = await asyncio.gather(*map(at, addresses()), return_exceptions=True)
+    places = addresses()
+    asked = await asyncio.gather(*map(at, places), return_exceptions=True)
     found, notes = [], []
-    for answer in asked:
+    for url, answer in zip(places, asked, strict=True):
         match answer:
             case list():
                 found += answer
             case Problem():
                 notes.append(str(answer))
+            case httpx.HTTPStatusError():
+                notes.append(f"The model server at {url} is still starting. Look again soon.")
             case httpx.HTTPError():
                 pass  # nothing is there
             case _:  # it speaks HTTP, but isn't what we took it for
@@ -275,7 +283,8 @@ COLORS = {"red": (220, 30, 30), "green": (30, 160, 60), "blue": (30, 60, 220), "
 async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
     """Plays the middle of a session: a picture, a call and its result, and then another picture to act on.
 
-    Raises Problem if the model can't do that. If nobody knows whether it hears, that is tried too.
+    Raises Problem if the model can't do that, and Starting if it isn't there yet.
+    If nobody knows whether it hears, that is tried too.
     """
     first, then = {"left": "blue", "right": "green"}, {"left": "yellow", "right": "red"}
     call = {"name": REPORT["name"], "arguments": json.dumps(first)}
@@ -305,6 +314,8 @@ async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
                 calls = part
         if hears is None:
             engine.hears = await _takes_sound(engine)
+    except Starting:
+        raise
     except TooLong as e:
         raise Problem("It did not come to an end, perhaps because it always thinks first.") from e
     except EngineError as e:

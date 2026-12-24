@@ -86,7 +86,7 @@ def serve(server: str, key: str, model: str, port: int) -> ThreadingHTTPServer:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--server", default=os.environ.get("OPENPERSIST_SERVER", "ws://127.0.0.1:8080"))
-    p.add_argument("--model", default="", help="needed if the server has several")
+    p.add_argument("--model", default="", help="the server's first one if you leave it out")
     p.add_argument("--port", type=int, default=8000)
     a = p.parse_args()
     print(f"Open http://localhost:{a.port}")

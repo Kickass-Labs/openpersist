@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
 
+# Where to install openpersist from. It is not on PyPI, so its bare name must not be given to pip.
+SOURCE = "https://github.com/Kickass-Labs/openpersist/archive/main.zip"
 PLAIN = {str: "string", int: "integer", float: "number", bool: "boolean", dict: "object", list: "array"}
 
 

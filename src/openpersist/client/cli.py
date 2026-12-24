@@ -5,12 +5,14 @@ import sys
 
 from websockets.exceptions import InvalidStatus, WebSocketException
 
+from openpersist.client.tools import SOURCE
+
 try:
     from openpersist.client import live
     from openpersist.client.browser import Browser
 except ModuleNotFoundError:
     sys.exit(
-        "This command needs a browser: pip install 'openpersist[browser]' && playwright install chromium"
+        f'This command needs a browser: pip install "openpersist[browser] @ {SOURCE}" && playwright install chromium'
     )
 
 

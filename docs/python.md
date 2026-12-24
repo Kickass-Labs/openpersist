@@ -3,7 +3,7 @@
 The client connects your Python program to a model. It stays connected, calls your functions and reports their results.
 
 ```
-pip install git+https://github.com/Kickass-Labs/openpersist
+pip install https://github.com/Kickass-Labs/openpersist/archive/main.zip
 ```
 
 ```python
@@ -13,15 +13,16 @@ import openpersist
 async with openpersist.connect(
     "gemma-4-12b", instructions="You run the front desk.", tools=[open_door]
 ) as live:
-    live.watch(camera_frame)
-    print(await live.ask("Who is there?"))
+    live.watch(openpersist.screen)
+    live.listen()
+    print(await live.ask("What do you see?"))
 ```
 
 It needs Python 3.11 or newer. New here? Start with the [quick start](start.md), which has a program you can run.
 
 ## Connect
 
-`openpersist.connect(model, ...)` opens a session, and leaving the `async with` closes it. It goes inside an `async` function. A server with only one model, such as `openpersist up`, needs no name.
+`openpersist.connect(model, ...)` opens a session, and leaving the `async with` closes it. It goes inside an `async` function. Without a name, you get the server's first model.
 
 | Setting | Meaning |
 | --- | --- |
@@ -75,51 +76,27 @@ The model asks and your code acts, so put your checks in the function. If someth
 
 ## Show it something
 
-`live.watch(function)` keeps showing it what your function returns, twice a second, but only when it has changed. The function takes no arguments and returns a JPEG or PNG as `bytes`. After your functions ran, the model always gets a fresh picture.
-
 ```python
-import io
-
-from PIL import ImageGrab
-
-
-def screen() -> bytes:
-    file = io.BytesIO()
-    picture = ImageGrab.grab().convert("RGB")
-    picture.thumbnail((1280, 1280))
-    picture.save(file, "JPEG")
-    return file.getvalue()
-
-
-live.watch(screen)
+live.watch(openpersist.screen)
 ```
 
-That needs `pip install pillow`, and on a Mac your permission to record the screen. A picture about 1,280 wide is a good size: larger ones take longer and rarely help.
+`watch` keeps showing it what a function returns, twice a second, but only when it has changed. `openpersist.screen` is one for the main screen of this computer. After your functions ran, the model always gets a fresh picture.
+
+For a camera or a window, give it a function of your own. It takes no arguments and returns a JPEG or PNG as `bytes`. A picture about 1,280 wide is a good size: larger ones take longer and rarely help.
+
+On a Mac, allow your terminal under System Settings > Privacy & Security > Screen Recording, and then open the terminal again.
 
 `await live.see(picture)` shows a single frame, if you would rather decide when.
 
 ## Let it hear you
 
-`await live.hear(pcm)` sends 16-bit mono sound. Send it as it comes in, in small pieces of about 100 ms. A pause starts an answer.
-
 ```python
-import asyncio
-
-import sounddevice
-
-loop, sound = asyncio.get_running_loop(), asyncio.Queue()
-
-
-def heard(data, *_) -> None:
-    loop.call_soon_threadsafe(sound.put_nowait, bytes(data))
-
-
-with sounddevice.RawInputStream(24_000, 2_400, channels=1, dtype="int16", callback=heard):
-    while True:
-        await live.hear(await sound.get())
+live.listen()
 ```
 
-That needs `pip install sounddevice`, and a model that hears. A recording that stops right after the last word has no pause, so send 1.5 seconds of silence after it: `await live.hear(bytes(72_000))`.
+That is the microphone, until the session ends. A pause in what you say starts an answer. It needs a model that takes sound, and says so at once if this one doesn't. `python -m sounddevice` lists the microphones, and `listen` takes the number or the name of one. On Linux, it needs `sudo apt install libportaudio2`.
+
+For sound from somewhere else, such as a phone call, send it yourself: `await live.hear(pcm)` takes 16-bit mono samples. Send them as they come in, in small pieces of about 100 ms. A recording that stops right after the last word has no pause, so send 1.5 seconds of silence after it: `await live.hear(bytes(72_000))`.
 
 ## Talk to it in writing
 
@@ -161,7 +138,7 @@ async with openpersist.connect("gemma-4-12b", tools=[open_door], session=saved_i
 
 It has to be the same model. The instructions and what was said are still there. Your functions have to be given again, because they are in your program.
 
-`openpersist.SessionError` means that a session can't start or go on. Its text says why, and [fix a problem](problems.md) says what to do.
+`openpersist.SessionError` means that a session can't start or go on, and `openpersist.DeviceError` that the screen or the microphone can't be used. The text says why, and [fix a problem](problems.md) says what to do.
 
 ## Larger examples
 

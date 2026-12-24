@@ -14,7 +14,7 @@ The command asks your server which model it has, points the agent there, and pri
 
 Do this once. The [quick start](start.md) shows each part.
 
-1. Install openpersist: `uv tool install git+https://github.com/Kickass-Labs/openpersist`
+1. Install openpersist: `uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip`
 2. Have a server. Either leave `openpersist up` running, or set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` in the window you work in.
 
 ## Choose your agent

@@ -1,7 +1,8 @@
 """A live session from Python: frames, sound and text in, and text and calls to your functions out.
 
     async with openpersist.connect("gemma-4-12b", tools=[press], instructions="...") as live:
-        live.watch(take_picture)
+        live.watch(openpersist.screen)
+        live.listen()
         print(await live.ask("Is the build done?"))
 
 It connects again by itself when the connection breaks. Nothing you said is lost then, and no function of yours
@@ -26,6 +27,7 @@ from urllib.parse import urlencode, urlsplit
 from websockets.asyncio.client import connect as open_socket
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
+from openpersist.client.devices import Microphone
 from openpersist.client.tools import Tool, run, tool
 
 log = logging.getLogger(__name__)
@@ -71,7 +73,7 @@ async def connect(
 ) -> AsyncIterator["LiveSession"]:
     """Opens a session, or picks up an earlier one if you give its id as `session`.
 
-    A server that has only one model needs no `model`, such as `openpersist up`.
+    Without a `model`, you get the server's first one.
     `server` and `key` come from OPENPERSIST_SERVER and OPENPERSIST_KEY if you leave them out. `rate` is the sample
     rate of what you give to `hear`. A `pause` in speech of this many seconds starts an answer; with None, only
     `answer` does. With `early`, the model can also call your functions while someone is still speaking: it is asked
@@ -118,6 +120,8 @@ class LiveSession:
         self.id, self.model = session, model
         self._server, self._headers = server, headers(server, key)
         self._settings, self._tools = settings, tools
+        self._rate = settings["audio"]["input"]["format"]["rate"]
+        self._hears = True
         self._socket = None  # only while the session is ready to be used
         self._connected = asyncio.Event()
         self._began = False
@@ -134,6 +138,7 @@ class LiveSession:
         self._calls: asyncio.Queue[list[dict]] = asyncio.Queue()
         self._picture: Callable[[], bytes | Awaitable[bytes]] | None = None
         self._last_shown = ""
+        self._no_picture = ""  # why the last one could not be taken
         self._seen = ""  # the newest frame given to `see`, because the server doesn't save it
         self._showing = asyncio.Lock()
 
@@ -176,8 +181,17 @@ class LiveSession:
         if self._socket:
             await self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
 
+    def listen(self, device: int | str | None = None) -> None:
+        """Lets it hear the microphone, until the session ends. `python -m sounddevice` lists others to choose from."""
+        if not self._hears:
+            raise SessionError(
+                f"{self.model} takes no sound. Pick a model that does: GET /v1/models lists them"
+            )
+        self._start(self._listen(Microphone(self._rate, device)))
+
     def watch(self, picture: Callable[[], bytes | Awaitable[bytes]], every: float = 0.5) -> None:
         """Keeps showing the JPEG or PNG that `picture` returns, and always a fresh one after your functions ran.
+        `openpersist.screen` is one for this computer's screen.
 
         `every` is in seconds. On a slow line it is less often, because each picture waits until the last has arrived."""
         if self._picture:
@@ -259,6 +273,7 @@ class LiveSession:
     async def _receive(self, socket) -> None:
         session = json.loads(await socket.recv())["session"]
         self.id, self.model = session["id"], session["model"]
+        self._hears = "audio" in session.get("input_modalities", ["audio"])  # an older server doesn't say
         changed = {k: v for k, v in self._settings.items() if k in ("instructions", "tools", "audio")}
         if any(session.get(k) != v for k, v in changed.items()):
             await _send_on(socket, "session.update", session=self._settings)
@@ -389,7 +404,14 @@ class LiveSession:
         item = {"type": "function_call_output", "call_id": call_id, "output": self._results[call_id]}
         await _send_on(socket, "conversation.item.create", item=item)
 
-    # What it sees
+    # What it hears and sees
+
+    async def _listen(self, microphone) -> None:
+        try:
+            async for pcm in microphone:
+                await self.hear(pcm)
+        finally:
+            microphone.close()
 
     async def _watch(self, every: float) -> None:
         while True:
@@ -408,8 +430,11 @@ class LiveSession:
             try:
                 picture = await run(self._picture)
             except Exception as e:  # noqa: BLE001
-                log.warning("no picture this time: %s", e)
+                if str(e) != self._no_picture:  # said once, and not twice a second
+                    log.warning("no picture: %s", e)
+                self._no_picture = str(e)
                 return
+            self._no_picture = ""
             digest = hashlib.sha256(picture).hexdigest()
             if digest != self._last_shown:
                 await _send_on(socket, "input_image_buffer.append", image=_url(picture))

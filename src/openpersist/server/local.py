@@ -20,7 +20,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +31,7 @@ import httpx
 
 from openpersist.server import platforms
 from openpersist.server.app import Service
-from openpersist.server.engine import CONTEXT, LlamaCpp, ModelServer
+from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
 from openpersist.server.words import Words
@@ -42,6 +44,7 @@ ROOM = 3  # GB beside the model's own that the fast way takes, with some to spar
 BESIDE = 1.5  # GB beside the model's own that it needs at least
 # At once. The model answers them in turn; more than one is for programs that were just restarted.
 SESSIONS = 4
+WAKES_IN, PAUSE = 300, 3  # seconds that a sleeping model server has to start, and between asking it
 SILENCE = 120  # seconds until the model is asked again; without a good card, one picture can take a minute
 
 
@@ -427,9 +430,24 @@ async def _try(engine: ModelServer, model: Found) -> None:
         raise Problem(f"{engine.model} {model.lacks}. `openpersist models` lists what works here.")
     print(f"Trying {engine.model}: it gets two pictures and has to call a function.", flush=True)
     try:
-        await platforms.try_out(engine, model.hears)
-    except Problem as e:
+        await _once_awake(lambda: platforms.try_out(engine, model.hears))
+    except (Problem, Starting) as e:
         raise Problem(f"{engine.model} can't be used. {e} `openpersist models` lists others.") from e
+
+
+async def _once_awake(ask: Callable[[], Awaitable]):
+    """Asks a model server until it is there. A rented GPU that sleeps when nobody uses it needs minutes to start."""
+    until, told = time.monotonic() + WAKES_IN, False
+    while True:
+        try:
+            return await ask()
+        except (httpx.TimeoutException, httpx.HTTPStatusError, Starting):
+            if time.monotonic() > until:
+                raise
+            if not told:
+                print("The model server is still starting. That can take a few minutes.", flush=True)
+            told = True
+            await asyncio.sleep(PAUSE)
 
 
 # Models that are here already
@@ -448,8 +466,10 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     """
     key = os.environ.get("ENGINE_KEY", "") if at else ""  # it is for that server, and no other
     if at:
+        if "://" not in at:
+            raise Problem(f"Write the address with https:// in front: https://{at}")
         try:
-            found = await platforms.at(at, key)
+            found = await _once_awake(lambda: platforms.at(at, key))
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
             raise Problem(f"No model server could be reached at {at}: {e or type(e).__name__}") from e
     else:
@@ -502,10 +522,10 @@ async def up(a: argparse.Namespace) -> None:
     if ours is None or not (a.model or _is_here(ours[1], _weights(a.folder))):
         engine = await borrow(a.model or "", a.at, computer)
         if engine:
-            if engine.context and engine.context < CONTEXT:
+            if engine.context and engine.context < ENOUGH:
                 print(
                     f"It was started with room for {engine.context:,} tokens, so it forgets sooner in a long session."
-                    f" {CONTEXT:,} are better.",
+                    f" {ENOUGH:,} are better.",
                     flush=True,
                 )
             if not (engine.hears or a.words):

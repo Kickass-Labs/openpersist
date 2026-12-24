@@ -1,6 +1,6 @@
 # Models
 
-Your app names a model when it connects. To use another one, change that name. Nothing else in your app changes. A server with only one model needs no name.
+Your app names a model when it connects. To use another one, change that name. Nothing else in your app changes. Without a name, you get the server's first one.
 
 ```python
 openpersist.connect("gemma-4-12b")
@@ -81,7 +81,7 @@ Is your model on another computer, a rented GPU or at a company? Then only the s
 openpersist up --at https://gpu.example.com
 ```
 
-It finds out what runs there, the model's name and whether it hears, and tries it. If the server has several models, say which with `--model`. If it asks for a key, set `ENGINE_KEY` before. Any server with OpenAI's chat format can be tried this way.
+It finds out what runs there, the model's name and whether it hears, and tries it. A rented GPU that sleeps when nobody uses it gets five minutes to wake up. If the server has several models, say which with `--model`. If it asks for a key, set `ENGINE_KEY` before. Any server with OpenAI's chat format can be tried this way.
 
 Pictures, sound and words travel to that server, so use one you trust, and `https` unless it is on your own network. A key is only sent over `https`.
 

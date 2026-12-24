@@ -177,13 +177,16 @@ async def test_a_server_with_one_model_needs_no_name(store):
             assert again.id == live.id
 
 
-async def test_a_server_with_several_models_needs_a_name(store):
+async def test_without_a_name_it_is_the_first_model_or_that_of_the_session(store):
     other = Talker()
     other.model = "other"
     async with serving(Talker(), other, store=store, app="") as url:
-        with pytest.raises(openpersist.SessionError, match="name a model; this server has test, other"):
-            async with openpersist.connect(server=place(url)):
-                pass
+        async with openpersist.connect(server=place(url)) as live:
+            assert live.model == "test"
+        async with openpersist.connect("other", server=place(url)) as live:
+            pass
+        async with openpersist.connect(server=place(url), session=live.id) as again:
+            assert again.model == "other"
 
 
 async def test_an_address_without_a_server_is_named():

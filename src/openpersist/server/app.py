@@ -142,11 +142,11 @@ class Service:
             return connection.respond(403, f"{guest.stop}\n")
 
         model, app, session_id = (query.get(name, "") for name in ("model", "app", "session"))
-        if not model and len(self.engines) == 1:
-            [model] = self.engines
+        if not model:  # that of the session, or else the first one here
+            saved = await self.store.find(session_id, guest.name) if session_id else None
+            model = saved[0] if saved else next(iter(self.engines))
         if model not in self.engines:
-            unknown = "unknown model" if model else "name a model"
-            return connection.respond(404, f"{unknown}; this server has {', '.join(self.engines)}\n")
+            return connection.respond(404, f"unknown model; this server has {', '.join(self.engines)}\n")
         if app not in APPS:
             return connection.respond(404, "unknown app; leave it out, or use browser\n")
         if app and not self.engines[model].keeps_to_patterns:

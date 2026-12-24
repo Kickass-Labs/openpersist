@@ -84,21 +84,6 @@ async def play(live, rate: int, pcm: bytes) -> None:
         await asyncio.sleep(CHUNK_MS / 1000)
 
 
-async def hear_microphone(live) -> None:
-    import sounddevice  # pip install sounddevice
-
-    loop, chunks = asyncio.get_running_loop(), asyncio.Queue()
-    with sounddevice.RawInputStream(
-        samplerate=MIC_RATE,
-        blocksize=MIC_RATE * CHUNK_MS // 1000,
-        channels=1,
-        dtype="int16",
-        callback=lambda data, *_: loop.call_soon_threadsafe(chunks.put_nowait, bytes(data)),
-    ):
-        while True:
-            await live.hear(await chunks.get())
-
-
 async def read_lines(live) -> None:
     loop, lines = asyncio.get_running_loop(), asyncio.Queue()
 
@@ -129,7 +114,7 @@ async def run(a) -> None:
         live.watch(browser.picture)
         jobs = [read_lines(live)]
         if a.mic:
-            jobs.append(hear_microphone(live))
+            live.listen()
         if a.text:
             await live.say(a.text, answer=not a.say)  # with a recording, the pause after it asks
         if a.say:
@@ -161,14 +146,12 @@ async def run(a) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("url", help="the page to open")
-    p.add_argument(
-        "--mic", action="store_true", help="listen to the microphone; needs `pip install sounddevice`"
-    )
+    p.add_argument("--mic", action="store_true", help="listen to the microphone")
     p.add_argument("--say", metavar="FILE", help="play this 16-bit mono WAV file as if it were spoken")
     p.add_argument("--text", help="something to say in writing at the start")
     p.add_argument("--once", action="store_true", help="stop when the model answers without an action")
     p.add_argument("--server", default="ws://127.0.0.1:8080")
-    p.add_argument("--model", default="", help="needed if the server has several")
+    p.add_argument("--model", default="", help="the server's first one if you leave it out")
     p.add_argument("--record", metavar="FOLDER", help="save a video of the window there")
     p.add_argument("--headless", action="store_true")
     a = p.parse_args()

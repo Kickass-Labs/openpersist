@@ -10,6 +10,7 @@ from openpersist.server.engine import (
     EngineError,
     InklingOnVLLM,
     Piece,
+    Starting,
     TooMuch,
     Unavailable,
     Usage,
@@ -181,7 +182,7 @@ async def test_a_server_that_only_keeps_the_line_open_is_given_up(monkeypatch):
         (400, EngineError, True),
         (402, EngineError, False),
         (429, Unavailable, False),
-        (503, Unavailable, False),
+        (503, Starting, False),
     ],
 )
 async def test_what_a_server_says_about_our_account_is_not_passed_on(status, kind, told):

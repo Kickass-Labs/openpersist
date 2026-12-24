@@ -10,16 +10,16 @@ It is early. The connection may still change, and there is no speech out yet.
 
 ## Start
 
-You need [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the right Python by itself. The same two lines work on Windows, a Mac and Linux:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the right Python by itself. The same two lines work on Windows, a Mac and Linux:
 
 ```
-uv tool install git+https://github.com/Kickass-Labs/openpersist
+uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip
 openpersist up
 ```
 
-The first line installs openpersist, which is small: about 17 MB. The second runs a model on your own computer. It takes a graphics card, or a Mac with an Apple chip. Its first start downloads the model itself, once: 4 to 8 GB, because an open model is that big. [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs it, comes along.
+The first line installs openpersist, which is small: about 40 MB. The second runs a model on your own computer. It takes a graphics card, or a Mac with an Apple chip. Its first start downloads the model itself, once: 4 to 8 GB, because an open model is that big. [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs it, comes along.
 
-With a server that already runs, no model is downloaded. If you have its address and key, [set those](docs/start.md#on-a-server-that-already-runs) instead.
+Is the model somewhere else, such as vLLM on a rented GPU? `openpersist up --at https://gpu.example.com` uses it from there. And if a whole openpersist server already runs, [set its address and key](docs/start.md#on-a-server-that-already-runs), and install nothing.
 
 Then, in a second window:
 
@@ -56,9 +56,9 @@ async def open_door(room: str) -> str:
 async with openpersist.connect(
     "gemma-4-12b", instructions="You run the front desk.", tools=[open_door]
 ) as live:
-    live.watch(camera_frame)  # a function that returns a JPEG or PNG
-    await live.hear(pcm)  # 16-bit mono sound; a pause in speech starts an answer
-    print(await live.ask("Who is there?"))  # or in writing, and wait for the words
+    live.watch(openpersist.screen)  # or your own function that returns a JPEG or PNG
+    live.listen()  # the microphone; a pause in speech starts an answer
+    print(await live.ask("What do you see?"))  # or in writing, and wait for the words
 
     async for event in live:  # everything, as it happens
         ...
@@ -67,7 +67,7 @@ async with openpersist.connect(
 | | |
 | --- | --- |
 | `watch(function)`, `see(picture)` | Show it frames, all the time or one by one |
-| `hear(pcm)` | Let it hear |
+| `listen()`, `hear(pcm)` | Let it hear the microphone, or sound that you have |
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer |
 | `answer()`, `stop()` | Ask for an answer now, or stop the one being written |
 | `change(instructions)` | Give it a new job partway through |
@@ -78,7 +78,7 @@ The client connects again by itself. `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` 
 `examples/talk.py` is a larger example: it shows the model a browser window, lets it hear you, and carries out what it asks for. It needs a model that takes audio, such as Gemma 4 12B.
 
 ```
-pip install -e '.[browser]' sounddevice && playwright install chromium
+pip install -e '.[browser]' && playwright install chromium
 python -m http.server 8000 --bind 127.0.0.1 --directory examples      # in a second terminal
 python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12b
 ```

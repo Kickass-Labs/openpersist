@@ -66,7 +66,7 @@ It listens only to programs on this computer.
 This is optional, and adds about 120 MB of packages:
 
 ```
-uv tool install "openpersist[webrtc] @ git+https://github.com/Kickass-Labs/openpersist"
+uv tool install "openpersist[webrtc] @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"
 ```
 
 Each session then listens on a UDP port of its own, which the system picks, on all of the computer's addresses. Only the page that opened the session can use it.
@@ -81,8 +81,25 @@ Each session then listens on a UDP port of its own, which the system picks, on a
 
 Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures.
 
+## Your GPU is on another computer
+
+SSH is the shortest way to a GPU of your own, at home or rented: no key, no certificate and no open port. Start openpersist there, and keep this running where your program is:
+
+```
+ssh -N -L 8080:127.0.0.1:8080 you@gpu-computer
+```
+
+Your program then finds the server at the usual address, `ws://127.0.0.1:8080`, as if it ran on your own computer.
+
+Is only the model there, in vLLM for example? Then bring its port here and run the rest on your own computer:
+
+```
+ssh -N -L 8000:127.0.0.1:8000 you@gpu-computer
+openpersist up --at http://127.0.0.1:8000      # in a second window
+```
+
 ## Keep it private
 
-**This server has no keys.** Anyone who can reach it can use it, so leave it on `127.0.0.1`. If other computers need it, put it in a private network such as Tailscale or WireGuard, or behind a proxy that checks who is asking and adds `https`.
+**This server has no keys.** Anyone who can reach it can use it, so leave it on `127.0.0.1`. If other computers need it, [use SSH](#your-gpu-is-on-another-computer), put it in a private network such as Tailscale or WireGuard, or behind a proxy that checks who is asking and adds `https`.
 
 Web pages are refused unless you name them in `ORIGINS` or with `--origin`. Otherwise any site you visit could use your model.
