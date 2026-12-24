@@ -49,6 +49,7 @@ It listens only to programs on this computer.
 | `ORIGINS` | Web pages that may connect, with spaces between them | none |
 | `SESSIONS_FILE` | Where sessions are saved | `sessions.db` |
 | `ICE_SERVERS` | For [WebRTC](#webrtc): STUN and TURN servers, as JSON in the form that browsers take | none |
+| `SERVER_KEY` | [A key](#put-it-on-the-internet) that everyone needs, at least 16 characters. `openpersist up` takes it too | none, and everyone may connect |
 | `HOST`, `PORT` | Where it listens | `127.0.0.1`, `8080` |
 | `MAX_FRAMES`, `KEEP_FRAMES` | For [the browser agent](browser.md) only: frames in the prompt before old ones become notes, and how many stay | `6`, `2` |
 
@@ -98,8 +99,37 @@ ssh -N -L 8000:127.0.0.1:8000 you@gpu-computer
 openpersist up --at http://127.0.0.1:8000      # in a second window
 ```
 
+## Put it on the internet
+
+For an app whose users are elsewhere, on AWS for example. It takes one key, and [Caddy](https://caddyserver.com/docs/install) for `https`.
+
+1. Make a key, and start the server with it. `openpersist up` and `openpersist-server` both take it:
+
+   ```
+   export SERVER_KEY=$(openssl rand -hex 32)
+   echo $SERVER_KEY
+   openpersist up
+   ```
+
+2. Point your domain at the computer, let ports 80 and 443 in, and run this beside it. Caddy gets the certificate by itself:
+
+   ```
+   sudo caddy reverse-proxy --from live.example.com --to 127.0.0.1:8080
+   ```
+
+3. Where your program runs, set the address and the same key:
+
+   ```
+   export OPENPERSIST_SERVER=wss://live.example.com
+   export OPENPERSIST_KEY=the-key
+   ```
+
+Keep the key on your own servers. A web page gets [a short-lived one](web.md#keys) from your backend instead.
+
+It is one key for all: whoever has it can use every model and open every session whose id they know. To change it, start the server with another one. Sessions that were cut off can be opened again with the new key.
+
 ## Keep it private
 
-**This server has no keys.** Anyone who can reach it can use it, so leave it on `127.0.0.1`. If other computers need it, [use SSH](#your-gpu-is-on-another-computer), put it in a private network such as Tailscale or WireGuard, or behind a proxy that checks who is asking and adds `https`.
+**Without `SERVER_KEY`, anyone who can reach the server can use it.** So leave it on `127.0.0.1`, [use SSH](#your-gpu-is-on-another-computer), or put it in a private network such as Tailscale or WireGuard.
 
-Web pages are refused unless you name them in `ORIGINS` or with `--origin`. Otherwise any site you visit could use your model.
+Web pages are refused unless they bring a short-lived key, or you name them in `ORIGINS` or with `--origin`. Otherwise any site you visit could use your model.

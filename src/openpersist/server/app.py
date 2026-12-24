@@ -26,7 +26,7 @@ from websockets.exceptions import ConnectionClosed
 
 from openpersist.server import models
 from openpersist.server.conversation import Conversation
-from openpersist.server.door import Door, Guest
+from openpersist.server.door import Door, Guest, OneKey, door
 from openpersist.server.engine import Usage
 from openpersist.server.metrics import metrics
 from openpersist.server.session import MAX_IMAGE_CHARS, Session
@@ -48,6 +48,7 @@ TO_CONNECT = 20  # seconds that a client has to connect after its offer was answ
 COUNT_EVERY = 15  # seconds between telling the door what a guest used and asking if they may go on
 FULL = "all sessions are in use; try again later"
 GUEST_FULL = "you have reached your limit of sessions at once"
+LOCAL = ("127.0.0.1", "localhost", "::1")
 OFF = (None, "", "0", "false")  # an environment variable that is not used
 
 PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web pages offer when they connect
@@ -432,9 +433,15 @@ async def run() -> None:
     # Started like this by mistake, a service meant for customers would let everyone in and forget their sessions.
     if hosted := [name for name in ("REQUIRE_KEYS", "DATABASE_URL") if os.environ.get(name) not in OFF]:
         raise SystemExit(
-            f"{' and '.join(hosted)} can't be used here: this service has no keys and no Postgres."
+            f"{' and '.join(hosted)} can't be used here: this service has no customers and no Postgres."
         )
-    async with running(models.load(), FileStore(os.environ.get("SESSIONS_FILE", "sessions.db"))):
+    try:
+        entry = door(os.environ.get("SERVER_KEY", ""))
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
+    if not isinstance(entry, OneKey) and os.environ.get("HOST", LOCAL[0]) not in LOCAL:
+        log.warning("anyone who can reach this server can use it; set SERVER_KEY to ask for a key")
+    async with running(models.load(), FileStore(os.environ.get("SESSIONS_FILE", "sessions.db")), entry):
         await until_stopped()
 
 

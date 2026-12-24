@@ -108,7 +108,7 @@ ruff check . && ruff format --check .
 pytest
 ```
 
-They use a scripted model, so they need no GPU.
+They use a scripted model, so they need no GPU. [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
 
 ## Licence
 

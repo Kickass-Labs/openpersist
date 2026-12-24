@@ -1,0 +1,10 @@
+name: Something is missing
+description: An idea, an agent or a model that should work
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like to do?
+      description: What you are building helps more than a finished solution.
+    validations:
+      required: true

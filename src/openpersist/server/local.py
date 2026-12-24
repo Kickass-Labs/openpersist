@@ -32,6 +32,7 @@ import httpx
 from openpersist.client.tools import SOURCE
 from openpersist.server import platforms
 from openpersist.server.app import Service
+from openpersist.server.door import door
 from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
@@ -383,7 +384,8 @@ async def serving(engine: ModelServer, port: int, home: Path, origins: list[str]
         engine.hears, engine.ears = False, words
     await store.open()
     try:
-        async with Service([engine], store, max_sessions=SESSIONS, origins=origins).serve("127.0.0.1", port):
+        entry = door(os.environ.get("SERVER_KEY", ""))
+        async with Service([engine], store, entry, SESSIONS, origins=origins).serve("127.0.0.1", port):
             yield
     finally:
         await engine.close()
@@ -556,6 +558,8 @@ async def up(a: argparse.Namespace) -> None:
 async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
     async with service:
         print(f"\nReady at ws://127.0.0.1:{port} with the model {name}. Ctrl+C stops it.", flush=True)
+        if os.environ.get("SERVER_KEY"):
+            print("Programs need the same key, in OPENPERSIST_KEY.", flush=True)
         await asyncio.Event().wait()
 
 
@@ -643,6 +647,10 @@ def main(arguments: list[str]) -> None:
     if a.llama_server and not shutil.which(a.llama_server):
         p.error(f"there is no program {a.llama_server}")
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        door(os.environ.get("SERVER_KEY", ""))  # a key that is no good is said before a long download
+    except ValueError as e:
+        p.error(str(e))
     try:
         asyncio.run(up(a))
     except KeyboardInterrupt:

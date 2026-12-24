@@ -1,0 +1,27 @@
+name: Something doesn't work
+description: Tell us what happened, so that we can see it too
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, and what happened?
+      description: The command or the code, and the whole message. Remove keys and anything private.
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Your computer
+      placeholder: Windows 11, RTX 4080 with 16 GB
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: The model, and where it runs
+      placeholder: gemma-4-12b with `openpersist up`
+  - type: textarea
+    id: log
+    attributes:
+      label: The end of model.log, if a model didn't start
+      render: text
