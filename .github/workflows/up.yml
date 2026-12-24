@@ -27,6 +27,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install .
+      - name: The files of this llama.cpp, with their checksums, to compare with those in local.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=$(python -c "from openpersist.server.local import BUILD; print(BUILD)")
+          gh api "repos/ggml-org/llama.cpp/releases/tags/$build" --jq '.assets[] | [.name, .size, .digest] | @tsv'
       - name: Start it, and let the model turn up the heating
         env:
           PYTHONUNBUFFERED: "1"
