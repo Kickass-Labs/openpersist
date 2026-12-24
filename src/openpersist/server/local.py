@@ -505,7 +505,7 @@ def best(found: list[Found], computer: Computer) -> list[Found]:
 async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     """Connects to a model that another program here offers, or a server elsewhere, and sees that it works.
 
-    None if nothing was asked for and nothing suitable is there.
+    None if nothing suitable is there, and one of our own can be started instead.
     """
     key = os.environ.get("ENGINE_KEY", "") if at else ""  # it is for that server, and no other
     if at:
@@ -524,7 +524,8 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
         candidates = usable if len(usable) == 1 else []
     else:
         candidates = best(found, computer)
-    if not candidates and (name or at):
+    must = at or (name and not find(name))
+    if not candidates and must:
         names = [model.name for model in found if not model.lacks] + [*MODELS] * (not at)
         some = ", ".join(names[:20]) + ", ..." * (len(names) > 20)
         wrong = f"There is no model {name}" if name else "Say which model with --model"
@@ -538,7 +539,7 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
             return engine
         except Problem as e:
             await engine.close()
-            if name or at:
+            if must:
                 raise
             print(e, flush=True)
     return None
@@ -561,8 +562,8 @@ async def up(a: argparse.Namespace) -> None:
     computer = this_computer()
     chosen = a.model or computer.model()
     ours = None if a.at else find(chosen)
-    # Without a name, our own model is taken if it was downloaded before, and then whatever else is here.
-    if ours is None or not (a.model or _is_here(ours[1], _weights(a.folder))):
+    # Our own model is taken if it was downloaded before, and then what else is here, also under the same name.
+    if ours is None or (ours[1].download and not _is_here(ours[1], _weights(a.folder))):
         engine = await borrow(a.model or "", a.at, computer)
         if engine:
             if engine.context and engine.context < ENOUGH:
@@ -615,6 +616,8 @@ async def list_models(home: Path) -> None:
         rows.append((model.name, model.platform, senses if model.known else "tried when you start it"))
     for name, model in MODELS.items():
         here = _is_here(model, _weights(home))
+        if not here and any(name == m.name and not m.lacks for m in found):
+            continue  # that one is taken
         if computer.fits(model.download) or name == computer.model():
             senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
             best_one = ", suits this computer best" if name == computer.model() else ""

@@ -1,6 +1,7 @@
 """Finding models in Ollama, LM Studio, vLLM and llama.cpp, and trying one. The answers were recorded from the real
 programs on 2026-12-24 (Ollama 0.40.25, LM Studio's llmster, vLLM 0.35.0, llama.cpp b13636), and shortened."""
 
+import argparse
 import json
 
 import httpx
@@ -404,3 +405,35 @@ async def test_a_wrong_key_is_told_apart_from_a_missing_one(servers, monkeypatch
     monkeypatch.setenv("ENGINE_KEY", "wrong")
     with pytest.raises(Problem, match="did not take the key"):
         await local.borrow("", "https://gpu.example.com", Computer("Linux", False))
+
+
+async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
+    servers, monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setattr(local, "this_computer", lambda: Computer("Linux", False, "RTX 4080", 16))
+    models = {"data": [{"id": "gemma-4-12b", "owned_by": "vllm", "max_model_len": 12_288}]}
+    server = servers[0]["http://127.0.0.1:8000"] = VLLM | {"/v1/models": models}
+    await local.list_models(tmp_path)
+    assert capsys.readouterr().out.count("gemma-4-12b") == 1
+    call = {"index": 0, "id": "a", "function": {"name": "report_colors", "arguments": json.dumps(RIGHT)}}
+    server["/v1/chat/completions"] = lambda body: (
+        events({"tool_calls": [call]}) if body.get("stream") else httpx.Response(400)
+    )
+    served = []
+
+    async def serve(service, port, name):
+        served.append(name)
+
+    async def no_download(*_):
+        raise AssertionError("downloads our own")
+
+    monkeypatch.setattr(local, "_serve", serve)
+    monkeypatch.setattr(local, "llama_server", no_download)
+    monkeypatch.setattr(local, "_go_before_others", lambda: None)
+    options = {"at": "", "folder": tmp_path, "port": 8099, "origin": [], "words": False, "llama_server": None}
+    await local.up(argparse.Namespace(model="gemma-4-12b", **options))
+    assert served == ["gemma-4-12b"]
+    assert "Found gemma-4-12b in vLLM" in capsys.readouterr().out
+    # The same name on a server that can't be used, or on none, leads to our own.
+    models["data"][0]["id"] = "tiny"
+    assert await local.borrow("gemma-4-12b", "", Computer("Linux", False)) is None

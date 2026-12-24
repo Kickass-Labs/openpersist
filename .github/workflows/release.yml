@@ -1,0 +1,40 @@
+# Publishes a version on PyPI when its tag is pushed: v0.1.0 for version 0.1.0 in pyproject.toml.
+# PyPI trusts this file in this repository, so there is no password or token to keep.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Kickass-Labs/openpersist'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: The tag must name the version
+        run: test "$GITHUB_REF_NAME" = "v$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+      - run: pip install build && python -m build
+      - name: The package must work by itself
+        run: |
+          python -m venv /tmp/new && /tmp/new/bin/pip install dist/*.whl
+          cd /tmp && new/bin/openpersist && new/bin/python -c "import openpersist, openpersist.server.local"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

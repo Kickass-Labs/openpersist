@@ -1,10 +1,11 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.0.1"
+version = "0.1.0"
+dynamic = ["readme"]
 description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -22,6 +23,10 @@ dependencies = [
     "pysilero-vad>=3.4; platform_machine != 'ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')",
 ]
 
+[project.urls]
+Documentation = "https://github.com/Kickass-Labs/openpersist/blob/main/docs/README.md"
+Source = "https://github.com/Kickass-Labs/openpersist"
+
 [project.optional-dependencies]
 browser = ["playwright>=1.50"]
 webrtc = ["aiortc>=1.18"]
@@ -34,6 +39,22 @@ openpersist-server = "openpersist.server.app:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/openpersist"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/LICENSE"]
+
+# PyPI shows the README on a page of its own, where links to our other files need the whole address.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '!\[([^\]]*)\]\((?!https?:)([^)]+)\)'
+replacement = '![\1](https://raw.githubusercontent.com/Kickass-Labs/openpersist/main/\2)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?:|#)([^)]+)\)'
+replacement = '](https://github.com/Kickass-Labs/openpersist/blob/main/\1)'
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
