@@ -15,6 +15,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | `--model NAME` | One of those that `openpersist models` lists, or the path of a `.gguf` file. Without it, the best one that is here |
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
 | `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
+| `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
 | `--port 8080` | Where programs connect |
 | `--folder PATH` | Where downloads and saved sessions go |
 | `--llama-server PROGRAM` | Your own llama.cpp, instead of a download |
@@ -61,6 +62,21 @@ It listens only to programs on this computer.
 | `POST /v1/realtime/calls?model=NAME` | The same [over WebRTC](protocol.md#over-webrtc) |
 | `GET /v1/models` | The models, and what each takes |
 | `GET /health` | `ok` while the server runs |
+
+## Answers that start sooner
+
+The model can read each new picture as it arrives, so that an answer only waits for your words. `openpersist up` does this by itself with its own model on an NVIDIA card with 16 GB or more, if there is room. `--ahead` turns it on elsewhere, and `--no-ahead` turns it off. Works with llama.cpp and vLLM. For `openpersist-server`, set `ENGINE_AHEAD=1`, or `ahead = true` for a model in `MODELS`.
+
+Median time until the answer begins:
+
+| | Without | Reading ahead |
+| --- | --- | --- |
+| RTX 4080, `gemma-4-12b`, the picture has been there for a second or two | 0.21 s | 0.12 s |
+| The same, with a new picture every second | 0.15 s | 0.05 s |
+| MacBook, M2 Pro, 16 GB, `gemma-4-e4b`, the picture has been there for a second or two | 1.08 s | 0.21 s |
+| The same, with a new picture every second | 0.94 s | 0.22 s |
+
+It also reads pictures that no answer needs. With one every second, that kept the RTX 4080 busy for 19% of the time, and the MacBook for 86%. On a computer that is short of memory, it takes about 2 GB more than `openpersist up` otherwise does. A picture that arrives together with the question gains nothing.
 
 ## WebRTC
 

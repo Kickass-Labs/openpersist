@@ -16,7 +16,7 @@ import zlib
 
 import openpersist
 
-COLOURS = {"red": (220, 30, 30), "green": (20, 160, 60), "blue": (30, 70, 220), "yellow": (240, 210, 30)}
+COLOURS = {"red": (200, 0, 0), "green": (20, 160, 60), "blue": (30, 70, 220), "yellow": (240, 210, 30)}
 W, H = 1280, 736
 
 

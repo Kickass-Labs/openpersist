@@ -13,6 +13,7 @@ table for each:
     company = ""                    # who else gets the pictures and words, if it isn't you; clients are told
     session_header = ""             # a header that keeps a session on one of several model servers
     early = false                   # whether it keeps pictures and sound that are sent ahead; see early.py
+    ahead = false                   # whether it reads new pictures before an answer is wanted; see ahead.py
 """
 
 import os
@@ -24,7 +25,7 @@ from openpersist.server.engine import ENGINES, ModelServer
 from openpersist.server.words import Words
 
 SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
-SETTINGS |= {"ears": str, "company": str, "early": bool}
+SETTINGS |= {"ears": str, "company": str, "early": bool, "ahead": bool}
 KINDS = ENGINES | {"sherpa-onnx": Words}
 NO = ("", "0", "false")
 
@@ -57,6 +58,7 @@ def load(
         "hears": env.get("HEARS", "").lower() not in NO,
         "session_header": env.get("ENGINE_SESSION_HEADER", ""),
         "early": env.get("ENGINE_EARLY", "").lower() not in NO,
+        "ahead": env.get("ENGINE_AHEAD", "").lower() not in NO,
     }
     return [_model(env["MODEL"], table, env, engines)]
 
@@ -78,6 +80,8 @@ def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> 
     key = env.get(table.get("key", ""), "")
     if table.get("key", "ENGINE_KEY") != "ENGINE_KEY" and not key:
         raise ValueError(f"{name}: the environment variable {table['key']} is not set")
+    if table.get("ahead") and not engines[engine].keeps_prompts:
+        raise ValueError(f"{name}: ahead needs llama.cpp or vLLM")
     more = {setting: table[setting] for setting in own if setting in table}
     if "model" in more:
         more["named"] = more.pop("model")
@@ -86,5 +90,6 @@ def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> 
     server.hears = table.get("hears", False)
     if table.get("early"):
         server.early = Early(server._http, server._headers)
+    server.ahead = table.get("ahead", False)
     server.max_sessions = table.get("max_sessions")
     return server

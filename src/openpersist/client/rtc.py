@@ -23,7 +23,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedError, Inval
 from websockets.frames import Close
 from websockets.http11 import Response
 
-from openpersist.ipv6 import name_in_full
+from openpersist.peers import improve, shut
 from openpersist.pictures import read, smaller, spots
 
 TO_CONNECT = 6  # seconds until a WebSocket is used instead
@@ -32,6 +32,7 @@ LOST = 7  # looks in a row without a sign of life
 VIDEO_CLOCK = 90_000  # ticks a second in packets of video
 SOUND = 0.02  # seconds of sound in one packet
 HURRY = 4  # times as fast as it was spoken: how fast sound is sent that came all at once
+LATE = 0.1  # seconds that sound may catch up at once
 TAIL = 0.1  # seconds that the last sound may still be on its way
 AT_ONCE = 180_000  # letters of pictures in one event; the data channel takes 256 KB
 START_BITS, LEAST_BITS, MOST_BITS = 1_500_000, 800_000, 4_000_000  # a second, of video
@@ -111,7 +112,7 @@ class Line:
 
     async def _offer(self) -> str:
         await self._peer.setLocalDescription(await self._peer.createOffer())
-        name_in_full(self._peer)
+        improve(self._peer)
         return self._peer.localDescription.sdp
 
     async def _set_answer(self, sdp: str) -> None:
@@ -178,7 +179,7 @@ class Line:
         self._end()
         if self._alive:
             self._alive.cancel()
-        await self._peer.close()
+        await shut(self._peer)
 
     # Inside
 
@@ -269,10 +270,11 @@ class _Sound(MediaStreamTrack):
             await self._more.wait()
             if self.readyState != "live":
                 raise MediaStreamError
-        behind = len(self._waiting) > 10 * self._size
         now = time.perf_counter()
-        self._next = max(self._next, now) + SOUND / (HURRY if behind else 1)
-        await asyncio.sleep(self._next - now)
+        # Timers that wake up late must not add up, or the other end hears ever later that someone has stopped speaking.
+        self._next = max(self._next, now - LATE)
+        await asyncio.sleep(max(0, self._next - now))
+        self._next += SOUND / (HURRY if len(self._waiting) > self._size else 1)
         frame = av.AudioFrame(format="s16", layout="mono", samples=self._size // 2)
         frame.planes[0].update(bytes(self._waiting[: self._size]))
         frame.sample_rate, frame.time_base = self._rate, Fraction(1, self._rate)

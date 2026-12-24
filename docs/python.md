@@ -105,7 +105,7 @@ async for event in live:
         await live.answer()  # go on watching
 ```
 
-Say "each time". With "when someone comes", it may report only the first one.
+Say "each time". With "when someone comes", it may report only the first one. Try it with your model first: on a test screen, `gemma-4-12b` always reported what it was asked to report once, but nothing when asked for "each time".
 
 Once it has said something, it stops watching. `live.answer()` lets it go on. Don't use `say` there: the model replies to each one, and never goes quiet.
 

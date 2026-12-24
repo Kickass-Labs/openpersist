@@ -8,6 +8,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 from openpersist.server import models
+from openpersist.server.engine import ModelServer
 
 
 def named(name, **about):
@@ -94,3 +95,10 @@ def test_a_wrong_file_is_refused(tmp_path, text):
 def test_one_model_from_the_environment():
     [engine] = models.load({"ENGINE_URL": "http://a:8000", "MODEL": "a", "HEARS": "1"})
     assert (engine.model, engine.hears) == ("a", True)
+
+
+def test_only_a_server_that_keeps_prompts_can_read_ahead():
+    env = {"MODELS": '["m"]\nengine = "vllm"\nurl = "https://a"\nahead = true\n'}
+    assert models.load(env)[0].ahead
+    with pytest.raises(ValueError, match="ahead"):
+        models.load(env, {"vllm": ModelServer})

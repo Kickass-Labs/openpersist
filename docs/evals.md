@@ -61,6 +61,20 @@ This measures one session on a server that already runs, such as `openpersist up
 python evals/speed.py gemma-4-12b --speech evals/speech/status.wav
 ```
 
+This compares answers with and without [reading ahead](server.md#answers-that-start-sooner). Give it the address of a llama.cpp or vLLM server. `evals/ahead_probe.py` asks that server alone, without openpersist.
+
+```
+python evals/ahead.py http://127.0.0.1:8106 --kind llama.cpp
+```
+
+## Check waiting
+
+This asks the model to speak up, or to press a button, once something appears on the screen. It counts how often that comes too early, in time or never. Give it the address of a llama.cpp or vLLM server.
+
+```
+python evals/waiting.py http://127.0.0.1:8106 --kind llama.cpp
+```
+
 ## Check speech
 
 The recordings in `evals/speech` were made with espeak-ng's `en-us` voice. `python evals/hearing.py` needs no model. It plays recordings with noise under them and counts how often the service notices exactly when someone starts and stops.

@@ -179,7 +179,7 @@ class LiveSession {
   watch(source, { every } = {}) {
     if (this.#source) throw new SessionError("this session is already watching something");
     if (this.#failure) throw this.#failure;
-    if (source instanceof MediaStream) {
+    if (globalThis.MediaStream && source instanceof MediaStream) {
       const video = Object.assign(document.createElement("video"), { srcObject: source, muted: true, playsInline: true });
       video.play().catch(() => {});
       source = video;

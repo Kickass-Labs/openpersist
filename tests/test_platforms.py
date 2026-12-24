@@ -443,6 +443,7 @@ async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
     monkeypatch.setattr(local, "llama_server", no_download)
     monkeypatch.setattr(local, "_go_before_others", lambda: None)
     options = {"at": "", "folder": tmp_path, "port": 8099, "origin": [], "ears": "none", "llama_server": None}
+    options["ahead"] = True
     await local.up(argparse.Namespace(model="gemma-4-12b", **options))
     assert served == ["gemma-4-12b"]
     assert "Found gemma-4-12b in vLLM" in capsys.readouterr().out

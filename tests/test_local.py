@@ -125,6 +125,20 @@ def test_the_fast_way_is_only_taken_with_room_for_it(free, fast):
     assert command[command.index("--parallel") + 1] == "2"
 
 
+@pytest.mark.parametrize(
+    ("computer", "ahead"),
+    [
+        (Computer("Windows", False, "RTX 4080", 15.99, free=13.2), True),
+        (Computer("Windows", False, "RTX 4080", 15.99, free=9), False),  # other programs hold the rest
+        (Computer("Linux", False, "RTX 4060", 8, free=7.5), False),
+        (Computer("Linux", False), False),
+        (Computer("Darwin", True, "Apple M4 Max", 64, free=32), False),
+    ],
+)
+def test_pictures_are_read_ahead_by_default_only_on_a_big_card_with_room(computer, ahead):
+    assert local.reads_ahead(computer, local.MODELS[computer.model()]) == ahead
+
+
 LLAMA = """
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
