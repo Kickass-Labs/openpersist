@@ -1,4 +1,4 @@
-# Other people's agents on OpenPersist
+# Other people's agents on openpersist
 
 These runs answer one question: does an open source agent work when its model connection leads to us? Each agent's own live client is used, against our real session service. The model is a script, so the answers are always the same and no GPU or key is needed. The microphone is a real recording.
 

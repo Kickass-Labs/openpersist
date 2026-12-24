@@ -1,7 +1,7 @@
 From 20c149035caf642daaf99fdb2ceaaee4279b4d75 Mon Sep 17 00:00:00 2001
-From: OpenPersist <noreply@anthropic.com>
+From: openpersist <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 16:43:12 +0000
-Subject: [PATCH] Add OpenPersist as a live backend
+Subject: [PATCH] Add openpersist as a live backend
 
 ---
  src/freefall/config.py           |   1 +
@@ -133,7 +133,7 @@ index 0000000..238234e
 --- /dev/null
 +++ b/src/freefall/live/openpersist.py
 @@ -0,0 +1,209 @@
-+"""OpenPersist backend: open models with live video, on a hosted or self-run server.
++"""openpersist backend: open models with live video, on a hosted or self-run server.
 +
 +The server speaks the OpenAI Realtime event format, so this is the OpenAI
 +backend with three differences:
@@ -340,7 +340,7 @@ index 0000000..238234e
 +def create(model: str, config, **kw) -> OpenPersistBackend:
 +    base_url = config.base_url("openpersist")
 +    if not base_url:
-+        raise ProviderError("no OpenPersist address: set [base_urls] openpersist or FREEFALL_OPENPERSIST_BASE_URL")
++        raise ProviderError("no openpersist address: set [base_urls] openpersist or FREEFALL_OPENPERSIST_BASE_URL")
 +    return OpenPersistBackend(model or "gemma-4-12b", api_key=config.api_key("openpersist"), base_url=base_url, **kw)
 -- 
 2.43.0

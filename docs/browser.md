@@ -1,6 +1,6 @@
 # The browser agent
 
-A ready-made app on top of OpenPersist: you give the model a page and a goal, and it controls one browser window until it is done. It has its own kind of session (`&app=browser`), which holds the model to a few actions, stops it from pressing one spot again and again, and turns old screens into notes.
+A ready-made app on top of openpersist: you give the model a page and a goal, and it controls one browser window until it is done. It has its own kind of session (`&app=browser`), which holds the model to a few actions, stops it from pressing one spot again and again, and turns old screens into notes.
 
 With the server running:
 

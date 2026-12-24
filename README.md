@@ -1,4 +1,4 @@
-# OpenPersist
+# openpersist
 
 Live sessions for open models. Video, audio and text stream in over one open connection. Text and calls to your own functions stream out. You pick the model by name, and your app stays the same when you pick another.
 

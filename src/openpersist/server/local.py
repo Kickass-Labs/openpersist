@@ -402,7 +402,7 @@ async def up(a: argparse.Namespace) -> None:
 
 def main(arguments: list[str]) -> None:
     p = argparse.ArgumentParser(
-        prog="openpersist up", description="Run OpenPersist and a model on this computer."
+        prog="openpersist up", description="Run openpersist and a model on this computer."
     )
     p.add_argument(
         "--model",

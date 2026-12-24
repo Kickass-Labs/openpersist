@@ -1,6 +1,6 @@
-# Freefall on OpenPersist
+# Freefall on openpersist
 
-`freefall-openpersist-adapter.patch` adds OpenPersist to [Freefall](https://github.com/walidboulanouar/freefall) as a live provider, on top of its commit `9c4912d`. Freefall is MIT licensed, see [LICENSE](LICENSE).
+`freefall-openpersist-adapter.patch` adds openpersist to [Freefall](https://github.com/walidboulanouar/freefall) as a live provider, on top of its commit `9c4912d`. Freefall is MIT licensed, see [LICENSE](LICENSE).
 
 ```
 git clone https://github.com/walidboulanouar/freefall && cd freefall
