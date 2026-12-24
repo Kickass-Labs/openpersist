@@ -48,7 +48,7 @@ FLAGS = {
     "webkit": lambda _: {},
 }
 PLAYED = """(recording) => {
-    navigator.mediaDevices.getUserMedia = async (wanted) => {
+    MediaDevices.prototype.getUserMedia = async (wanted) => {
         const context = new AudioContext();
         const buffer = await context.decodeAudioData(Uint8Array.from(atob(recording), (c) => c.charCodeAt()).buffer);
         const source = Object.assign(context.createBufferSource(), { buffer });
@@ -105,7 +105,7 @@ def options(url, **more):
 
 
 async def test_the_example_sees_hears_and_acts(store, entry, tmp_path, transport):
-    if BROWSER == "webkit" and transport == "webrtc":
+    if BROWSER == "webkit" and transport == "webrtc" and sys.platform == "linux":
         pytest.skip(
             "on Linux, WebKit turns silence into loud noise on the way to WebRTC, also without our code"
         )

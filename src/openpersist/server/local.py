@@ -143,7 +143,8 @@ def find(name: str) -> tuple[str, Model] | None:
         return name, MODELS[name]
     file = Path(name).expanduser()
     if file.suffix == ".gguf" and file.is_file():
-        return file.stem, Model(file.resolve(), 0, hears=None)
+        # Not where a link leads: Hugging Face keeps links side by side, and the files elsewhere under other names.
+        return file.stem, Model(file.absolute(), 0, hears=None)
     return None
 
 

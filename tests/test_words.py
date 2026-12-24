@@ -132,6 +132,15 @@ async def test_whole_recordings_can_be_written_down():
     assert (await writer().write_down([recording, recording])).startswith("w1 w2 w3 w4")
 
 
+async def test_the_last_word_is_followed_by_a_second_of_silence():
+    following = writer().follow(RATE)
+    following.hear(sound(0.2))
+    already = len(following._waiting)
+    following.end(0.4)
+    assert len(following._waiting) - already == int(0.6 * RATE) * 2
+    await following.now()
+
+
 def test_a_folder_without_a_model_is_named(tmp_path):
     models = tmp_path / "models.toml"
     models.write_text(f"[words]\nengine = 'sherpa-onnx'\nfolder = '{tmp_path.as_posix()}'", encoding="utf-8")

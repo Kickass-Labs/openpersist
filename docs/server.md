@@ -70,7 +70,7 @@ Install openpersist with it, which adds about 120 MB. `openpersist up` and `open
 uv tool install "openpersist[webrtc]"
 ```
 
-All sessions share one UDP port, with the same number as the server's own: 8080, unless you chose another.
+All sessions share one UDP port, with the same number as the server's own: 8080, unless you chose another. The port opens with the first such session, on all of the computer's addresses, but only clients that opened a session get through.
 
 - **On your own computer:** nothing to set up.
 - **On a server elsewhere:** let UDP port 8080 in. With Docker, add `-p 8080:8080/udp`.

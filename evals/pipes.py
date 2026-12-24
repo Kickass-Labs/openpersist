@@ -279,7 +279,10 @@ PAGE = """async ([server, offset, frame, clip, transport]) => {
         const text = await answer.text();
         const [, host, port] = text.match(/a=candidate:\\S+ 1 udp \\d+ (\\S+) (\\d+)/) ?? [];
         const other = port && (await udp(host, Number(port)));
-        return new Response(text.replaceAll(`${host} ${port} `, `${host} ${other} `), { status: answer.status });
+        const lines = text.split("\\r\\n"); // without the computer's other addresses, which would lead around it
+        const kept = lines.filter((line) => !line.startsWith("a=candidate:") || line.includes(` ${host} ${port} `));
+        const changed = kept.join("\\r\\n").replaceAll(`${host} ${port} `, `${host} ${other} `);
+        return new Response(changed, { status: answer.status });
     };
     const { connect } = await import("/openpersist.js");
     const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -378,7 +381,9 @@ async def python_app(address: str, count: Callable, picture: Callable, transport
                 x for x in sdp.splitlines() if x.startswith("a=candidate:")
             ).split()
             other = await udp(host, int(port))
-            await super()._set_answer(sdp.replace(f"{host} {port} ", f"{host} {other} "))
+            lines = sdp.splitlines(keepends=True)
+            kept = [x for x in lines if not x.startswith("a=candidate:") or f" {host} {port} " in x]
+            await super()._set_answer("".join(kept).replace(f"{host} {port} ", f"{host} {other} "))
 
     rtc.Line = Through
     async with openpersist.connect(

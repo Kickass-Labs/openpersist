@@ -247,8 +247,10 @@ async def measure(name: str, way: str, change: str, steps: int, keep: Path | Non
         host, port = found[4], found[5]
         front = await line.udp(host, int(port))
         return "\r\n".join(
-            x.replace(f"{host} {port} ", f"{host} {front} ") if x.startswith("a=candidate:") else x
+            x.replace(f"{host} {port} ", f"{host} {front} ")
             for x in lines
+            if not x.startswith("a=candidate:")
+            or f" {host} {port} " in x  # a computer may have more addresses
         )
 
     rtc.Call.answer = through_the_line

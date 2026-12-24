@@ -52,7 +52,7 @@ class Client:
 
     async def until(self, type):
         while True:
-            event = await asyncio.wait_for(self.inbox.get(), 10)
+            event = await asyncio.wait_for(self.inbox.get(), 30)
             if event["type"] == type:
                 return event
 

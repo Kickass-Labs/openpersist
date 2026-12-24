@@ -198,6 +198,17 @@ async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):
             assert await live.ask("Hi") == "Hello."
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Windows lets not everyone make links")
+def test_a_model_is_looked_for_where_its_link_is(tmp_path):
+    """Hugging Face's cache has links with the real names side by side, and the files under numbers elsewhere."""
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / "1a2b").touch()
+    link = tmp_path / "My-Model-Q4.gguf"
+    link.symlink_to(tmp_path / "blobs" / "1a2b")
+    _, model = local.find(str(link))
+    assert model.weights == link
+
+
 @pytest.mark.skipif(os.name != "posix", reason="Windows has other signals")
 @pytest.mark.parametrize(
     ("how", "ignored"),

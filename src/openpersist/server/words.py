@@ -32,7 +32,7 @@ RATE = 16_000  # what the speech models take
 LEAD = (
     0.2  # seconds of silence before the first word; without any, a model for many languages drops that word
 )
-TAIL = 0.6  # seconds of silence after the last word, so that it comes out too
+TAIL = 1.0  # seconds of silence after the last word; with 0.6, the end of it was often missing
 
 
 class Words(ModelServer):
