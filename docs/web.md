@@ -20,6 +20,7 @@ const live = await connect({
   ],
 });
 live.on("response.output_text.delta", ({ delta }) => console.log(delta));
+live.on("error", ({ error }) => console.log(error.message)); // also says when the model is still starting
 live.watch(videoElement); // or a canvas, a camera, a shared screen
 await live.listen(); // the microphone; call it after the user pressed something
 console.log(await live.ask("Who is there?"));

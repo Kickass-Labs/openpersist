@@ -18,7 +18,6 @@ from test_conversation import (
     kinds,
     press,
     sound,
-    speak,
     the_call,
     type_text,
     until,
@@ -42,6 +41,11 @@ async def begin(socket, tools=(PRESS,), **more):
     await send(socket, "session.update", session={"tools": list(tools), "audio": listening(**more)})
     assert (await receive(socket))["type"] == "session.updated"
     return created["session"]["id"]
+
+
+async def speak(socket, pcm):
+    """In one piece, so that how fast the pieces arrive does not decide how often the model is asked."""
+    await send(socket, "input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
 
 
 async def asked(engine, times):
