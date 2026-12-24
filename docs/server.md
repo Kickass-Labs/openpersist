@@ -4,7 +4,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 
 | | `openpersist up` | `openpersist-server` |
 | --- | --- | --- |
-| For | One person, on one computer | A model server that you already have, or [Docker](models.md#with-vllm-for-several-sessions-at-once) |
+| For | One person, on one computer | [A model server that you already have](models.md#a-model-server-that-already-runs), such as vLLM for several sessions at once |
 | Runs the model | Yes, and downloads it | No, you point it at one |
 | Settings | Options on the command line | Environment variables |
 
@@ -77,7 +77,7 @@ Each session then listens on a UDP port of its own, which the system picks, on a
   ICE_SERVERS=[{"urls": ["turns:turn.example.com:443?transport=tcp"], "username": "...", "credential": "..."}]
   ```
 
-Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures. The image that the `Dockerfile` builds leaves WebRTC out.
+Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures.
 
 ## Keep it private
 

@@ -4,20 +4,20 @@ These need the running server and the `dev` packages: `pip install -e '.[dev]'`.
 
 ## Check recovery and load
 
-Both need nothing else using the GPU. The first kills the session service 20 times while a browser session works. The second needs `MAX_SESSIONS=8` in `.env`.
+Both need nothing else using the GPU. The first kills the session service 20 times while a browser session works. The second needs a server with `MAX_SESSIONS=8`.
 
 ```
-python evals/crash.py ws://127.0.0.1:8080
+python evals/crash.py ws://127.0.0.1:8080 --kill "COMMAND THAT KILLS IT" --start "COMMAND THAT STARTS IT"
 python evals/load.py ws://127.0.0.1:8080
 ```
 
 ## Check what trimming costs
 
-This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. It needs the `dev` packages from above. Set `CONTEXT_TOKENS=32768` and `IMAGES_PER_PROMPT=48` in `.env` first.
+This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. It needs the `dev` packages from above. The model server has to take 48 pictures and 32,768 tokens in one request. The second server uses the same model server as the first.
 
 ```
-docker compose up --wait
-docker compose run --rm -d -e MAX_FRAMES=48 -e KEEP_FRAMES=47 -p 127.0.0.1:8081:8080 sessions
+openpersist-server
+PORT=8081 SESSIONS_FILE=full.db MAX_FRAMES=48 KEEP_FRAMES=47 openpersist-server      # in a second terminal
 python evals/trimming.py trimmed=ws://127.0.0.1:8080 full=ws://127.0.0.1:8081
 ```
 
@@ -42,7 +42,7 @@ A run passes on what the page shows at the end, not on what the model says, and 
 `counting.py` checks a running service: a model counts through a function while you restart the service, and no number may be missing or doubled.
 
 ```
-python evals/counting.py ws://127.0.0.1:8080 --model qwen3.5-9b --restart "docker compose restart sessions" --times 3
+python evals/counting.py ws://127.0.0.1:8080 --model qwen3.5-9b --restart "COMMAND THAT RESTARTS IT" --times 3
 ```
 
 `pipes.py` needs no GPU and no real model. It runs a long session through the real service while the network, the service and the model server fail in turn, and says what was lost or repeated, how soon the session went on, and what delay the pipes add. Run it after every change to the service or to one of the clients.

@@ -35,15 +35,7 @@ All three see, hear and call your functions. `openpersist up --model NAME` takes
 
 Everything stays on your computer. Sessions are saved in one file, without pictures or recordings.
 
-### With Docker, for several sessions at once
-
-vLLM answers several sessions faster than llama.cpp. It needs an NVIDIA GPU with 16 GB of memory and Docker with GPU support. The first start downloads about 20 GB.
-
-```
-docker compose up --wait
-```
-
-`docker compose down` stops it. Saved sessions stay in the `sessions` volume.
+For several sessions at once, [point it at vLLM](docs/models.md#a-model-server-that-already-runs).
 
 ## Build with it
 

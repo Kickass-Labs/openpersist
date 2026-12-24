@@ -109,6 +109,8 @@ uv run first.py
 
 You see the model's answer, and then `{'kitchen': True}`. The model asked for `switch_light`, and your own code carried it out. That is the whole idea: the model only ever asks, and your code decides.
 
+**Always set `instructions`.** They tell the model what its job is and how to answer. Without them, it may just repeat what someone says to it.
+
 ## Next
 
 - **You have an agent, such as Freefall or Opensky?** One command connects it: [open source agents](agents.md).

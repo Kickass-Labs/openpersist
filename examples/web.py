@@ -1,6 +1,6 @@
 """A web page that talks to a model: camera, microphone and text in, text and calls to the page's functions out.
 
-    ORIGINS=http://localhost:8000 docker compose up --wait     # lets this page connect to a server without keys
+    openpersist up --origin http://localhost:8000              # lets this page connect to a server without keys
     python examples/web.py --model gemma-4-12b                 # then open http://localhost:8000
 
 With OPENPERSIST_SERVER and OPENPERSIST_KEY set, it uses that server instead, and gives the page short-lived keys.

@@ -25,7 +25,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 
 | Setting | Meaning |
 | --- | --- |
-| `instructions` | What the model's job is |
+| `instructions` | What the model's job is, and how it should answer. Always set them: without, it may just repeat what it hears |
 | `tools` | Your functions |
 | `server` | The address. Without it, `OPENPERSIST_SERVER`, or else `ws://127.0.0.1:8080` |
 | `key` | Without it, `OPENPERSIST_KEY`. A server on your own computer needs none |

@@ -8,7 +8,7 @@ import { connect } from "./openpersist.js";
 const live = await connect({
   server: "wss://live.example.com",
   model: "gemma-4-12b",
-  key: async () => (await fetch("/live-key", { method: "POST" })).text(), // from your own backend, see below
+  key: async () => (await fetch("/live-key", { method: "POST" })).text(), // only the "ek_..." itself, see below
   instructions: "You run the front desk.",
   tools: [
     {
@@ -75,6 +75,24 @@ curl -X POST "https://live.example.com/v1/realtime/client_secrets?seconds=60" -H
 {"value": "ek_...", "expires_at": 1798012345}
 ```
 
+**Hand the page only what is in `value`**, the text that begins with `ek_`, and not the whole answer. In Python, for example:
+
+```python
+import json
+import os
+import urllib.request
+
+
+def live_key() -> str:
+    request = urllib.request.Request(
+        "https://live.example.com/v1/realtime/client_secrets",
+        method="POST",
+        headers={"Authorization": f"Bearer {os.environ['OPENPERSIST_KEY']}"},
+    )
+    with urllib.request.urlopen(request) as answer:
+        return json.load(answer)["value"]
+```
+
 - It lasts 60 seconds unless you say otherwise, from 10 to 3600. A session that is already open goes on after that.
 - It can only open sessions, and those count as yours. So check who is asking before you hand one out.
 - It opens any of your sessions whose id the page knows, so don't show one user the session id of another.
@@ -87,8 +105,8 @@ A server without keys, such as the one on your own computer, refuses all web pag
 ## Try it
 
 ```
-ORIGINS=http://localhost:8000 docker compose up --wait
-python examples/web.py
+openpersist up --origin http://localhost:8000
+python examples/web.py      # in a second window, from a copy of the repository
 ```
 
 Then open http://localhost:8000. The page shows the model your camera, and the model can change the colour of a lamp. With a model that hears, such as Gemma 4 12B, you can also speak to it. `examples/web.py` shows the backend's part.

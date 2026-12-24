@@ -46,21 +46,9 @@ openpersist up --model /models/my-model-Q4_K_M.gguf
 
 Apps then name it `my-model-Q4_K_M`. The server asks llama.cpp whether the model hears. The model should also be able to call functions, or it can only talk.
 
-## With vLLM, for several sessions at once
-
-[vLLM](https://github.com/vllm-project/vllm) answers several sessions faster than llama.cpp. It needs an NVIDIA GPU with 16 GB and Docker with GPU support. This starts vLLM with Qwen3.5 9B and a server in front of it, from a copy of the repository:
-
-```
-git clone https://github.com/Kickass-Labs/openpersist
-cd openpersist
-docker compose up --wait
-```
-
-The first start downloads about 20 GB. To run another model, copy `.env.example` to `.env` and change four lines there: `MODEL_REPO`, `QUANTIZATION`, `MODEL` and `TOOL_PARSER`.
-
 ## A model server that already runs
 
-Do you have vLLM or llama.cpp running, on this computer or on a rented GPU? Then start only the session server and point it there. That part needs no GPU.
+Do you have vLLM or llama.cpp running, on this computer or on a rented GPU? Then start only the session server and point it there. That part needs no GPU. [vLLM](https://github.com/vllm-project/vllm) answers several sessions at once faster than llama.cpp.
 
 ```
 uv tool install git+https://github.com/Kickass-Labs/openpersist

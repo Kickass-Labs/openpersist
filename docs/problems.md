@@ -36,6 +36,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `needs a type hint` | Give each argument of your function a type, such as `room: str` |
 | The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](models.md#a-model-server-that-already-runs) |
 | Speech gets no answer | The model has to hear: `audio` is under `input_modalities` in `GET /v1/models`. A recording also needs [silence at its end](python.md#let-it-hear-you) |
+| It repeats what was said, and doesn't answer | Set `instructions`: what its job is, and that it should answer, such as "You run the front desk. Answer in one short sentence." |
 | An answer is empty | The model chose to keep watching. It looks again when the picture changes, or after 5 seconds. Or it had nothing to add after a call: say in `instructions` that it should always say what it did |
 | It acts on an old screen | Send the result of a call first, then a fresh frame, then `response.create`. Our clients do that for you |
 | It forgets something from the beginning | [Long sessions](protocol.md#long-sessions) drop their older half. Put what must always hold in `instructions` |
