@@ -120,7 +120,7 @@ async def test_an_answer_waits_for_its_own_picture_and_not_for_an_older_one(stor
 
 
 async def test_of_many_frames_only_the_newest_is_read_next(store):
-    engine = Reader(takes=0.1)
+    engine = Reader(takes=0.5)  # longer than a slow computer needs to send them all
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await begin(socket)
         for i in range(20):
