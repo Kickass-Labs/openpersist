@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
 
+from openpersist.client.tools import SOURCE
 from openpersist.server.engine import EngineError, ModelServer, Reply
 
 THREADS = 2  # for one piece of sound; more hardly helps
@@ -113,7 +114,9 @@ def _load(folder: Path, threads: int):
     try:
         import sherpa_onnx
     except ImportError as e:
-        raise ValueError('writing speech down here needs more: pip install "openpersist[words]"') from e
+        raise ValueError(
+            f'writing speech down here needs more: pip install "openpersist[words] @ {SOURCE}"'
+        ) from e
     files = {}
     for part in ("encoder", "decoder", "joiner"):
         found = sorted(folder.glob(f"{part}*.onnx"), key=lambda file: "int8" not in file.name)

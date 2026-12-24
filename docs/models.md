@@ -165,9 +165,10 @@ ears = "gemma-4-12b"
 
 A small speech model can do that part for any other model. It runs inside the server, on the processor and not on the graphics card, and has the words nearly as soon as they are said. The model that answers then gets pictures and text only, whichever one it is.
 
-On your own computer, install `openpersist[words]` in place of `openpersist`, and add one option. It downloads the speech model once, 100 MB:
+On your own computer, install it with one more package and add one option. It downloads the speech model once, 100 MB:
 
 ```
+uv tool install "openpersist[words] @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"
 openpersist up --words
 ```
 

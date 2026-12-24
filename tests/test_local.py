@@ -302,7 +302,7 @@ def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
 
 def test_words_say_which_package_is_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
-    with pytest.raises(Problem, match="openpersist\\[words\\]"):
+    with pytest.raises(Problem, match="openpersist\\[words\\] @ https://"):
         local._words(tmp_path)
 
 

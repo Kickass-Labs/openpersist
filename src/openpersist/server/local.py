@@ -29,6 +29,7 @@ from pathlib import Path
 
 import httpx
 
+from openpersist.client.tools import SOURCE
 from openpersist.server import platforms
 from openpersist.server.app import Service
 from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting
@@ -504,7 +505,7 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
 def _words(home: Path) -> Words:
     if not importlib.util.find_spec("sherpa_onnx"):  # said before the download
         raise Problem(
-            '--words needs one more package. Install "openpersist[words]" in place of "openpersist".'
+            f'--words needs one more package. Install it with: uv tool install "openpersist[words] @ {SOURCE}"'
         )
     return Words("", SPEECH, folder=str(speech_model(home)))
 
