@@ -4,7 +4,6 @@ import asyncio
 import faulthandler
 import gc
 import os
-import sys
 import threading
 
 LIMIT = 40
@@ -12,7 +11,7 @@ timer = None
 
 
 def tell(name):
-    out = sys.__stderr__
+    out = open("stuck.txt", "w")  # pytest keeps what is printed
     print(f"=== STUCK in {name}", file=out)
     faulthandler.dump_traceback(file=out, all_threads=True)
     for loop in [o for o in gc.get_objects() if isinstance(o, asyncio.BaseEventLoop)]:
