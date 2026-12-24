@@ -1,5 +1,6 @@
 """`openpersist up`, with a made-up llama.cpp in place of the real one."""
 
+import functools
 import hashlib
 import io
 import socket
@@ -30,6 +31,7 @@ ASSETS = [
 ]
 
 
+@functools.cache  # an archive holds the time it was made, so a second one would have another checksum
 def packed(name: str) -> bytes:
     """An archive as llama.cpp publishes it: programs at the top on Windows, in a folder elsewhere."""
     out = io.BytesIO()
