@@ -1,6 +1,6 @@
 # From a web page
 
-`web/openpersist.js` is the client for browsers. It is one file without dependencies: copy it next to your page.
+`openpersist.js` is the client for browsers, one file without dependencies. `openpersist docs` says where it is on your computer, and [it is here too](https://github.com/Kickass-Labs/openpersist/blob/main/web/openpersist.js). Copy it next to your page.
 
 ```js
 import { connect } from "./openpersist.js";
@@ -28,17 +28,19 @@ console.log(await live.ask("Who is there?"));
 
 | | |
 | --- | --- |
-| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one |
+| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL |
 | `listen(stream)` | Let it hear a stream, or the microphone if you give none |
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer |
 | `answer()`, `stop()` | Ask for an answer now, or stop the one being written |
 | `change(instructions)` | Give it a new job partway through |
-| `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed` means the session can't go on |
+| `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed`, with an `error`, means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |
 
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
-`watch` and `listen` return a function that stops them. The page connects again by itself after a break.
+`run` gets the arguments as one object. What it returns is what the model learns, and if it throws, the model is told `failed: ...`. For something that your backend does, let `run` call it with `fetch`.
+
+Without `model`, you get the server's first one. `watch` and `listen` return a function that stops them. The page connects again by itself after a break.
 
 ## Over WebRTC
 
@@ -85,8 +87,9 @@ import urllib.request
 
 
 def live_key() -> str:
+    server = os.environ["OPENPERSIST_SERVER"].replace("ws", "http", 1)  # wss://... becomes https://...
     request = urllib.request.Request(
-        "https://live.example.com/v1/realtime/client_secrets",
+        f"{server}/v1/realtime/client_secrets",
         method="POST",
         headers={"Authorization": f"Bearer {os.environ['OPENPERSIST_KEY']}"},
     )

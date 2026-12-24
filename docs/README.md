@@ -6,6 +6,7 @@ openpersist keeps a live session open between your app and an open model. Video,
 
 - [Quick start](start.md): Your first live session in three steps, on your own computer or on a server that already runs.
 - [How it works](how-it-works.md): The whole system in one picture, and what happens between a frame and an action.
+- [Coding agents](coding-agents.md): Teach Claude Code, Codex, Gemini, Grok Build or Hermes to build with openpersist.
 
 ## Connect
 

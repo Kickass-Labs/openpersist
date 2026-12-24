@@ -72,7 +72,7 @@ press = openpersist.Tool(
 )
 ```
 
-The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no.
+The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them as long as it takes: an ordinary one can use `input()`.
 
 ## Show it something
 
@@ -87,6 +87,23 @@ For a camera or a window, give it a function of your own. It takes no arguments 
 On a Mac, allow your terminal under System Settings > Privacy & Security > Screen Recording, and then open the terminal again.
 
 `await live.see(picture)` shows a single frame, if you would rather decide when.
+
+If your function fails once, that picture is left out and the session goes on.
+
+### Let it speak up by itself
+
+Tell it what to watch for. It then looks at each change and stays silent until there is something to say or do:
+
+```python
+live.watch(camera)
+await live.say("Watch the door. Tell me when someone comes, and stay silent until then.")
+async for event in live:
+    if event["type"] == "response.output_text.done":
+        print(event["text"])
+        await live.say("Go on watching.")
+```
+
+Once it has said something, it has done what you asked. So ask again, as the last line does.
 
 ## Let it hear you
 
@@ -124,6 +141,8 @@ async for event in live:
         case "response.done":
             print()
 ```
+
+`response.done` has the whole answer: `event["response"]["output"]` lists its messages and calls, and `event["response"]["status"]` says how it ended.
 
 [The connection](protocol.md) lists all events. You don't have to read them: your functions are called either way.
 

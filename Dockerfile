@@ -2,6 +2,9 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
+COPY docs ./docs
+COPY skills ./skills
+COPY web ./web
 RUN pip install --no-cache-dir .
 RUN install -d -o nobody /data
 USER nobody

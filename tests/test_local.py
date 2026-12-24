@@ -3,6 +3,8 @@
 import functools
 import hashlib
 import io
+import os
+import signal
 import socket
 import subprocess
 import sys
@@ -193,6 +195,30 @@ async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):
         assert "audio" in listed["input_modalities"]
         async with openpersist.connect("My-Model-Q4", server=f"ws://127.0.0.1:{port}") as live:
             assert await live.ask("Hi") == "Hello."
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has other signals")
+@pytest.mark.parametrize("how", ["SIGTERM", "SIGHUP", "SIGINT"])
+def test_the_model_does_not_outlive_the_program(how, tmp_path):
+    fake, port = tmp_path / "llama-server", local._free_port()
+    noted = f"import os\nopen({str(tmp_path / 'pid')!r}, 'w').write(str(os.getpid()))\n"
+    fake.write_text(f"#!{sys.executable}\n{noted}{textwrap.dedent(LLAMA)}", encoding="utf-8")
+    fake.chmod(0o755)
+    options = ["--model", "gemma-4-e2b", "--port", str(port), "--folder", tmp_path, "--llama-server", fake]
+    up = subprocess.Popen(
+        [sys.executable, "-m", "openpersist.main", "up", *options],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert any("Ready" in line for line in up.stdout)
+        up.send_signal(getattr(signal, how))
+        assert "Stopped." in up.communicate(timeout=15)[0]
+        with pytest.raises(ProcessLookupError):
+            os.kill(int((tmp_path / "pid").read_text()), 0)
+    finally:
+        up.kill()
 
 
 def test_a_model_is_known_to_be_here_once_it_was_downloaded(tmp_path):

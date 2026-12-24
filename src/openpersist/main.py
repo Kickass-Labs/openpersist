@@ -1,4 +1,4 @@
-"""The `openpersist` command: `up`, `models`, `connect`, and otherwise the browser agent."""
+"""The `openpersist` command: `up`, `models`, `connect`, `skill`, `docs`, and otherwise the browser agent."""
 
 import sys
 
@@ -11,6 +11,10 @@ openpersist models       List the models that you can use here, also those in Ol
 
 openpersist connect AGENT
                          Make an open source agent use it. `openpersist connect --help` lists them.
+
+openpersist skill        Teach your coding agent to build with openpersist. Run it in your project.
+
+openpersist docs         Read the documentation. `openpersist docs python` prints one page.
 
 openpersist URL GOAL     Open a web page and let a model do something there.
                          `openpersist URL --help` lists the options. It needs a browser:
@@ -25,6 +29,10 @@ def main() -> None:
         from openpersist import agents
 
         return agents.main(sys.argv[2:])
+    if sys.argv[1] in ("docs", "skill"):
+        from openpersist import guide
+
+        return (guide.docs if sys.argv[1] == "docs" else guide.add_skill)(sys.argv[2:])
     if sys.argv[1] not in ("up", "models"):
         from openpersist.client import cli
 

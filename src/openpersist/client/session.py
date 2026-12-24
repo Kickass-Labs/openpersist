@@ -204,6 +204,7 @@ class LiveSession:
         await self._send("response.cancel")
 
     async def change(self, instructions: str) -> None:
+        """Gives it a new job partway through."""
         self._settings["instructions"] = instructions
         await self._send("session.update", session={"instructions": instructions})
 

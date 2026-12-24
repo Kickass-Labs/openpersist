@@ -96,4 +96,4 @@ With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from
 
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](../evals/agents/README.md).
+This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).

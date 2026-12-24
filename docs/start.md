@@ -1,10 +1,10 @@
 # Quick start
 
-Get a model to call your function over a live connection, and then let it see your screen and hear you. It is the same on Windows, a Mac and Linux.
+Get a model to call your function over a live connection, and then let it see your screen and hear you.
 
 ## 1. Install uv
 
-uv brings the right Python and openpersist by itself. If you don't have it, install it with one line.
+uv brings Python and openpersist.
 
 On a Mac or Linux:
 
@@ -22,7 +22,7 @@ Then open a new window.
 
 ## 2. Get a server
 
-Take one of these three. Your program is the same with each of them, so you can change your mind later.
+Take one of these three. Your program is the same with each.
 
 ### On your own computer
 
@@ -33,7 +33,7 @@ uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip
 openpersist up
 ```
 
-The first start downloads the model itself, one that suits your computer. That is 4 to 8 GB, because an open model is that big, and it happens once. When it says this, it is ready:
+The first start downloads the model itself, one that suits your computer. That is 4 to 8 GB, once. When it says this, it is ready:
 
 ```text
 Ready at ws://127.0.0.1:8080 with the model gemma-4-12b. Ctrl+C stops it.
@@ -115,7 +115,7 @@ Run it:
 uv run first.py
 ```
 
-You see the model's answer, and then `{'kitchen': True}`. The model asked for `switch_light`, and your own code carried it out. That is the whole idea: the model only ever asks, and your code decides.
+You see the model's answer, and then `{'kitchen': True}`. The model asked for `switch_light`, and your own code carried it out.
 
 **Always set `instructions`.** They tell the model what its job is and how to answer. Without them, it may just repeat what someone says to it.
 
@@ -161,7 +161,7 @@ except KeyboardInterrupt:
     pass
 ```
 
-Run it with `uv run agent.py`, and ask "What is on my screen?" or say "Remember what this page is about." Then put your own functions in place of `remember`, and you have your own agent.
+Run it with `uv run agent.py`, and ask "What is on my screen?" or say "Remember what this page is about."
 
 - **On a Mac,** the system asks once whether your terminal may see the screen and hear you. After you allow the screen, quit the terminal and open it again.
 - **On Linux,** the microphone needs one package: `sudo apt install libportaudio2`.
@@ -172,4 +172,5 @@ Run it with `uv run agent.py`, and ask "What is on my screen?" or say "Remember 
 - **You have an agent, such as Freefall or Opensky?** One command connects it: [open source agents](agents.md).
 - **Your app already uses OpenAI's Realtime API?** Change the address, the key and the model's name: [with OpenAI's package](protocol.md#with-openais-package).
 - **You build your own?** [Python](python.md) has the rest, and [web pages](web.md) have a client of their own.
+- **Your coding agent does the work?** `openpersist skill` [teaches it](coding-agents.md).
 - **Something went wrong?** [Fix a problem](problems.md).

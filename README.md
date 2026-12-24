@@ -25,6 +25,7 @@ Then, in a second window:
 
 - **Connect an agent that you like.** `openpersist connect opensky` does it, and [ten more](docs/agents.md) work the same way.
 - **Or build your own.** The [quick start](docs/start.md) has a first program to copy.
+- **Or let your coding agent build it.** `openpersist skill`, in your project's folder, teaches [Claude Code, Codex, Gemini, Grok Build and Hermes](docs/coding-agents.md) how.
 - **Or keep the app you have.** If it uses OpenAI's Realtime API, [change the address, the key and the model's name](docs/protocol.md#with-openais-package).
 
 | Your computer | Model |

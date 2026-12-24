@@ -15,6 +15,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -694,6 +695,10 @@ def main(arguments: list[str]) -> None:
         door(os.environ.get("SERVER_KEY", ""))  # a key that is no good is said before a long download
     except ValueError as e:
         p.error(str(e))
+    # A closed terminal window and a plain `kill` stop it as Ctrl+C does. Otherwise the model would stay in memory.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):  # Windows has no SIGHUP
+            signal.signal(getattr(signal, name), lambda *_: signal.raise_signal(signal.SIGINT))
     try:
         asyncio.run(up(a))
     except KeyboardInterrupt:

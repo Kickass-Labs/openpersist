@@ -40,8 +40,14 @@ openpersist-server = "openpersist.server.app:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/openpersist"]
 
+# For coding agents: `openpersist docs` and `openpersist skill` read these.
+[tool.hatch.build.targets.wheel.force-include]
+"docs" = "openpersist/docs"
+"skills" = "openpersist/.agents/skills"
+"web" = "openpersist/web"
+
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/README.md", "/LICENSE"]
+include = ["/src", "/docs", "/skills", "/web", "/README.md", "/LICENSE"]
 
 # PyPI shows the README on a page of its own, where links to our other files need the whole address.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]

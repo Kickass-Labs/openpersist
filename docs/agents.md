@@ -1,6 +1,6 @@
 # Open source agents
 
-Let an agent that you already like run on an open model, over a live connection. One command connects it.
+One command connects an agent to an open model.
 
 For Opensky, in its folder:
 
@@ -8,11 +8,11 @@ For Opensky, in its folder:
 openpersist connect opensky
 ```
 
-The command asks your server which model it has, points the agent there, and prints how to start it.
+It prints how to start the agent.
 
 ## Before you connect
 
-Do this once. The [quick start](start.md) shows each part.
+The [quick start](start.md) shows both parts.
 
 1. Install openpersist: `uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip`
 2. Have a server. Either leave `openpersist up` running, or set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` in the window you work in.
@@ -200,9 +200,9 @@ An agent can connect if it has a live mode in OpenAI's Realtime format. Look in 
 
 If it checks the key first, change `https://api.openai.com/v1/models` there too.
 
-Or let your coding agent do it. Paste this into Claude Code or Codex, in the agent's folder:
+Or let your coding agent do it, in that agent's folder:
 
-```text
+```prompt
 Make this agent use openpersist for its live connection. openpersist speaks OpenAI's Realtime format.
 Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and docs/protocol.md there.
 Change only the address, the model and the key. Show me what you will change before you change it.
