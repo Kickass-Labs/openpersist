@@ -20,17 +20,7 @@ from openpersist.server import local
 from openpersist.server.local import Computer, Problem
 from openpersist.server.words import Words
 
-ASSETS = [
-    f"llama-{local.BUILD}-bin-macos-arm64.tar.gz",
-    f"llama-{local.BUILD}-bin-ubuntu-vulkan-x64.tar.gz",
-    f"llama-{local.BUILD}-bin-win-cpu-x64.zip",
-    f"llama-{local.BUILD}-bin-win-vulkan-x64.zip",
-    f"llama-{local.BUILD}-bin-win-cuda-12.4-x64.zip",
-    f"llama-{local.BUILD}-bin-win-cuda-13.5-x64.zip",
-    f"llama-{local.BUILD}-bin-win-cuda-13.5-arm64.zip",
-    "cudart-llama-bin-win-cuda-12.4-x64.zip",
-    "cudart-llama-bin-win-cuda-13.5-x64.zip",
-]
+ASSETS = list(local.PROGRAMS)
 
 
 @functools.cache  # an archive holds the time it was made, so a second one would have another checksum
@@ -52,22 +42,13 @@ def packed(name: str) -> bytes:
 def release(monkeypatch):
     """GitHub, with one release. Returns the names of the files that were downloaded, and what each contains."""
     files, taken = {name: packed(name) for name in ASSETS}, []
+    for name, data in files.items():
+        monkeypatch.setitem(local.PROGRAMS, name, (len(data), hashlib.sha256(data).hexdigest()))
 
     def answer(request):
-        name = request.url.path.rsplit("/", 1)[1]
-        if name == local.BUILD:
-            assets = [
-                {
-                    "name": n,
-                    "size": len(data),
-                    "digest": f"sha256:{hashlib.sha256(packed(n)).hexdigest()}",
-                    "browser_download_url": f"https://github.example/{n}",
-                }
-                for n, data in files.items()
-            ]
-            return httpx.Response(200, json={"assets": assets})
-        taken.append(name)
-        return httpx.Response(200, content=files[name])
+        assert str(request.url).startswith("https://github.com/")  # its API answers only 60 times an hour
+        taken.append(request.url.path.rpartition("/")[2])
+        return httpx.Response(200, content=files[taken[-1]])
 
     client = httpx.Client
     monkeypatch.setattr(
@@ -99,7 +80,7 @@ def test_each_computer_gets_its_own_program_once(release, tmp_path, computer, na
 
 def test_a_damaged_download_is_refused_and_not_kept(release, tmp_path):
     files, _ = release
-    name = ASSETS[3]
+    [name] = Computer("Windows", False).files()
     whole, files[name] = files[name], b"half of it"
     with pytest.raises(Problem, match="did not arrive"):
         local.llama_server(Computer("Windows", False), tmp_path)
@@ -292,8 +273,8 @@ def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
     )
     with pytest.raises(Problem, match="did not arrive"):
         local.speech_model(tmp_path)
-    digest = f"sha256:{hashlib.sha256(out.getvalue()).hexdigest()}"
-    monkeypatch.setitem(local.SPEECH_FILE, "digest", digest)
+    url, size, _ = local.SPEECH_FILE
+    monkeypatch.setattr(local, "SPEECH_FILE", (url, size, hashlib.sha256(out.getvalue()).hexdigest()))
     for _ in range(2):
         assert (local.speech_model(tmp_path) / "tokens.txt").is_file()
     assert len(taken) == 2

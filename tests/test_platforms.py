@@ -162,8 +162,8 @@ async def test_everything_on_this_computer_is_found(servers, monkeypatch):
     running["http://127.0.0.1:8080"] = OPENPERSIST
     monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0:7000")
     monkeypatch.setattr(
-        platforms.shutil, "which", lambda program: "/bin/x" if "lms" in str(program) else None
-    )
+        platforms.shutil, "which", lambda program: "/bin/x" if "lms" in program else None
+    )  # on Windows, Python 3.11 takes only text here, no Path
     found, notes = await platforms.here()
     assert {m.name for m in found} == {"smolvlm:latest", "gemma4:e2b", "big:cloud", "tiny"}
     [note] = notes

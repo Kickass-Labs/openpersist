@@ -250,7 +250,7 @@ async def here() -> tuple[list[Found], list[str]]:
                 notes.append(f"A server on this computer was not understood: {answer!r}")
     running = {model.platform for model in found}
     for name, platform in PLATFORMS.items():
-        program = platform.program and shutil.which(Path(platform.program).expanduser())
+        program = platform.program and shutil.which(os.path.expanduser(platform.program))
         if program and name not in running and not any(name in note for note in notes):
             notes.append(f"{name} is installed, but offers no model now. {platform.start}.")
     return found, notes

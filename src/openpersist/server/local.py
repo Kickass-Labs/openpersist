@@ -41,7 +41,55 @@ from openpersist.server.words import Words
 log = logging.getLogger(__name__)
 
 BUILD = "b13636"  # of llama.cpp; the one that our tests with real models used
-RELEASE = f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{BUILD}"
+RELEASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}"
+# Its files, with their size and SHA-256. They are here because GitHub only answers 60 questions about releases an hour
+# for a whole office or VPN. The workflow "up" prints them for another BUILD.
+PROGRAMS = {
+    f"llama-{BUILD}-bin-macos-arm64.tar.gz": (
+        17_904_741,
+        "a594ef242938f86ce41a4bab8c958d1a3256e3db94d207e63050c40370c064b4",
+    ),
+    f"llama-{BUILD}-bin-ubuntu-vulkan-x64.tar.gz": (
+        29_495_405,
+        "3bf050c0099229be0faef2627cf56e345a7c101e05122d2d0cc6abb7c1c19b7c",
+    ),
+    f"llama-{BUILD}-bin-ubuntu-vulkan-arm64.tar.gz": (
+        24_923_981,
+        "600d60ae26529885c207fda6146c8db98d0602ef1191fbedf8343d926e3bcd52",
+    ),
+    f"llama-{BUILD}-bin-win-vulkan-x64.zip": (
+        31_155_240,
+        "53b2798a10f5a336992037d8801986596dfb0050c068c7cfff16e9ee789596eb",
+    ),
+    f"llama-{BUILD}-bin-win-cpu-arm64.zip": (
+        15_588_206,
+        "a9e37fcdfeb81cc3ec3ef8737c7503f2e3716f079943f0acefbaad35c88ce798",
+    ),
+    f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip": (
+        409_745_269,
+        "4fe46c186de34e3cbaa6388fa358d7e5dfb065726079c7313e07e6f11b176509",
+    ),
+    f"llama-{BUILD}-bin-win-cuda-13.5-x64.zip": (
+        241_016_395,
+        "53e9978f461657c3b3623b2e5e9886f7825e7ee841f779ee500d4cc8003f6a4b",
+    ),
+    f"llama-{BUILD}-bin-win-cuda-13.5-arm64.zip": (
+        228_073_308,
+        "775bb57827f21e93ac7586c36db13c7b298924ad7e356523f9b38597661f6872",
+    ),
+    "cudart-llama-bin-win-cuda-12.4-x64.zip": (
+        391_443_627,
+        "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+    ),
+    "cudart-llama-bin-win-cuda-13.5-x64.zip": (
+        426_314_199,
+        "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
+    ),
+    "cudart-llama-bin-win-cuda-13.5-arm64.zip": (
+        278_821_062,
+        "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca",
+    ),
+}
 ROOM = 3  # GB beside the model's own that the fast way takes, with some to spare
 BESIDE = 1.5  # GB beside the model's own that it needs at least
 # At once. The model answers them in turn; more than one is for programs that were just restarted.
@@ -67,12 +115,11 @@ MODELS = {
 
 # What writes speech down with --words: NVIDIA's small streaming model, 80 ms of sound at a time.
 SPEECH = "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
-SPEECH_FILE = {
-    "name": f"{SPEECH}.tar.bz2",
-    "size": 102_813_625,
-    "digest": "sha256:7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
-    "browser_download_url": f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SPEECH}.tar.bz2",
-}
+SPEECH_FILE = (
+    f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SPEECH}.tar.bz2",
+    102_813_625,
+    "7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
+)
 
 
 def find(name: str) -> tuple[str, Model] | None:
@@ -110,21 +157,20 @@ class Computer:
         return size + BESIDE <= (memory or 8)
 
     def files(self) -> list[str]:
-        """Patterns for the files of a llama.cpp release that this computer needs."""
+        """The files of llama.cpp that this computer needs, the program itself first."""
         arch = "arm64" if self.arm else "x64"
         if self.system == "Darwin":
             if not self.arm:
                 raise Problem("Macs with an Intel chip are too slow for this.")
-            return [r"llama-.*-bin-macos-arm64\.tar\.gz"]
+            return [f"llama-{BUILD}-bin-macos-arm64.tar.gz"]
         if self.system == "Windows":
             if self.cuda >= (12, 4):
-                version = r"13\.\d+" if self.cuda >= (13, 5) or self.arm else r"12\.\d+"
-                name = rf"-bin-win-cuda-{version}-{arch}\.zip"
-                return [rf"llama-.*{name}", rf"cudart-llama{name}"]
+                name = f"bin-win-cuda-{'13.5' if self.cuda >= (13, 5) or self.arm else '12.4'}-{arch}.zip"
+                return [f"llama-{BUILD}-{name}", f"cudart-llama-{name}"]
             if self.arm:
-                return [r"llama-.*-bin-win-cpu-arm64\.zip"]
-            return [r"llama-.*-bin-win-vulkan-x64\.zip"]  # cards from AMD and Intel, or none
-        return [rf"llama-.*-bin-ubuntu-vulkan-{arch}\.tar\.gz"]
+                return [f"llama-{BUILD}-bin-win-cpu-arm64.zip"]
+            return [f"llama-{BUILD}-bin-win-vulkan-x64.zip"]  # cards from AMD and Intel, or none
+        return [f"llama-{BUILD}-bin-ubuntu-vulkan-{arch}.tar.gz"]
 
 
 def this_computer() -> Computer:
@@ -173,7 +219,7 @@ def folder() -> Path:
 def llama_server(computer: Computer, home: Path) -> Path:
     """The program that runs the model: ours if it was downloaded before, or else a new download."""
     wanted = computer.files()
-    kind = re.sub(r"\W+", "-", wanted[0].replace(r"\d+", "").removeprefix("llama-.*-bin-")).strip("-")
+    kind = re.sub(r"\W+", "-", re.sub(r"\.\d+", "", wanted[0].partition("-bin-")[2]))
     place = home / "llama.cpp" / f"{BUILD}-{kind}"
     if not place.exists():
         place.parent.mkdir(parents=True, exist_ok=True)
@@ -181,16 +227,10 @@ def llama_server(computer: Computer, home: Path) -> Path:
             tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
             httpx.Client(follow_redirects=True, timeout=60) as http,
         ):
-            answer = http.get(RELEASE)
-            answer.raise_for_status()
-            assets = answer.json()["assets"]
             unpacked = Path(unfinished) / "unpacked"
             unpacked.mkdir()
-            for pattern in wanted:
-                asset = next((a for a in assets if re.fullmatch(pattern, a["name"])), None)
-                if asset is None:
-                    raise Problem(f"llama.cpp {BUILD} has no program for this computer ({pattern}).")
-                _unpack(_download(http, asset, Path(unfinished)), unpacked)
+            for name in wanted:
+                _unpack(_download(http, f"{RELEASE}/{name}", *PROGRAMS[name], Path(unfinished)), unpacked)
             unpacked.rename(place)  # only now, so that a download that broke off is not taken for a whole one
     name = "llama-server.exe" if computer.system == "Windows" else "llama-server"
     program = next(place.rglob(name), None)
@@ -208,21 +248,21 @@ def speech_model(home: Path) -> Path:
             tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
             httpx.Client(follow_redirects=True, timeout=60) as http,
         ):
-            _unpack(_download(http, SPEECH_FILE, Path(unfinished)), Path(unfinished))
+            _unpack(_download(http, *SPEECH_FILE, Path(unfinished)), Path(unfinished))
             (Path(unfinished) / SPEECH).rename(place)
     return place
 
 
-def _download(http: httpx.Client, asset: dict, to: Path) -> Path:
-    file, checksum = to / asset["name"], hashlib.sha256()
-    print(f"Downloading {asset['name']} ({asset['size'] / 1e6:.0f} MB)", flush=True)
-    with http.stream("GET", asset["browser_download_url"]) as answer, file.open("wb") as out:
+def _download(http: httpx.Client, url: str, size: int, sha256: str, to: Path) -> Path:
+    file, checksum = to / url.rpartition("/")[2], hashlib.sha256()
+    print(f"Downloading {file.name} ({size / 1e6:.0f} MB)", flush=True)
+    with http.stream("GET", url) as answer, file.open("wb") as out:
         answer.raise_for_status()
         for chunk in answer.iter_bytes(1 << 20):
             checksum.update(chunk)
             out.write(chunk)
-    if asset.get("digest") != f"sha256:{checksum.hexdigest()}":
-        raise Problem(f"{asset['name']} did not arrive as it was published. Try again.")
+    if checksum.hexdigest() != sha256:
+        raise Problem(f"{file.name} did not arrive as it was published. Try again.")
     return file
 
 
