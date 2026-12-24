@@ -1,0 +1,42 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[server,dev]'
+      - run: ruff check . && ruff format --check .
+      - run: playwright install --with-deps chromium
+      - run: npm ci --prefix tests/openai-js
+      - run: pytest
+
+  # What developers run on their own computers: the client, the guide and the service. Browser tests stay on Linux.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[server,dev]'
+      - run: pytest --ignore tests/test_browser.py --ignore tests/test_web.py --ignore tests/test_flights.py

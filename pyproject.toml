@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openpersist"
+version = "0.0.1"
+description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["websockets>=15"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.50"]
+server = ["httpx>=0.28", "jsonschema>=4.23", "pysilero-vad>=3.4"]
+dev = ["openpersist[browser]", "openai[realtime]>=3", "pillow>=11", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
+
+[project.scripts]
+openpersist = "openpersist.main:main"
+openpersist-server = "openpersist.server.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openpersist"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["evals"]
+
+[tool.ruff]
+line-length = 110

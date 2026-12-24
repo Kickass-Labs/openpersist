@@ -1,0 +1,63 @@
+# A model and the session service on one computer. Nothing is reachable from outside it.
+name: openpersist
+
+services:
+  model:
+    restart: on-failure
+    image: vllm/vllm-openai:v0.34.0
+    command:
+      - --model=${MODEL_REPO:-cyankiwi/Qwen3.5-9B-AWQ-4bit}
+      - --served-model-name=${MODEL:-qwen3.5-9b}
+      - --quantization=${QUANTIZATION:-compressed-tensors}
+      - --max-model-len=${CONTEXT_TOKENS:-12288}
+      - --max-num-seqs=8
+      - --gpu-memory-utilization=${GPU_MEMORY:-0.78}
+      - --enable-prefix-caching
+      - --enable-auto-tool-choice
+      - --tool-call-parser=${TOOL_PARSER:-qwen3_xml}
+      - --limit-mm-per-prompt={"image":${IMAGES_PER_PROMPT:-6}}
+    ipc: host
+    volumes:
+      - ${HF_CACHE:-./data/hf}:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 30m  # the first start downloads the model
+
+  sessions:
+    restart: on-failure
+    build: .
+    environment:
+      HOST: 0.0.0.0
+      SESSIONS_FILE: /data/sessions.db
+      ENGINE: ${ENGINE:-vllm}
+      ENGINE_URL: http://model:8000
+      MODEL: ${MODEL:-qwen3.5-9b}
+      HEARS: ${HEARS:-}
+      MAX_FRAMES: ${MAX_FRAMES:-6}
+      KEEP_FRAMES: ${KEEP_FRAMES:-2}
+      MAX_SESSIONS: ${MAX_SESSIONS:-4}
+      ORIGINS: ${ORIGINS:-}
+    volumes:
+      - sessions:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      model: {condition: service_healthy}
+
+volumes:
+  sessions:

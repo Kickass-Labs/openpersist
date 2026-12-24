@@ -1,0 +1,347 @@
+From 20c149035caf642daaf99fdb2ceaaee4279b4d75 Mon Sep 17 00:00:00 2001
+From: OpenPersist <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:43:12 +0000
+Subject: [PATCH] Add OpenPersist as a live backend
+
+---
+ src/freefall/config.py           |   1 +
+ src/freefall/live/__init__.py    |   1 +
+ src/freefall/live/openai.py      |  74 +++++------
+ src/freefall/live/openpersist.py | 209 +++++++++++++++++++++++++++++++
+ 4 files changed, 250 insertions(+), 35 deletions(-)
+ create mode 100644 src/freefall/live/openpersist.py
+
+diff --git a/src/freefall/config.py b/src/freefall/config.py
+index 3527796..2216f33 100644
+--- a/src/freefall/config.py
++++ b/src/freefall/config.py
+@@ -39,6 +39,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
+     "deepgram": ["DEEPGRAM_API_KEY"],
+     "typesafe": ["TYPESAFE_API_KEY"],
+     "dashscope": ["DASHSCOPE_API_KEY"],
++    "openpersist": ["OPENPERSIST_KEY"],
+     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
+     "dexter": ["FREEFALL_DEXTER_KEY"],
+ }
+diff --git a/src/freefall/live/__init__.py b/src/freefall/live/__init__.py
+index 994b221..9a544db 100644
+--- a/src/freefall/live/__init__.py
++++ b/src/freefall/live/__init__.py
+@@ -39,6 +39,7 @@ LIVE_VENDORS = {
+     "qwen": "qwen",
+     "qwen-omni": "qwen",
+     "dashscope": "qwen",
++    "openpersist": "openpersist",
+     "fake": "fake",
+ }
+ 
+diff --git a/src/freefall/live/openai.py b/src/freefall/live/openai.py
+index 230cfd2..efb4e6c 100644
+--- a/src/freefall/live/openai.py
++++ b/src/freefall/live/openai.py
+@@ -13,7 +13,7 @@ import asyncio
+ import base64
+ import json
+ import ssl
+-from typing import Any, AsyncIterator, Sequence
++from typing import Any, AsyncIterator, Iterator, Sequence
+ from urllib.parse import urlencode
+ 
+ import certifi
+@@ -196,40 +196,44 @@ class OpenAIRealtimeBackend:
+                 yield LiveEvent("error", text=f"closed ({exc.code})")
+                 yield LiveEvent("closed")
+                 return
+-            kind = ev.get("type", "")
+-            if kind in ("response.output_text.delta", "response.output_audio_transcript.delta"):
+-                yield LiveEvent("transcript_out", text=ev.get("delta", ""))
+-            elif kind == "response.output_audio.delta":
+-                yield LiveEvent("audio_out", audio=base64.b64decode(ev.get("delta", "")))
+-            elif kind == "conversation.item.input_audio_transcription.delta":
+-                yield LiveEvent("transcript_in", text=ev.get("delta", ""))
+-            elif kind == "conversation.item.input_audio_transcription.completed":
+-                yield LiveEvent("transcript_in", text=ev.get("transcript", ""), final=True)
+-            elif kind == "input_audio_buffer.speech_started":
+-                yield LiveEvent("activity", active=True)
+-            elif kind == "input_audio_buffer.speech_stopped":
+-                yield LiveEvent("activity", active=False)
+-            elif kind == self.function_call_event:
+-                if kind == "response.output_item.done":
+-                    # The argument stream can end even when the call is interrupted.
+-                    ev = ev.get("item") or {}
+-                    if ev.get("type") != "function_call" or ev.get("status") != "completed":
+-                        continue
+-                try:
+-                    args = json.loads(ev.get("arguments") or "{}")
+-                except ValueError:
+-                    args = {"_raw": ev.get("arguments")}
+-                yield LiveEvent("tool_call", call_id=ev.get("call_id", ""), name=ev.get("name", ""), args=args)
+-            elif kind == "response.done":
+-                resp = ev.get("response") or {}
+-                if resp.get("status") == "cancelled":
+-                    yield LiveEvent("interrupted")
+-                if resp.get("usage"):
+-                    yield LiveEvent("usage", usage=usage_from(resp["usage"]))
+-                yield LiveEvent("turn_complete")
+-            elif kind == "error":
+-                err = ev.get("error") or {}
+-                yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
++            for out in self._translate(ev):
++                yield out
++
++    def _translate(self, ev: dict) -> Iterator[LiveEvent]:
++        kind = ev.get("type", "")
++        if kind in ("response.output_text.delta", "response.output_audio_transcript.delta"):
++            yield LiveEvent("transcript_out", text=ev.get("delta", ""))
++        elif kind == "response.output_audio.delta":
++            yield LiveEvent("audio_out", audio=base64.b64decode(ev.get("delta", "")))
++        elif kind == "conversation.item.input_audio_transcription.delta":
++            yield LiveEvent("transcript_in", text=ev.get("delta", ""))
++        elif kind == "conversation.item.input_audio_transcription.completed":
++            yield LiveEvent("transcript_in", text=ev.get("transcript", ""), final=True)
++        elif kind == "input_audio_buffer.speech_started":
++            yield LiveEvent("activity", active=True)
++        elif kind == "input_audio_buffer.speech_stopped":
++            yield LiveEvent("activity", active=False)
++        elif kind == self.function_call_event:
++            if kind == "response.output_item.done":
++                # The argument stream can end even when the call is interrupted.
++                ev = ev.get("item") or {}
++                if ev.get("type") != "function_call" or ev.get("status") != "completed":
++                    return
++            try:
++                args = json.loads(ev.get("arguments") or "{}")
++            except ValueError:
++                args = {"_raw": ev.get("arguments")}
++            yield LiveEvent("tool_call", call_id=ev.get("call_id", ""), name=ev.get("name", ""), args=args)
++        elif kind == "response.done":
++            resp = ev.get("response") or {}
++            if resp.get("status") == "cancelled":
++                yield LiveEvent("interrupted")
++            if resp.get("usage"):
++                yield LiveEvent("usage", usage=usage_from(resp["usage"]))
++            yield LiveEvent("turn_complete")
++        elif kind == "error":
++            err = ev.get("error") or {}
++            yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
+ 
+     async def close(self) -> None:
+         cm, self._cm, self._ws = self._cm, None, None
+diff --git a/src/freefall/live/openpersist.py b/src/freefall/live/openpersist.py
+new file mode 100644
+index 0000000..238234e
+--- /dev/null
++++ b/src/freefall/live/openpersist.py
+@@ -0,0 +1,209 @@
++"""OpenPersist backend: open models with live video, on a hosted or self-run server.
++
++The server speaks the OpenAI Realtime event format, so this is the OpenAI
++backend with three differences:
++
++- live frames go in with `input_image_buffer.append`: the server shows the
++  model only the newest one, so no old screens pile up in the conversation;
++- a session outlives its connection. After a drop this connects again with the
++  session's id. Calls the server still waits on come back as the same
++  `tool_call` events: LiveAgent answers those from memory and never runs them
++  twice;
++- replies are text only, so `speak` has no effect.
++
++There is no default address: set `[base_urls] openpersist = "https://.../v1"`
++(or FREEFALL_OPENPERSIST_BASE_URL) and OPENPERSIST_KEY.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import time
++import uuid
++from contextlib import suppress
++from typing import AsyncIterator, Iterable, Sequence
++from urllib.parse import urlencode
++
++from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
++
++from ..providers.base import ProviderError
++from ..types import Frame, ToolSpec
++from .base import LiveEvent
++from .openai import OpenAIRealtimeBackend
++
++KEEP_TRYING_S = 120.0  # how long to go on connecting again after a drop
++SCREEN_WAIT_S = 0.6  # how long an answer waits for the screen after an action; Freefall sends one only if it changed
++
++
++class OpenPersistBackend(OpenAIRealtimeBackend):
++    max_fps = 2.0
++    burst_fps = 4.0
++    prefers_crops = False
++    vendor = "openpersist"
++
++    def __init__(self, model: str, **kw):
++        kw["speak"] = False
++        super().__init__(model, **kw)
++        self.session_id = ""
++        self._system, self._tools = "", ()
++        self._ready = asyncio.Event()
++        self._unsaved: dict[str, dict] = {}  # typed text the server has not confirmed, by item id
++        self._newest: dict | None = None  # the last frame sent
++        self._ask_again = False
++        self._seen_since = asyncio.Event()  # set once a frame came after the last new `act` call
++        self._acts: set[str] = set()  # `act` calls already met; the server asks again for one that is open
++        self._owed = False  # an answer was asked for and has not ended yet
++
++    def url(self) -> str:
++        url = super().url()
++        return url + "&" + urlencode({"session": self.session_id}) if self.session_id else url
++
++    async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
++        self._system, self._tools = system, tools
++        await super().connect(system, tools)
++        self.prefers_crops = False
++        self._ready.set()
++
++    async def _send(self, payload: dict) -> None:
++        """Nothing is sent into a broken connection. Sound and frames from
++        that moment are lost; `_catch_up` sees to everything else."""
++        try:
++            await super()._send(payload)
++        except ConnectionClosed:
++            self._ready.clear()
++
++    async def send_audio(self, pcm: bytes, rate: int) -> None:
++        if self._ready.is_set():
++            await super().send_audio(pcm, rate)
++
++    async def send_frame(self, frame: Frame, note: str = "") -> bool:
++        if "crop" in frame.meta:
++            return False
++        # Kept while disconnected too: Freefall sends a frame only when the screen changes, so it won't come again.
++        self._newest = {"type": "input_image_buffer.append", "image": f"data:{frame.mime};base64,{frame.b64()}"}
++        self._seen_since.set()
++        if not self._ready.is_set():
++            return False
++        await self._send(self._newest)
++        self.frames_sent += 1
++        return self._ready.is_set()
++
++    async def send_text(self, text: str) -> None:
++        item = {
++            "id": f"item_{uuid.uuid4().hex}",
++            "type": "message",
++            "role": "user",
++            "content": [{"type": "input_text", "text": text}],
++        }
++        self._unsaved[item["id"]] = item
++        self._owed = True
++        if self._ready.is_set():
++            await self._send({"type": "conversation.item.create", "item": item})
++            await self._send({"type": "response.create"})
++
++    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
++        self._owed = True
++        if not self._ready.is_set():
++            return  # the server asks for it again
++        item = {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result)}
++        await self._send({"type": "conversation.item.create", "item": item})
++        if name == "act":  # else the model takes the screen from before the action for the one after it
++            with suppress(TimeoutError):
++                await asyncio.wait_for(self._seen_since.wait(), SCREEN_WAIT_S)
++        await self._send({"type": "response.create"})
++
++    async def events(self) -> AsyncIterator[LiveEvent]:
++        while True:
++            try:
++                while True:
++                    ev = json.loads(await self._ws.recv())
++                    for out in self._events_of(ev):
++                        yield out
++                    if self._ask_again:
++                        self._ask_again = False
++                        await self._send({"type": "response.create"})
++            except ConnectionClosed as exc:
++                self._ready.clear()
++                code = exc.rcvd.code if exc.rcvd else 1006
++                if not self.session_id or 4000 <= code < 5000 or not await self._reconnect():
++                    yield LiveEvent("error", text=f"closed ({code})")
++                    yield LiveEvent("closed")
++                    return
++
++    def _events_of(self, ev: dict) -> Iterable[LiveEvent]:
++        kind = ev.get("type", "")
++        if kind == "session.created":
++            session = ev.get("session") or {}
++            self.session_id = session.get("id", "")
++            calls = [self._call(c) for c in session.get("unconfirmed_calls") or ()]
++            self._ask_again = self._owed and not calls  # with a call open, its result asks
++            return self._noted(calls)
++        if kind == "conversation.item.done":
++            self._unsaved.pop((ev.get("item") or {}).get("id"), None)
++        elif kind == "input_audio_buffer.committed":
++            self._owed = True
++        elif kind == "response.done":
++            response = ev.get("response") or {}
++            # A call means an answer still follows. An empty one means the
++            # model keeps watching, and speaks or acts later by itself.
++            if response.get("status") != "cancelled" and any(
++                i.get("type") == "message" for i in response.get("output") or ()
++            ):
++                self._owed = any(i.get("type") == "function_call" for i in response["output"])
++        return self._noted(self._translate(ev))
++
++    def _noted(self, events: Iterable[LiveEvent]) -> Iterable[LiveEvent]:
++        for ev in events:
++            if ev.kind == "tool_call" and ev.name == "act" and ev.call_id not in self._acts:
++                self._acts.add(ev.call_id)
++                self._seen_since.clear()
++            yield ev
++
++    @staticmethod
++    def _call(call: dict) -> LiveEvent:
++        return LiveEvent(
++            "tool_call", call_id=call["call_id"], name=call["name"], args=json.loads(call["arguments"] or "{}")
++        )
++
++    async def _reconnect(self) -> bool:
++        """Picks the session up again. False when that is not possible."""
++        give_up, pause = time.monotonic() + KEEP_TRYING_S, 0.25
++        while time.monotonic() < give_up:
++            await super().close()
++            try:
++                await super().connect(self._system, self._tools)
++                self.prefers_crops = False
++                await self._catch_up()
++                self.reconnects += 1
++                return True
++            except InvalidStatus as exc:
++                if exc.response.status_code != 429 and exc.response.status_code < 500:
++                    return False
++            except (ConnectionClosed, InvalidMessage, OSError, ProviderError):
++                pass
++            await asyncio.sleep(pause)
++            pause = min(2 * pause, 5)
++        return False
++
++    async def _catch_up(self) -> None:
++        """Sends the last frame, because the server saves none, and typed text
++        it may not have. An item sent twice is kept once. `events` then asks
++        again for an answer that never came, unless a call is still open."""
++        self._ready.set()
++        if self._newest:
++            await self._send(self._newest)
++        for item in list(self._unsaved.values()):
++            await self._send({"type": "conversation.item.create", "item": item})
++
++    async def close(self) -> None:
++        self._ready.clear()
++        self.session_id = ""
++        await super().close()
++
++
++def create(model: str, config, **kw) -> OpenPersistBackend:
++    base_url = config.base_url("openpersist")
++    if not base_url:
++        raise ProviderError("no OpenPersist address: set [base_urls] openpersist or FREEFALL_OPENPERSIST_BASE_URL")
++    return OpenPersistBackend(model or "gemma-4-12b", api_key=config.api_key("openpersist"), base_url=base_url, **kw)
+-- 
+2.43.0
+

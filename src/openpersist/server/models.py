@@ -1,0 +1,84 @@
+"""Which models this server offers. Clients name one when they connect, and never see where it runs.
+
+One model comes from the environment. For several, MODELS names a TOML file, with a table for each:
+
+    [gemma-4-12b]
+    engine = "vllm"                 # or vllm-inkling, llama.cpp
+    url = "https://model.example.com"
+    key = "GEMMA_KEY"               # the environment variable with the key, so that no key is in the file
+    hears = true                    # it takes audio
+    max_sessions = 4                # at once, on this model
+    ears = ""                       # another table that takes audio, to write speech down for this one
+    company = ""                    # who else gets the pictures and words, if it isn't you; clients are told
+    session_header = ""             # a header that keeps a session on one of several model servers
+    early = false                   # whether it keeps pictures and sound that are sent ahead; see early.py
+"""
+
+import os
+import tomllib
+from collections.abc import Mapping
+
+from openpersist.server.early import Early
+from openpersist.server.engine import ENGINES, ModelServer
+
+SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
+SETTINGS |= {"ears": str, "company": str, "early": bool}
+NO = ("", "0", "false")
+
+
+def load(
+    env: Mapping[str, str] = os.environ, engines: Mapping[str, type[ModelServer]] = ENGINES
+) -> list[ModelServer]:
+    """`engines` are the kinds of model servers there are. Raises ValueError if something is missing or misspelt."""
+    if path := env.get("MODELS"):
+        with open(path, "rb") as file:
+            tables = tomllib.load(file)
+        if not tables:
+            raise ValueError(f"{path} lists no models")
+        servers = {name: _model(name, table, env, engines) for name, table in tables.items()}
+        for name, table in tables.items():
+            if ears := table.get("ears"):
+                servers[name].ears = servers.get(ears)
+                if not (servers[name].ears and (servers[ears].hears or not servers[ears].picked)):
+                    raise ValueError(f"{name}: ears must name another table, of something that takes audio")
+        if not (models := [server for server in servers.values() if server.picked]):
+            raise ValueError(f"{path} lists no models")
+        return models
+    table = {
+        "engine": env.get("ENGINE", "vllm"),
+        "url": env["ENGINE_URL"],
+        "key": "ENGINE_KEY",
+        "hears": env.get("HEARS", "").lower() not in NO,
+        "session_header": env.get("ENGINE_SESSION_HEADER", ""),
+        "early": env.get("ENGINE_EARLY", "").lower() not in NO,
+    }
+    return [_model(env["MODEL"], table, env, engines)]
+
+
+def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> ModelServer:
+    if not isinstance(table, dict):
+        raise ValueError(f"{name} must be a table, such as [{name}]")  # noqa: TRY004
+    engine = table.get("engine", "vllm")
+    if engine not in engines or not table.get("url"):
+        raise ValueError(f"{name} needs a url, and an engine out of {', '.join(engines)}")
+    own = engines[engine].settings
+    for setting, value in table.items():
+        if type(value) is not (SETTINGS | own).get(setting):
+            raise ValueError(
+                f"{name}: {setting} is not a setting of {engine}, or has the wrong type of value"
+            )
+    if engines[engine].elsewhere and "company" not in table:
+        raise ValueError(f'{name} needs a company, so that clients know who gets their data; "" if it is you')
+    key = env.get(table.get("key", ""), "")
+    if table.get("key", "ENGINE_KEY") != "ENGINE_KEY" and not key:
+        raise ValueError(f"{name}: the environment variable {table['key']} is not set")
+    more = {setting: table[setting] for setting in own if setting in table}
+    if "model" in more:
+        more["named"] = more.pop("model")
+    server = engines[engine](table["url"], name, key, table.get("session_header", ""), **more)
+    server.company = table.get("company", "")
+    server.hears = table.get("hears", False)
+    if table.get("early"):
+        server.early = Early(server._http, server._headers)
+    server.max_sessions = table.get("max_sessions")
+    return server

@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.env
+data/
+dist/
+videos/
+models.toml
+backups/
+node_modules/

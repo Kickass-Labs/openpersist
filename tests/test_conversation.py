@@ -1,0 +1,899 @@
+import asyncio
+import base64
+import io
+import json
+import math
+import wave
+from array import array
+
+import httpx
+import pytest
+from service import IMAGE, answer, receive, send, serving, show
+from websockets.asyncio.client import connect
+
+from openpersist.server.audio import Ear
+from openpersist.server.engine import (
+    VLLM,
+    EngineError,
+    ModelServer,
+    Piece,
+    Reply,
+    TooLong,
+    TooMuch,
+    Unavailable,
+    Usage,
+)
+
+RATE = 24_000
+PRESS = {
+    "type": "function",
+    "name": "press",
+    "description": "Press a button",
+    "parameters": {
+        "type": "object",
+        "properties": {"button": {"type": "string"}},
+        "required": ["button"],
+        "additionalProperties": False,
+    },
+}
+FOREVER = object()  # a model that is still writing
+WAIT = [{"name": "keep_watching", "arguments": "{}"}]
+
+
+def press(button):
+    return [{"name": "press", "arguments": json.dumps({"button": button})}]
+
+
+class Talker(ModelServer):
+    """Gives each answer in turn: a list of texts, calls or an error."""
+
+    model, hears = "test", True
+
+    def __init__(self, *answers):
+        self.answers, self.prompts, self.tools, self.asked = list(answers), [], [], []
+        self.recordings = 0
+
+    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
+        """Writes down what was said."""
+        self.recordings += 1
+        return Reply(f"Words {self.recordings}")
+
+    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+        self.asked.append((must_call, max_tokens))
+        self.prompts.append(json.loads(json.dumps(messages)))
+        self.tools.append([tool["name"] for tool in tools])
+        for part in self.answers.pop(0):
+            if isinstance(part, Exception):
+                raise part
+            if part is FOREVER:
+                await asyncio.sleep(60)
+            yield part
+
+
+def sound(seconds, loud=True):
+    """A hum, or silence."""
+    level = 6_000 if loud else 0
+    samples = (int(level * math.sin(i / 20)) for i in range(int(seconds * RATE)))
+    return array("h", samples).tobytes()
+
+
+async def speak(socket, pcm):
+    for i in range(0, len(pcm), 9_600):  # 0.2 s each
+        audio = base64.b64encode(pcm[i : i + 9_600]).decode()
+        await send(socket, "input_audio_buffer.append", audio=audio)
+
+
+async def type_text(socket, text):
+    item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
+    await send(socket, "conversation.item.create", item=item)
+
+
+async def until(socket, type):
+    """All events up to and including one of this type."""
+    events = [await receive(socket)]
+    while events[-1]["type"] != type:
+        events.append(await receive(socket))
+    return events
+
+
+def the_call(events):
+    return next(e for e in events if e["type"] == "response.function_call_arguments.done")
+
+
+async def begin(socket, **settings):
+    created = await receive(socket)
+    await send(socket, "session.update", session={"instructions": "Help.", "tools": [PRESS], **settings})
+    assert (await receive(socket))["type"] == "session.updated"
+    return created["session"]
+
+
+def kinds(message):
+    return [part["type"] for part in message["content"]]
+
+
+async def test_frames_speech_and_text_reach_the_model_together_and_text_and_a_call_come_back(store):
+    engine = Talker(["On ", "it.", press("Export")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await type_text(socket, "The left one.")
+        await speak(socket, sound(0.4, loud=False) + sound(1) + sound(0.6, loud=False))
+        events = await until(socket, "response.done")
+        types = [e["type"] for e in events]
+        # Writing down what was said runs next to the rest, and only has to be done before the answer's first part.
+        written = types.index("conversation.item.input_audio_transcription.completed")
+        assert written < types.index("response.output_item.added")
+        del types[written]
+        assert types == [
+            "conversation.item.added",
+            "conversation.item.done",
+            "input_audio_buffer.speech_started",
+            "input_audio_buffer.speech_stopped",
+            "input_audio_buffer.committed",
+            "conversation.item.added",
+            "conversation.item.done",
+            "response.created",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.output_text.delta",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "conversation.item.added",
+            "conversation.item.done",
+            "response.output_item.added",
+            "response.function_call_arguments.delta",
+            "response.function_call_arguments.done",
+            "response.output_item.done",
+            "conversation.item.added",
+            "conversation.item.done",
+            "response.done",
+        ]
+        call = the_call(events)
+        assert (call["name"], json.loads(call["arguments"])) == ("press", {"button": "Export"})
+        assert [item["type"] for item in events[-1]["response"]["output"]] == ["message", "function_call"]
+
+        await send(socket, "response.create")  # has to wait for the result
+        await answer(socket, call, "pressed")
+        assert (await until(socket, "response.output_text.done"))[-1]["text"] == "Done."
+
+    system, user = engine.prompts[0]
+    assert system["content"] == "Help."
+    assert kinds(user) == ["image_url", "text", "input_audio", "text"]
+    heard = base64.b64decode(user["content"][2]["input_audio"]["data"])
+    with wave.open(io.BytesIO(heard)) as recording:
+        assert recording.getframerate() == RATE
+        assert 1.5 < recording.getnframes() / RATE < 2  # the second of sound, with a little silence around it
+    assert engine.prompts[1][-1] == {
+        "role": "tool",
+        "tool_call_id": call["call_id"],
+        "content": "pressed",
+    }
+
+
+async def test_it_keeps_watching_until_there_is_something_to_do(store):
+    engine = Talker([WAIT], [WAIT], [press("Download")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Download it once it is ready.")
+        for frame in ("busy", "still busy", "ready"):
+            await show(socket, frame)
+            await show(socket, frame)  # an unchanged screen is no reason to look again
+            if frame == "busy":
+                await send(socket, "response.create")
+            done = (await until(socket, "response.done"))[-1]
+        assert done["response"]["output"][0]["name"] == "press"
+        await show(socket, "after")  # it no longer watches
+        await asyncio.sleep(0.1)
+    assert len(engine.prompts) == 3
+    assert "once it is ready" in json.dumps(engine.prompts[2])  # still not answered, so still there
+    assert json.dumps(engine.prompts[2]).count(IMAGE) == 1  # only the newest
+    assert engine.tools[0] == ["press", "keep_watching"]
+
+
+async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
+    engine = Talker([WAIT], ["There it is."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "still")
+        await send(socket, "response.create")
+        await until(socket, "response.output_text.done")
+    assert engine.prompts[0] == engine.prompts[1]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [{"name": "press", "arguments": "{}"}],
+        [{"name": "explode", "arguments": "{}"}],
+        [{"name": "press", "arguments": "{"}],
+        EngineError("model server unreachable"),
+    ],
+)
+async def test_a_bad_answer_never_becomes_an_action_and_can_be_tried_again(store, bad):
+    tries = 1 if isinstance(bad, Exception) else 2  # a wrong call is asked for once more
+    engine = Talker(*[[bad]] * tries, ["Hello."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await type_text(socket, "hi")
+        await send(socket, "response.create")
+        events = await until(socket, "error")
+        assert "response.function_call_arguments.done" not in [e["type"] for e in events]
+        assert events[-2]["response"]["status"] == "failed"
+        await send(socket, "response.create")
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
+    assert engine.prompts[0] == engine.prompts[-1]
+
+
+async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
+    engine = Talker([Unavailable("away")], [Unavailable("away")], ["Hello."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "hi")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+    assert [e["type"] for e in events].count("error") == 1
+    assert events[-1]["response"]["status"] == "completed"
+
+
+async def test_what_was_confirmed_is_kept_and_not_added_twice(store):
+    engine = Talker(["Hello."])
+    content = [{"type": "input_text", "text": "My name is Ada."}]
+    item = {"id": "one", "type": "message", "role": "user", "content": content}
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            session = await begin(socket)
+            await send(socket, "conversation.item.create", item=item)
+            await until(socket, "conversation.item.done")
+        async with connect(f"{url}&session={session['id']}") as socket:
+            await receive(socket)
+            await send(socket, "conversation.item.create", item=item)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert json.dumps(engine.prompts[0]).count("Ada") == 1
+
+
+async def test_what_was_said_out_loud_is_kept_in_words(store):
+    engine = Talker(*[["ok"]] * 8)
+    listening = {"turn_detection": None}
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            session = await begin(socket, audio={"input": listening})
+            for i in range(7):
+                await speak(socket, sound(0.2))
+                await send(socket, "input_audio_buffer.commit")
+                await send(socket, "response.create")
+                events = await until(socket, "response.done")
+                assert f"Words {i + 1}" in [event.get("transcript") for event in events]
+        shown = json.dumps(engine.prompts[-1])
+        assert (
+            all(shown.count(f"Words {i + 1}") == 1 for i in range(7)) and shown.count('"input_audio":') == 2
+        )
+        async with connect(f"{url}&session={session['id']}") as socket:
+            await receive(socket)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert all(f"Words {i + 1}" in json.dumps(engine.prompts[-1]) for i in range(7))
+
+
+async def test_nothing_is_written_down_if_the_client_says_so(store):
+    engine = Talker(["ok"], ["ok"])
+    listening = {"turn_detection": None, "transcription": None}
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, audio={"input": listening})
+        for _ in range(2):
+            await speak(socket, sound(0.2))
+            await send(socket, "input_audio_buffer.commit")
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert engine.recordings == 0
+
+
+async def test_audio_without_turn_detection_waits_for_commit_and_response_create(store):
+    engine = Talker(["Heard."])
+    listening = {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None}
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, audio={"input": listening})
+        await speak(socket, sound(35))
+        await send(socket, "input_audio_buffer.commit")
+        assert (await receive(socket))["type"] == "input_audio_buffer.committed"
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert kinds(engine.prompts[0][-1]) == ["input_audio", "input_audio", "text"]  # at most 30 seconds each
+
+
+@pytest.mark.parametrize("why", ["client_cancelled", "turn_detected"])
+async def test_an_answer_can_be_stopped_and_what_was_written_is_remembered(store, why):
+    engine = Talker(["Once upon a", FOREVER], ["Yes?"])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Tell me a story.")
+        await send(socket, "response.create")
+        await until(socket, "response.output_text.delta")
+        if why == "client_cancelled":
+            await send(socket, "response.cancel")
+        else:
+            await speak(socket, sound(0.4))
+        response = (await until(socket, "response.done"))[-1]["response"]
+        assert (response["status"], response["status_details"]["reason"]) == ("cancelled", why)
+        assert response["output"][0]["content"][0]["text"] == "Once upon a"
+        if why == "client_cancelled":
+            await type_text(socket, "Wait.")
+            await send(socket, "response.create")
+        else:
+            await speak(socket, sound(0.6, loud=False))
+        await until(socket, "response.done")
+    assert [m["role"] for m in engine.prompts[1]] == ["system", "user", "assistant", "user"]
+    assert engine.prompts[1][2]["content"] == "Once upon a"
+
+
+async def test_speech_leaves_an_answer_alone_if_the_client_says_so(store):
+    engine = Talker(["Once ", "upon a time."])
+    turns = {"type": "server_vad", "interrupt_response": False, "create_response": False}
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, audio={"input": {"turn_detection": turns}})
+        await speak(socket, sound(0.4) + sound(0.6, loud=False))
+        await until(socket, "conversation.item.done")
+        await send(socket, "response.create")
+        *before, _ = await until(socket, "response.created")
+        assert {e["type"] for e in before} <= {"conversation.item.input_audio_transcription.completed"}
+        await speak(socket, sound(0.4))
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
+
+
+async def test_instructions_for_one_answer_and_a_picture_in_a_message(store):
+    engine = Talker(["Hi.", Usage(900, 700, 3)], ["Hi."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        content = [{"type": "input_text", "text": "Look"}, {"type": "input_image", "image_url": IMAGE + "a"}]
+        item = {"id": "mine", "type": "message", "role": "user", "content": content}
+        await send(socket, "conversation.item.create", item=item)
+        assert (await receive(socket))["item"]["id"] == "mine"
+        await send(socket, "response.create", response={"instructions": "Be brief."})
+        usage = (await until(socket, "response.done"))[-1]["response"]["usage"]
+        assert (usage["input_tokens"], usage["total_tokens"]) == (900, 903)
+        assert usage["input_token_details"]["cached_tokens"] == 700
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert [p[0]["content"] for p in engine.prompts] == ["Be brief.", "Help."]
+    assert kinds(engine.prompts[1][1]) == ["text", "image_url"]
+
+
+async def test_a_model_is_not_given_what_it_cannot_take(store):
+    engine = Talker()
+    engine.hears = engine.calls_tools = False
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await receive(socket)
+        await speak(socket, sound(0.2))
+        assert "no audio" in (await receive(socket))["error"]["message"]
+        await send(socket, "session.update", session={"tools": [PRESS]})
+        assert "can't call tools" in (await receive(socket))["error"]["message"]
+
+
+async def test_a_long_session_keeps_only_the_newest_frame_and_the_latest_recordings(store):
+    engine = Talker(*[["ok"]] * 20)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, audio={"input": {"turn_detection": None}})
+        for i in range(20):
+            await show(socket, f"frame{i}.")
+            await speak(socket, sound(0.2))
+            await send(socket, "input_audio_buffer.commit")
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    for i, prompt in enumerate(engine.prompts):
+        text = json.dumps(prompt)
+        assert text.count(IMAGE) == 1 and text.count('"input_audio":') <= 6
+        assert f"frame{i}." in text
+
+
+async def test_the_users_pictures_and_the_frame_together_stay_within_the_limit(store):
+    engine = Talker(["ok"], ["ok"])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for i in range(6):
+            picture = {"type": "input_image", "image_url": IMAGE + f"picture{i}"}
+            item = {"type": "message", "role": "user", "content": [picture]}
+            await send(socket, "conversation.item.create", item=item)
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await show(socket, "frame.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    before, after = (json.dumps(prompt) for prompt in engine.prompts)
+    assert before.count(IMAGE) == 6
+    assert after.count(IMAGE) == 2 and "picture5" in after and "frame." in after
+
+
+async def test_the_newest_frame_and_the_users_pictures_stay_until_they_are_replaced(store):
+    engine = Talker(*[["ok"]] * 3)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        picture = {"type": "input_image", "image_url": IMAGE + "picture"}
+        item = {"type": "message", "role": "user", "content": [picture]}
+        await send(socket, "conversation.item.create", item=item)
+        for frame in ("frame1.", None, "frame2."):
+            if frame == "frame2.":
+                await type_text(socket, "And now?")
+            if frame:
+                await show(socket, frame)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    prompts = [json.dumps(prompt) for prompt in engine.prompts]
+    assert ["frame1." in p for p in prompts] == [True, True, False]
+    assert "frame2." in prompts[2] and all("picture" in p for p in prompts)
+
+
+async def test_a_long_run_of_calls_does_not_forget_what_was_asked(store):
+    engine = Talker(*[[press("Next")]] * 100)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Stop at the red page.")
+        for _ in range(100):
+            await send(socket, "response.create")
+            await answer(socket, the_call(await until(socket, "response.done")), "pressed")
+    assert all("red page" in json.dumps(prompt) for prompt in engine.prompts)
+    assert max(len(prompt) for prompt in engine.prompts) <= 63
+    for prompt in engine.prompts:
+        roles = [m["role"] for m in prompt]
+        assert all(roles[i - 1] == "assistant" for i, role in enumerate(roles) if role == "tool")
+
+
+class Small(Talker):
+    """Takes so many letters, and says so as llama.cpp does, or cuts its answer short if it knows no better."""
+
+    def __init__(self, *answers, most):
+        super().__init__(*answers)
+        self.most, self.refused = most, 0
+
+    async def stream(self, messages, *args, **more):
+        size = len(json.dumps(messages))
+        if size > self.most:
+            self.refused += 1
+            raise TooMuch("the session is too long for the model")
+        async for part in super().stream(messages, *args, **more):
+            yield part
+        yield Usage(size, 0, 0)
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_session_goes_on_when_it_grows_too_long_for_the_model(store, known):
+    engine = Small(*[["Yes."], [press("Next")]] * 20, most=12_000)
+    engine.context = engine.most if known else None
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for i in range(40):
+            await type_text(socket, f"Page {i}. " + "word " * 200)
+            await send(socket, "response.create")
+            events = await until(socket, "response.done")
+            assert events[-1]["response"]["status"] == "completed"
+            if i % 2:
+                await answer(socket, the_call(events), "pressed")
+        assert not any(e["type"] == "error" for e in events)
+        assert bool(engine.refused) != known
+        assert all(f"Page {i}." in json.dumps(prompt[-1]) for i, prompt in enumerate(engine.prompts))
+
+        await type_text(socket, "word " * 3_000)  # nothing can make this fit
+        await send(socket, "response.create")
+        events = await until(socket, "error")
+        assert "Delete some of it" in events[-1]["error"]["message"]
+        said = next(e["item"] for e in events if "item" in e and e["item"].get("role") == "user")
+        await send(socket, "conversation.item.delete", item_id=said["id"])
+        engine.answers.append(["Fine."])
+        await type_text(socket, "Go on.")
+        await send(socket, "response.create")
+        assert (await until(socket, "response.output_text.done"))[-1]["text"] == "Fine."
+
+
+async def test_an_answer_that_ran_out_of_room_makes_room_for_the_next(store):
+    engine = Talker(["One."], ["Two."], ["Thr", Usage(990, 0, 10), TooLong("too long")], ["Four."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for name in ("a", "b", "c", "d"):
+            await type_text(socket, name)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert engine.context == 1_000
+    assert "One." in json.dumps(engine.prompts[2])
+    assert "One." not in json.dumps(engine.prompts[3])
+
+
+async def test_picks_up_with_tools_words_and_an_unconfirmed_call(store):
+    engine = Talker([press("Export")], ["Welcome back."])
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            listening = {"format": {"type": "audio/pcm", "rate": 16_000}}
+            session = await begin(socket, audio={"input": listening})
+            await type_text(socket, "Export it")
+            await send(socket, "response.create")
+            call = the_call(await until(socket, "response.done"))
+        async with connect(f"{url}&session={session['id']}") as socket:
+            again = (await receive(socket))["session"]
+            assert again["tools"] == [PRESS]
+            assert again["audio"]["input"]["format"]["rate"] == 16_000
+            assert [c["call_id"] for c in again["unconfirmed_calls"]] == [call["call_id"]]
+            await answer(socket, call)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert [m["role"] for m in engine.prompts[1]] == ["system", "user", "assistant", "tool"]
+    assert "Export it" in json.dumps(engine.prompts[1])
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "session.update", "session": {"output_modalities": ["smell"]}},
+        {"type": "session.update", "session": {"tool_choice": {"type": "function", "name": "missing"}}},
+        {"type": "session.update", "session": {"max_output_tokens": 0}},
+        {"type": "session.update", "session": {"tools": [{"type": "function", "name": "keep_watching"}]}},
+        {"type": "session.update", "session": {"tools": [{**PRESS, "parameters": {"type": "nonsense"}}]}},
+        {"type": "session.update", "session": {"audio": {"input": {"format": {"type": "audio/opus"}}}}},
+        {
+            "type": "session.update",
+            "session": {"audio": {"input": {"turn_detection": {"type": "server_vad", "threshold": 2}}}},
+        },
+        {"type": "input_audio_buffer.append", "audio": "not base64!"},
+        {"type": "input_audio_buffer.append", "audio": "AAAA"},
+        {"type": "input_audio_buffer.commit"},
+        {"type": "response.cancel"},
+        {"type": "response.create", "response": {"conversation": "none"}},
+        {"type": "response.create", "response": {"metadata": {"a": 1}}},
+        {"type": "conversation.item.delete", "item_id": "missing"},
+        {"type": "conversation.item.retrieve"},
+        {"type": "conversation.item.create", "item": {"type": "message", "role": "system", "content": []}},
+        {"type": "input_image_buffer.append", "image": "https://example.com/a.png"},
+        {"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": "x"}},
+        {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [1]}},
+    ],
+)
+async def test_bad_events_get_an_error_and_keep_the_session(store, event):
+    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+        await receive(socket)
+        await socket.send(json.dumps(event))
+        assert (await receive(socket))["error"]["type"] == "invalid_request_error"
+        await send(socket, "session.update", session={"instructions": "still here"})
+        assert (await receive(socket))["session"]["instructions"] == "still here"
+
+
+def test_a_click_of_the_mouse_is_not_speech():
+    ear = Ear(RATE)
+    pcm = sound(0.5, loud=False) + sound(0.06) + sound(1, loud=False)
+    assert list(ear.hear(pcm)) == []
+    assert ear.seconds < 0.5  # silence does not pile up
+
+
+async def test_what_the_model_server_streams_becomes_text_and_whole_calls():
+    deltas = [
+        {"role": "assistant", "content": "On "},
+        {"content": "it."},
+        {"tool_calls": [{"index": 0, "id": "x", "function": {"name": "press", "arguments": ""}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '{"button": '}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '"Export"}'}}]},
+    ]
+    used = {"prompt_tokens": 9, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 6}}
+    events = [{"choices": [{"delta": d}]} for d in deltas] + [{"choices": [], "usage": used}]
+    lines = [f"data: {json.dumps(e)}\n\n" for e in events]
+    asked = []
+
+    def reply(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, text="".join([*lines, "data: [DONE]\n\n"]))
+
+    engine = VLLM("https://example.com", "m")
+    engine._http._transport = httpx.MockTransport(reply)
+    engine._http._mounts = {}
+    tool = {name: PRESS[name] for name in ("name", "description", "parameters")}
+    parts = [part async for part in engine.stream([], [tool], customer="acme")]
+    pieces = [Piece(0, "press", '{"button": '), Piece(0, "press", '"Export"}')]
+    assert parts == ["On ", "it.", *pieces, press("Export"), Usage(9, 6, 4)]
+    assert asked[0]["tools"][0]["function"]["strict"] is True
+    assert asked[0]["cache_salt"] == "acme"
+
+
+async def test_a_silent_answer_is_followed_by_another_look(store):
+    engine = Talker([Usage(10, 0, 3)], ["The title is REPORT."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await send(socket, "response.create")
+        assert (await until(socket, "response.done"))[-1]["response"]["output"] == []
+        await show(socket, "two")
+        assert (await until(socket, "response.output_text.done"))[-1]["text"] == "The title is REPORT."
+
+
+async def test_the_model_sees_what_its_own_steps_changed_but_no_screen_from_before_the_request(store):
+    """With only the newest screen, Gemma 4 12B went on pressing after its job was done."""
+    engine = Talker(["Hello."], *[[press(x)] for x in "abcd"], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "before.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await type_text(socket, "Press all four.")
+        for i in range(5):
+            await show(socket, f"step{i}.")
+            await send(socket, "response.create")
+            events = await until(socket, "response.done")
+            if i < 4:
+                await answer(socket, the_call(events))
+    names = ["before.", *(f"step{i}." for i in range(5))]
+    seen = [[name for name in names if IMAGE + name in json.dumps(prompt)] for prompt in engine.prompts]
+    assert seen == [names[:1], names[1:2], names[1:3], names[1:4], names[2:5], names[3:6]]
+
+
+async def test_steps_make_room_for_the_users_pictures(store):
+    engine = Talker(*[[press("a")]] * 3, ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        content = [{"type": "input_image", "image_url": IMAGE + f"picture{i}."} for i in range(5)]
+        item = {"type": "message", "role": "user", "content": content}
+        await send(socket, "conversation.item.create", item=item)
+        for i in range(4):
+            await show(socket, f"step{i}.")
+            await send(socket, "response.create")
+            events = await until(socket, "response.done")
+            if i < 3:
+                await answer(socket, the_call(events))
+    last = json.dumps(engine.prompts[-1])
+    assert last.count(IMAGE) == 6 and "step3." in last and all(f"picture{i}." in last for i in range(5))
+
+
+class Writer(Talker):
+    """Takes its time to write things down, or fails."""
+
+    def __init__(self, *answers, fails=False):
+        super().__init__(*answers)
+        self.go, self.asked_to_write, self.fails = asyncio.Event(), asyncio.Event(), fails
+
+    async def complete(self, *args, **options):
+        self.asked_to_write.set()
+        await self.go.wait()
+        if self.fails:
+            raise EngineError("no")
+        return await super().complete(*args, **options)
+
+
+SPOKEN = sound(0.5) + sound(0.6, loud=False)
+
+
+async def test_an_answer_sees_the_recording_and_what_was_written_down(store):
+    engine = Writer(["Hi."], ["Bye."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, SPOKEN)
+        await engine.asked_to_write.wait()
+        await asyncio.sleep(0.1)
+        assert engine.prompts == []
+        engine.go.set()
+        types = [e["type"] for e in await until(socket, "response.done")]
+        written = types.index("conversation.item.input_audio_transcription.completed")
+        assert types.index("response.created") < written < types.index("response.output_text.delta")
+        await type_text(socket, "Bye")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    for prompt in engine.prompts:  # the same in the history, so that the model server still knows it
+        assert kinds(prompt[1]) == ["input_audio", "text"]
+        assert prompt[1]["content"][1]["text"] == "(What the user just said, written down: Words 1)"
+
+
+@pytest.mark.parametrize("fails", [True, False])
+async def test_an_answer_does_without_the_words_if_they_fail_or_take_too_long(store, monkeypatch, fails):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_WORDS", 0.2)
+    engine = Writer(["Hi."], fails=fails)
+    if fails:
+        engine.go.set()
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, SPOKEN)
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
+        if not fails:  # they are still kept for later
+            engine.go.set()
+            await until(socket, "conversation.item.input_audio_transcription.completed")
+    assert kinds(engine.prompts[0][1]) == ["input_audio"]
+
+
+async def test_without_transcripts_nothing_is_waited_for(store):
+    engine = Writer(["Hi."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, audio={"input": {"transcription": None}})
+        await speak(socket, SPOKEN)
+        await until(socket, "response.done")
+    assert not engine.asked_to_write.is_set() and kinds(engine.prompts[0][1]) == ["input_audio"]
+
+
+async def test_speaking_on_while_it_is_written_down_leads_to_one_answer_to_both(store):
+    engine = Writer(["Hi."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, SPOKEN)
+        await engine.asked_to_write.wait()
+        await until(socket, "response.created")
+        await speak(socket, SPOKEN)
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "cancelled"
+        engine.go.set()
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
+    assert [kinds(prompt[1]) for prompt in engine.prompts] == [["input_audio", "text", "input_audio", "text"]]
+
+
+async def test_a_break_between_the_words_and_the_answer_loses_and_repeats_nothing(store):
+    engine = Talker([FOREVER], ["Hi."])
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            session = await begin(socket)
+            await speak(socket, SPOKEN)
+            await until(socket, "conversation.item.input_audio_transcription.completed")
+        async with connect(f"{url}&session={session['id']}") as socket:
+            await receive(socket)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert json.dumps(engine.prompts[-1]).count("Words 1") == 1 and engine.recordings == 1
+
+
+async def test_a_frame_with_an_event_id_is_confirmed(store):
+    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "input_image_buffer.append", image=IMAGE + "a", event_id="mine")
+        assert (await receive(socket))["type"] == "input_image_buffer.appended"
+
+
+async def test_words_are_written_down_once_the_model_server_is_back(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.05)
+
+    class Away(Talker):
+        async def complete(self, *args, **options):
+            if len(self.asked) < 1:
+                raise Unavailable("away")
+            return await super().complete(*args, **options)
+
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_WORDS", 0.2)
+    async with serving(Away(["Hi."]), store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, SPOKEN)
+        events = await until(socket, "conversation.item.input_audio_transcription.completed")
+        assert "response.output_text.done" in [e["type"] for e in events]
+
+
+class Scribe(ModelServer):
+    """Writes speech down for a model that doesn't hear. Gives each answer in turn."""
+
+    model = "writer"
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    async def write_down(self, recordings, customer="", session=""):
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return Reply(answer)
+
+
+def deaf(*answers, ears):
+    engine = Talker(*answers)
+    engine.hears, engine.ears = False, ears
+    return engine
+
+
+async def test_a_model_that_does_not_hear_gets_the_words_and_never_the_sound(store):
+    engine = deaf(["Done."], ["Yes."], ears=Scribe("Open the file.", "Is it open?"))
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            listening = {"input": {"transcription": None}}
+            session = await begin(socket, audio=listening)
+            assert "transcription" in (await until(socket, "error"))[-1]["error"]["message"]
+            await speak(socket, sound(1) + sound(0.6, loud=False))
+            events = await until(socket, "response.done")
+            [heard] = [e for e in events if e["type"].endswith("transcription.completed")]
+            assert heard["transcript"] == "Open the file."
+        async with connect(f"{url}&session={session['id']}") as socket:
+            await receive(socket)
+            await speak(socket, sound(1) + sound(0.6, loud=False))
+            await until(socket, "response.done")
+    assert engine.prompts[0][-1]["content"] == [{"type": "text", "text": "Open the file."}]
+    said = [m["content"] for m in engine.prompts[1] if m["role"] == "user"]
+    assert said == [[{"type": "text", "text": t}] for t in ("Open the file.", "Is it open?")]
+
+
+async def test_a_model_that_does_not_hear_waits_until_the_words_are_there(store):
+    engine = deaf(
+        ["Done."], ["Pardon?"], ears=Scribe(Unavailable("away"), "Go on.", EngineError("too short"))
+    )
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, sound(1) + sound(0.6, loud=False))
+        events = await until(socket, "response.done")
+        assert [e["error"]["message"] for e in events if e["type"] == "error"] == [
+            "speech can't be written down right now. The answer comes once it can"
+        ]
+        assert engine.prompts[0][-1]["content"] == [{"type": "text", "text": "Go on."}]
+        await speak(socket, sound(1) + sound(0.6, loud=False))
+        events = await until(socket, "response.done")
+        assert any(e["type"] == "conversation.item.input_audio_transcription.failed" for e in events)
+        assert "could not be written down" in engine.prompts[1][-1]["content"][0]["text"]
+
+
+def written(name, *pieces, call=0):
+    """A call as a model server sends it: in pieces, and then as a whole."""
+    whole = [{"name": name, "arguments": "".join(pieces)}]
+    return [*(Piece(call, name, piece) for piece in pieces), whole]
+
+
+async def test_a_call_is_seen_while_the_model_writes_it(store):
+    *pieces, _ = written("press", '{"button": ', '"Exp', 'ort"}')
+    engine = Talker(["On it.", *pieces, FOREVER], written("press", '{"button": ', '"Export"}'))
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "response.create")
+        events = [await receive(socket) for _ in range(8)]
+        types = [e["type"] for e in events]
+        assert types[4:] == ["response.output_item.added", *["response.function_call_arguments.delta"] * 3]
+        assert [e["output_index"] for e in events[4:]] == [1] * 4
+        assert "".join(e["delta"] for e in events[5:]) == '{"button": "Export"}'
+        await send(socket, "response.cancel")
+        events = await until(socket, "response.done")
+        [dropped] = [
+            e["item"]
+            for e in events
+            if e.get("item", {}).get("status") == "incomplete" and "name" in e["item"]
+        ]
+        assert dropped["arguments"] == '{"button": "Export"}'
+        assert [item["type"] for item in events[-1]["response"]["output"]] == ["message"]
+
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        call = the_call(events)
+        about = [e for e in events if e.get("call_id") == call["call_id"]]
+        assert [e.get("delta") for e in about] == ['{"button": ', '"Export"}', None]
+        assert {e["item_id"] for e in about} == {events[-1]["response"]["output"][0]["id"]}
+    assert "press" not in json.dumps(engine.prompts[1])  # the model never called it
+
+
+@pytest.mark.parametrize("trouble", ["wrong", "away"])
+async def test_a_call_that_is_begun_again_is_dropped_first(store, trouble):
+    first = (
+        written("press", '{"knob"', ": 1}")
+        if trouble == "wrong"
+        else [Piece(0, "press", "{"), Unavailable("x")]
+    )
+    engine = Talker(first, written("press", '{"button": "Export"}'))
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+    ends = [e["item"] for e in events if e["type"] == "response.output_item.done"]
+    assert [item["status"] for item in ends] == ["incomplete", "completed"]
+    assert ends[0]["call_id"] != ends[1]["call_id"] == the_call(events)["call_id"]
+    assert [item["id"] for item in events[-1]["response"]["output"]] == [ends[1]["id"]]
+
+
+async def test_a_choice_to_wait_is_not_shown_while_it_is_written(store):
+    engine = Talker(written("keep_watching", "{", "}"), ["Now."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        assert [e["type"] for e in events] == ["response.created", "response.done"]
+
+
+async def test_a_wrong_call_is_asked_for_once_more_and_never_passed_on(store):
+    wrong = [{"name": "press", "arguments": '{"knob": 1}'}]
+    engine = Talker([wrong, Usage(5, 0, 1)], [press("Export"), Usage(6, 0, 1)], [wrong], [wrong])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Export it.")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        call = the_call(events)
+        assert json.loads(call["arguments"]) == {"button": "Export"}
+        assert events[-1]["response"]["usage"]["input_tokens"] == 11
+        assert "was not carried out" in engine.prompts[1][-1]["content"][0]["text"]
+        await answer(socket, call)
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        assert events[-1]["response"]["status"] == "failed"
+        assert not any(e["type"] == "response.function_call_arguments.done" for e in events)
+    assert "was not carried out" not in json.dumps(engine.prompts[2])

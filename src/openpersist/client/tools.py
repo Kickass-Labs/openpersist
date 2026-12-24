@@ -1,0 +1,98 @@
+"""Turns Python functions into tools that a model can call."""
+
+import asyncio
+import inspect
+import json
+import logging
+import types
+import typing
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
+
+PLAIN = {str: "string", int: "integer", float: "number", bool: "boolean", dict: "object", list: "array"}
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A function with a JSON Schema of your own, for when the one made from its type hints is not enough."""
+
+    name: str
+    run: Callable[..., Awaitable | object]
+    description: str = ""
+    parameters: dict = field(default_factory=lambda: {"type": "object", "properties": {}})
+
+    def describe(self) -> dict:
+        return {
+            "type": "function",
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
+        }
+
+    async def call(self, arguments: str) -> str:
+        """What the model is told. A failure is told too, so that it can try something else."""
+        try:
+            values = json.loads(arguments)
+            result = await run(self.run, **values)
+        except Exception as e:
+            log.exception("the tool %s failed", self.name)
+            return f"failed: {type(e).__name__}: {str(e)[:500]}"
+        if result is None:
+            return "ok"
+        return result if isinstance(result, str) else json.dumps(result, default=str)
+
+
+async def run(function: Callable, **values):
+    """Runs an ordinary function in a thread, so that slow code does not hold up the session."""
+    if inspect.iscoroutinefunction(function):
+        return await function(**values)
+    result = await asyncio.to_thread(function, **values)
+    return await result if inspect.isawaitable(result) else result
+
+
+def tool(function: Callable | Tool) -> Tool:
+    """The docstring tells the model what the function is for, and the type hints what it takes.
+
+    `Annotated[int, "0 is the left edge", {"minimum": 0}]` adds a description and more of JSON Schema.
+    """
+    if isinstance(function, Tool):
+        return function
+    hints = typing.get_type_hints(function, include_extras=True)
+    properties, required = {}, []
+    for name, parameter in inspect.signature(function).parameters.items():
+        if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD, parameter.POSITIONAL_ONLY):
+            raise TypeError(f"{function.__name__}: {parameter} can't be given by a model")
+        if name not in hints:
+            raise TypeError(f"{function.__name__}: {name} needs a type hint")
+        properties[name] = _schema(hints[name])
+        if parameter.default is parameter.empty:
+            required.append(name)
+    parameters = {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+    return Tool(function.__name__, function, inspect.getdoc(function) or "", parameters)
+
+
+def _schema(hint) -> dict:
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin is typing.Annotated:
+        schema = _schema(args[0])
+        for extra in args[1:]:
+            schema |= {"description": extra} if isinstance(extra, str) else dict(extra)
+        return schema
+    if origin is typing.Literal:
+        return {"enum": list(args)}
+    if origin in (typing.Union, types.UnionType):
+        return {"anyOf": [_schema(arg) for arg in args]}
+    if origin is list:
+        return {"type": "array", "items": _schema(args[0])}
+    if hint is type(None):
+        return {"type": "null"}
+    if (origin or hint) in PLAIN:
+        return {"type": PLAIN[origin or hint]}
+    raise TypeError(f"{hint} has no JSON Schema here; use a Tool with your own")

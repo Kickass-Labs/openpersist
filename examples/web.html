@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OpenPersist in a web page</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; background: Canvas; color: CanvasText; color-scheme: light dark; }
+  video { width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; background: #8883; }
+  #lamp { display: inline-block; width: 1em; height: 1em; border-radius: 50%; border: 1px solid; vertical-align: -0.1em; }
+  form { display: flex; gap: 0.5rem; margin: 1rem 0; }
+  input { flex: 1; min-width: 0; }
+  input, button { font: inherit; padding: 0.4rem 0.8rem; }
+  #log { padding: 0; list-style: none; }
+  #log li { padding: 0.3rem 0; border-top: 1px solid #8884; }
+</style>
+<h1>Talk to a model that sees you</h1>
+<p>Start, then ask about what the camera sees, or ask for a lamp of another colour: <span id="lamp"></span></p>
+<video id="camera" autoplay muted playsinline></video>
+<form id="form">
+  <button id="start" type="button">Start</button>
+  <input id="text" aria-label="Your message" placeholder="Or write something" disabled />
+  <button id="send" disabled>Send</button>
+</form>
+<ul id="log" aria-live="polite"></ul>
+
+<script type="module">
+  import { connect } from "./openpersist.js";
+
+  const [camera, start, text, send, lamp, log] = ["camera", "start", "text", "send", "lamp", "log"].map((id) => document.getElementById(id));
+
+  function note(who, what) {
+    const line = document.createElement("li");
+    line.textContent = `${who}: ${what}`;
+    log.append(line);
+    return line;
+  }
+
+  // What the model can do in this page. Change it, and the model can do something else.
+  const setLamp = {
+    name: "set_lamp",
+    description: "Turns the lamp on in a colour, or off.",
+    parameters: {
+      type: "object",
+      properties: { colour: { enum: ["red", "green", "blue", "yellow", "white", "off"] } },
+      required: ["colour"],
+      additionalProperties: false,
+    },
+    run({ colour }) {
+      lamp.style.background = colour === "off" ? "" : colour;
+      return `The lamp is ${colour}.`;
+    },
+  };
+
+  // examples/web.py answers this. It says where to connect, and makes a short-lived key if one is needed.
+  const access = async () => {
+    const answer = await fetch("access", { method: "POST" });
+    if (!answer.ok) throw new Error(await answer.text());
+    return answer.json();
+  };
+
+  start.onclick = async () => {
+    start.disabled = true;
+    try {
+      const { server, model, hears } = await access();
+      camera.srcObject = await navigator.mediaDevices.getUserMedia({ video: true, audio: hears });
+      const live = await connect({
+        server,
+        model,
+        key: async () => (await access()).key,
+        instructions: "You see the user through their camera. Answer in one or two short sentences.",
+        tools: [setLamp],
+      });
+      let answer = null;
+      live
+        .on("conversation.item.input_audio_transcription.completed", (event) => note("You", event.transcript))
+        .on("response.output_text.delta", (event) => (answer ??= note("Model", "")).append(event.delta))
+        .on("response.function_call_arguments.done", (event) => note("Model does", `${event.name} ${event.arguments}`))
+        .on("response.done", () => (answer = null))
+        .on("error", (event) => note("Server", event.error.message))
+        .on("closed", ({ error }) => {
+          note("Ended", error.message);
+          text.disabled = send.disabled = true;
+        });
+      live.watch(camera);
+      if (hears) await live.listen(camera.srcObject);
+      document.getElementById("form").onsubmit = (event) => {
+        event.preventDefault();
+        if (!text.value.trim()) return;
+        note("You", text.value);
+        live.say(text.value).catch((error) => note("Error", error.message));
+        text.value = "";
+      };
+      text.disabled = send.disabled = false;
+      note("Ready", hears ? "say something, or write" : "this model can't hear, so write something");
+    } catch (error) {
+      note("Error", error.message);
+      start.disabled = false;
+    }
+  };
+  document.getElementById("form").onsubmit = (event) => event.preventDefault();
+</script>
+</html>

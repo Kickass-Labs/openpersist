@@ -1,0 +1,127 @@
+"""Finds where someone starts and stops speaking in a stream of 16-bit mono PCM."""
+
+import io
+import wave
+from array import array
+from collections.abc import Iterator
+
+from pysilero_vad import SileroVoiceActivityDetector
+
+WINDOW_MS = 32  # what Silero looks at in one go
+UNSURE = 0.15  # speech goes on until it is this much less likely than it had to be to begin
+LOUD = 500  # root mean square, out of 32768
+START_MS = 100  # this much loud sound in a row is speech, so that a click of the mouse is not
+LEAD_MS = 300  # kept from before the speech was noticed
+MAX_SECONDS = 30  # the longest recording that Gemma 4 takes; longer speech becomes several
+MAX_SPEECH = 120  # seconds before speech is answered even without a pause
+
+
+class Voice:
+    """Tells speech from other sound with Silero's small network, which also works in noise and far from the microphone."""
+
+    def __init__(self, threshold: float = 0.5):
+        self._sure, self._likely = threshold, SileroVoiceActivityDetector()
+
+    def __call__(self, window: bytes, rate: int, speaking: bool) -> bool:
+        wanted = max(0.01, self._sure - UNSURE) if speaking else self._sure
+        return self._likely.process_samples(_at_16_khz(window, rate)) >= wanted
+
+
+class Loudness:
+    """Every loud sound is speech. For tests, which have no voice."""
+
+    def __init__(self, threshold: float = 0.5):
+        pass
+
+    def __call__(self, window: bytes, rate: int, speaking: bool) -> bool:
+        return _loudness(window) >= LOUD
+
+
+class Ear:
+    def __init__(
+        self,
+        rate: int = 24_000,
+        silence_ms: int | None = 500,
+        threshold: float = 0.5,
+        lead_ms: int = LEAD_MS,
+    ):
+        """`silence_ms` is how long a pause ends the speech. None leaves that to whoever calls `take`. `threshold` is
+        how likely it must be that something is speech, and `lead_ms` is kept from before it was noticed."""
+        self.rate, self.silence_ms, self.threshold, self.lead_ms = rate, silence_ms, threshold, lead_ms
+        self._is_speech = DETECTOR(threshold) if silence_ms is not None else None
+        self.speaking = False
+        self._window = rate * WINDOW_MS // 1000 * 2  # in bytes
+        self.clear()
+
+    def clear(self) -> None:
+        self._kept, self._rest = bytearray(), b""
+        self._loud = self._quiet = 0  # milliseconds in a row
+        self.speaking = False
+
+    @property
+    def seconds(self) -> float:
+        return len(self._kept) / 2 / self.rate
+
+    def hear(self, pcm: bytes) -> Iterator[str]:
+        """Takes in more sound. Yields "started" and "stopped" as they happen; call `take` at each "stopped"."""
+        if self.silence_ms is None:
+            self._kept += pcm
+            return
+        pcm = self._rest + pcm
+        whole = len(pcm) - len(pcm) % self._window
+        self._rest = pcm[whole:]
+        for i in range(0, whole, self._window):
+            window = pcm[i : i + self._window]
+            loud = self._is_speech(window, self.rate, self.speaking)
+            self._loud = self._loud + WINDOW_MS if loud else 0
+            self._quiet = 0 if loud else self._quiet + WINDOW_MS
+            self._kept += window
+            if not self.speaking:
+                del self._kept[: -self.rate * (self.lead_ms + START_MS) // 1000 * 2]
+                if self._loud >= START_MS:
+                    self.speaking = True
+                    yield "started"
+            elif self._quiet >= self.silence_ms or self.seconds >= MAX_SPEECH:
+                self.speaking = False
+                yield "stopped"
+
+    def take(self) -> list[bytes]:
+        """Empties the buffer into WAV recordings, each short enough for the model."""
+        kept, most = bytes(self._kept), self.rate * MAX_SECONDS * 2
+        self._kept.clear()
+        return [_wav(kept[i : i + most], self.rate) for i in range(0, len(kept), most)]
+
+
+DETECTOR: type[Voice] | type[Loudness] = Voice
+
+
+def _at_16_khz(pcm: bytes, rate: int) -> list[float]:
+    """One window as 512 samples from -1 to 1. Each is the mean of those it stands for, or lies between two."""
+    samples = array("h", pcm)
+    step = rate / 16_000
+    if step == 1:
+        return [s / 32768 for s in samples]
+    if step == 3:
+        return [sum(samples[i : i + 3]) / 98304 for i in range(0, len(samples), 3)]
+    last, out = len(samples) - 1, []
+    for i in range(512):
+        at = i * step
+        left = int(at)
+        right = min(left + 1, last)
+        out.append((samples[left] + (samples[right] - samples[left]) * (at - left)) / 32768)
+    return out
+
+
+def _loudness(pcm: bytes) -> float:
+    samples = array("h", pcm)
+    return (sum(s * s for s in samples) / len(samples)) ** 0.5
+
+
+def _wav(pcm: bytes, rate: int) -> bytes:
+    file = io.BytesIO()
+    with wave.open(file, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return file.getvalue()

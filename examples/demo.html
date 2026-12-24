@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monthly report</title>
+<style>
+  body { font: 24px system-ui; margin: 0 }
+  header { background: #1f3350; color: #fff; padding: 20px 32px; font-size: 32px }
+  main { padding: 48px 32px }
+  button { font: inherit; padding: 20px 40px; margin-right: 24px }
+</style>
+<header>Monthly report</header>
+<main>
+  <p id="status">The report has not been exported yet.</p>
+  <button id="export">Export</button>
+  <button id="discard">Discard</button>
+  <span id="slot"></span>
+</main>
+<script>
+  // A small task with a wait in it: export, wait a few seconds, then download.
+  const status = document.getElementById("status");
+  document.getElementById("discard").onclick = () => { status.textContent = "The report was discarded."; };
+  document.getElementById("export").onclick = (e) => {
+    e.target.disabled = true;
+    status.textContent = "Exporting. Please wait.";
+    setTimeout(() => {
+      status.textContent = "The report is ready.";
+      const b = document.createElement("button");
+      b.textContent = "Download";
+      b.onclick = () => { status.textContent = "Downloaded. All finished."; b.remove(); };
+      document.getElementById("slot").append(b);
+    }, 4000);
+  };
+</script>

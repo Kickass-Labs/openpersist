@@ -1,0 +1,1150 @@
+"""A live session with frames, audio and text in, and text and the developer's own function calls out.
+
+`session.py` knows one fixed job: controlling a browser. This one knows no job. The developer says what the model
+is for (`instructions`) and what it can do (`tools`), with OpenAI's Realtime names. Only
+`input_image_buffer.append` is ours.
+
+The model answers when someone stops speaking, or when the client sends `response.create`. Speaking, or
+`response.cancel`, stops an answer that is being written. The model can also choose to keep watching. It is then asked again when the screen changes, or after a few seconds, until it says or does
+something.
+
+Each answer looks at the newest frame, next to those of earlier answers. Given two new frames at once, Gemma 4 E4B
+and 12B pressed the wrong place, so movement between two answers goes unseen for now.
+
+What someone says is written down first, and the answer sees the recording and the words. Without transcription it
+only has the recording, and starts sooner. A model that doesn't hear gets the words alone, from `engine.ears`.
+"""
+
+import asyncio
+import base64
+import binascii
+import json
+import logging
+import re
+import time
+import uuid
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
+from openpersist.server.audio import LEAD_MS, Ear
+from openpersist.server.engine import MAX_REPLY, EngineError, Piece, TooLong, TooMuch, Unavailable, Usage
+from openpersist.server.metrics import metrics
+from openpersist.server.session import MAX_IMAGE_CHARS, BadEvent
+from openpersist.server.store import SavedSession
+
+log = logging.getLogger(__name__)
+
+MAX_TEXT_CHARS = 20_000
+MAX_AUDIO_CHARS = 1_400_000  # in one event; about 20 seconds at 24 kHz
+MAX_UNSENT_SECONDS = 300  # of audio waiting for input_audio_buffer.commit
+TRY_AGAIN = 1  # second until a model server that is away is asked again; doubles from there, up to 5
+LOOK_AGAIN = 5  # seconds until a model that keeps watching is asked again, even if nothing changed
+WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written down; usually it takes 0.3
+MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are dropped, and how many then stay
+STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
+MAX_ITEMS, KEEP_ITEMS = 60, 30  # the same for everything said and done
+
+WAIT = "keep_watching"
+WAIT_TOOL = {
+    "name": WAIT,
+    "description": "Do and say nothing for now, and look again when the screen changes. "
+    "Use this while you wait for something to appear, finish or change.",
+    "parameters": {"type": "object", "properties": {}},
+}
+OPTIONS = ("instructions", "output_modalities", "tools", "tool_choice", "max_output_tokens")
+NOT_WRITTEN = "(The user said something here that could not be written down.)"
+GOES_ON = "(The same recording goes on.)"
+DELETED = "(The app deleted this result.)"
+FULL = 0.75  # of what the model takes, before the older half is dropped; the rest is for what is new, and the answer
+KEEP_WORDS = 10  # things the user said that stay when the turns around them are dropped
+KEEP_LETTERS = 4_000  # in all of these together
+OLD_FRAME = "(An older frame of the screen.)"
+FORGOTTEN = {
+    "input_audio": "(The user said something here. The recording is no longer kept.)",
+    "image_url": "(The user sent a picture here. It is no longer kept.)",
+}
+TURNS = {
+    "interrupt_response": True,
+    "create_response": True,
+}  # what speech does, unless the client says otherwise
+KNOWN_TURNS = {"type", "threshold", "prefix_padding_ms", "silence_duration_ms", *TURNS}
+
+
+class WrongCall(EngineError):
+    """The model called a tool in a way that must not reach the developer."""
+
+
+class Part(dict):
+    """A part of what the user said, or a whole message, that remembers which item it came from."""
+
+    item_id = ""
+
+
+class Frame(Part):
+    """A frame of the live view, and not a picture that the user sent."""
+
+
+@dataclass(frozen=True)
+class Options:
+    """How to answer: what the session says, unless one `response.create` says otherwise."""
+
+    instructions: str = ""
+    tools: dict[str, dict] = field(default_factory=dict)
+    choice: str | dict = "auto"  # the client's tool_choice
+    most: int | None = None  # tokens in one answer
+    metadata: dict | None = None
+
+    def usable(self) -> tuple[list[dict], bool]:
+        """The tools that the model may call now, and whether it must."""
+        if self.choice == "none":
+            return [], False
+        if isinstance(self.choice, dict):
+            return [self.tools[self.choice["name"]]], True
+        return list(self.tools.values()), self.choice == "required" and bool(self.tools)
+
+
+class Answer:
+    """One answer while it is being given."""
+
+    def __init__(self, options: Options):
+        self.id, self.item_id, self.options = _id("resp"), _id("item"), options
+        self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
+        self.text, self.calls, self.output = "", [], []
+        self.text_at, self._places = 0, 0
+        self.call_ids: list[str] = []
+        self.begun: dict[str, dict] = {}  # the calls that the client saw begin, by their ids
+        self.usage: Usage | None = None
+
+    def place(self) -> int:
+        """Where the next item stands in the output."""
+        self._places += 1
+        return self._places - 1
+
+    def call_id(self, i: int) -> str:
+        """The same for a call from its first part on."""
+        while len(self.call_ids) <= i:
+            self.call_ids.append(_id("call"))
+        return self.call_ids[i]
+
+    def at(self, index: int) -> dict:
+        return {"response_id": self.id, "output_index": index}
+
+    def end(self, model: str, status: str, details: dict | None = None) -> dict:
+        """Counts the answer, and describes it."""
+        metrics.add("openpersist_answers_total", model=model, status=status)
+        if self.usage:
+            for kind in ("input", "cached", "output"):
+                metrics.add("openpersist_tokens_total", getattr(self.usage, kind), model=model, kind=kind)
+        return self.describe(status, details)
+
+    def describe(self, status: str, details: dict | None = None) -> dict:
+        usage = None
+        if self.usage:
+            usage = {
+                "input_tokens": self.usage.input,
+                # The model servers only give totals, so pictures and sound are counted as text.
+                "input_token_details": {
+                    "text_tokens": self.usage.input,
+                    "audio_tokens": 0,
+                    "image_tokens": 0,
+                    "cached_tokens": self.usage.cached,
+                    "cached_tokens_details": {
+                        "text_tokens": self.usage.cached,
+                        "audio_tokens": 0,
+                        "image_tokens": 0,
+                    },
+                },
+                "output_tokens": self.usage.output,
+                "output_token_details": {"text_tokens": self.usage.output, "audio_tokens": 0},
+                "total_tokens": self.usage.input + self.usage.output,
+            }
+        return {
+            "id": self.id,
+            "object": "realtime.response",
+            "status": status,
+            "status_details": details,
+            "output": self.output,
+            "output_modalities": ["text"],
+            "max_output_tokens": self.options.most or "inf",
+            "metadata": self.options.metadata,
+            "usage": usage,
+        }
+
+
+class Conversation:
+    def __init__(
+        self,
+        socket,
+        engine,
+        saved: SavedSession,
+        customer: str = "",
+        max_frames: int = 6,
+        keep_frames: int = 2,
+    ):
+        self.socket, self.engine, self.saved, self.customer = socket, engine, saved, customer
+        self.max_frames, self.keep_frames = max_frames, keep_frames
+        self.id, self.model = saved.id, engine.model
+        self.options = Options()
+        self.used = Usage()  # tokens that are not counted for the customer yet
+        self._ear, self._turns = Ear(), TURNS
+        self._ears = engine.ears or engine  # what turns recordings into words
+        self._writes_down = True  # whether it does; always, if the model itself doesn't hear
+        self._unwritten: asyncio.Queue[tuple[str, list[Part]]] = asyncio.Queue()
+        self._heard: dict[str, str] = {}  # what was said in a recording, by item id
+        self._saving = asyncio.Lock()  # so that things are saved in the order in which they happened
+        self._now: Answer | None = None  # the answer that is being given
+        self._writing: asyncio.Task | None = None  # the model writing an answer
+        self._stopped = ""  # why that was stopped
+        self._once: Options | None = None  # for the next answer only
+        self._history: list[
+            dict
+        ] = []  # messages, oldest first; a user's content is a list that `_trim` may change
+        self._last = Usage()  # what the last prompt and its answer took
+        self._earlier: list[Part] = []  # the user's words from turns that are no longer in the history
+        self._said: list[dict] = []  # what the user said and typed that is not answered yet
+        self._items: dict[str, dict] = {}  # everything said and done, by id, as clients are told about it
+        self._frame: dict | None = None  # the newest frame, unless an answer has already been given on it
+        self._shown = ""  # the last frame we were sent
+        self._calls: dict[str, dict] = {}  # calls whose result we are waiting for
+        self._due = False  # whether an answer is wanted
+        self._watching = False  # whether the model wants to look again when the screen changes
+        self._changed = asyncio.Event()
+
+    async def run(self) -> None:
+        self._restore(await self.saved.events())
+        await self._send("session.created", session=self._describe())
+        answering = asyncio.create_task(self._answer_forever())
+        receiving = asyncio.create_task(self._receive_forever())
+        tasks = {answering, receiving, asyncio.create_task(self._write_down_forever())}
+        try:
+            finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in finished:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.saved.end()
+
+    async def _send(self, type: str, **fields) -> None:
+        await self.socket.send(json.dumps({"type": type, "event_id": _id("event"), **fields}))
+
+    async def _save(self, kind: str, data: dict) -> None:
+        async with self._saving:
+            await self.saved.add(kind, data)
+
+    async def _send_error(self, type: str, message: str, event_id: str | None = None) -> None:
+        await self._send("error", error={"type": type, "message": message, "event_id": event_id})
+
+    def _describe(self) -> dict:
+        silence = self._ear.silence_ms
+        turns = None
+        if silence is not None:
+            turns = {
+                "type": "server_vad",
+                "threshold": self._ear.threshold,
+                "prefix_padding_ms": self._ear.lead_ms,
+                "silence_duration_ms": silence,
+                **self._turns,
+            }
+        listening = {
+            "format": {"type": "audio/pcm", "rate": self._ear.rate},
+            "turn_detection": turns,
+            "transcription": {"model": self._ears.model} if self._writes_down else None,
+        }
+        return {
+            "id": self.id,
+            "type": "realtime",
+            "model": self.model,
+            "instructions": self.options.instructions,
+            "tools": [{"type": "function", **tool} for tool in self.options.tools.values()],
+            "tool_choice": self.options.choice,
+            "max_output_tokens": self.options.most or "inf",
+            "output_modalities": ["text"],
+            "audio": {"input": listening},
+            "unconfirmed_calls": list(self._calls.values()),
+        }
+
+    # Saving, and picking up a saved session. Frames and recordings are never saved.
+
+    def _restore(self, events: list[tuple[str, dict]]) -> None:
+        self._heard = {data["id"]: data["text"] for kind, data in events if kind == "heard"}
+        for kind, data in events:
+            match kind:
+                case "settings":
+                    tools = {tool["name"]: tool for tool in data["tools"]}
+                    choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
+                    self.options = Options(data["instructions"], tools, choice, most)
+                    self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
+                    self._writes_down = data["listening"]["transcription"] is not None
+                case "said":
+                    id, texts = data["id"], data["texts"]
+                    if heard := self._heard.get(id):  # as many parts as before, because replies count them
+                        texts = [heard] + [GOES_ON] * (len(texts) - 1)
+                    self._said += [_words(text, id) for text in texts]
+                    self._items[id] = data.get("item") or _user_item(id, _typed(texts))
+                    if heard:
+                        self._items[id]["content"] = [{"type": "input_audio", "transcript": heard}]
+                case "loaded":
+                    self._add_loaded(data["id"], data["text"])
+                case "reply":
+                    self._add_said(data["said"], [])
+                    self._add_reply(data.get("id") or _id("item"), data["text"], data["calls"])
+                case "result":
+                    self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
+                case "deleted":
+                    self._remove(data["id"])
+
+    async def _say(self, item: dict, parts: list[Part]) -> None:
+        """Saved at once, so that nothing that was confirmed is lost, even if no answer has come yet."""
+        for part in parts:
+            part.item_id = item["id"]
+        texts = [part.get("text") or FORGOTTEN[part["type"]] for part in parts]
+        await self._save("said", {"id": item["id"], "texts": texts, "item": item})
+        self._said += parts
+        self._items[item["id"]] = item
+
+    def _add_loaded(self, id: str, text: str) -> None:
+        """Something that the assistant said before this session, and after everything the user has said so far."""
+        self._add_said(len(self._said), [])
+        if self._now:
+            self._now.said = 0
+        self._history.append(_whole(id, role="assistant", content=text))
+        self._items[id] = _message(id, "completed", text)
+
+    def _add_said(self, count: int, frames: list[dict]) -> None:
+        """Moves what an answer has dealt with into the history."""
+        parts = self._said[:count]
+        del self._said[:count]
+        if parts or frames:
+            self._history.append(_whole("", role="user", content=frames + parts))
+
+    def _add_reply(self, id: str, text: str, calls: list[dict], status: str = "completed") -> None:
+        message = _whole(id, role="assistant", content=text)
+        if text:
+            self._items[id] = _message(id, status, text)
+        for call in calls:
+            item = _call_item(call)
+            self._items[item["id"]] = item
+        if calls:
+            message["tool_calls"] = [
+                {
+                    "id": call["call_id"],
+                    "type": "function",
+                    "function": {"name": call["name"], "arguments": call["arguments"]},
+                }
+                for call in calls
+            ]
+        self._history.append(message)
+        self._calls = {call["call_id"]: call for call in calls}
+
+    def _add_result(self, id: str, call_id: str, output: str) -> None:
+        self._history.append(_whole(id, role="tool", tool_call_id=call_id, content=output))
+        self._items[id] = _result_item(id, call_id, output)
+        del self._calls[call_id]
+
+    def _remove(self, id: str) -> None:
+        """Takes an item out of everything the model is shown."""
+        item = self._items.pop(id)
+        if item["type"] == "function_call_output":  # its call stays, and can't stand alone
+            for message in self._history:
+                if message.item_id == id:
+                    message["content"] = DELETED
+        elif item["type"] == "function_call":
+            call_id = item["call_id"]
+            for message in self._history:
+                if calls := message.get("tool_calls"):
+                    calls[:] = [call for call in calls if call["id"] != call_id]
+                    if not calls:
+                        del message["tool_calls"]
+            self._history = [m for m in self._history if m.get("tool_call_id") != call_id]
+            self._items = {i: item for i, item in self._items.items() if item.get("call_id") != call_id}
+            if self._calls.pop(call_id, None):
+                self._changed.set()  # an answer may have been waiting for it
+        elif item["role"] == "assistant":
+            for message in self._history:
+                if message.item_id == id:
+                    message["content"] = ""
+        else:
+            if self._now:
+                self._now.said -= sum(part.item_id == id for part in self._said[: self._now.said])
+            for parts in (
+                self._said,
+                self._earlier,
+                *(m["content"] for m in self._history if m["role"] == "user"),
+            ):
+                parts[:] = [part for part in parts if part.item_id != id]
+        self._history = [
+            m for m in self._history if m["content"] or m.get("tool_calls") or m["role"] == "tool"
+        ]
+
+    # Receiving
+
+    async def _receive_forever(self) -> None:
+        async for message in self.socket:
+            event = {}
+            try:
+                try:
+                    event = json.loads(message)
+                except ValueError as e:
+                    raise BadEvent("an event must be JSON text") from e
+                if not isinstance(event, dict):
+                    event = {}
+                    raise BadEvent("an event must be a JSON object")
+                await self._receive(event)
+            except BadEvent as e:
+                await self._send_error("invalid_request_error", str(e), event.get("event_id"))
+
+    async def _receive(self, event: dict) -> None:
+        match event.get("type"):
+            case "session.update":
+                await self._configure(_dict(event.get("session"), "session"))
+            case "input_image_buffer.append":
+                self._see(event.get("image"))
+                if id := event.get("event_id"):  # so that a client on a slow line knows when to send the next
+                    await self._send("input_image_buffer.appended", client_event_id=id)
+            case "input_audio_buffer.append":
+                await self._hear(event.get("audio"))
+            case "input_audio_buffer.commit":
+                if not self._ear.seconds:
+                    raise BadEvent("there is no audio to commit")
+                await self._commit()
+            case "input_audio_buffer.clear":
+                self._ear.clear()
+                await self._send("input_audio_buffer.cleared")
+            case "conversation.item.create":
+                await self._add_item(_dict(event.get("item"), "item"), event.get("previous_item_id"))
+            case "conversation.item.retrieve":
+                await self._send("conversation.item.retrieved", item=self._items[self._known(event)])
+            case "conversation.item.delete":
+                id = self._known(event)
+                self._remove(id)
+                await self._save("deleted", {"id": id})
+                await self._send("conversation.item.deleted", item_id=id)
+            case "response.create":
+                await self._ask(event.get("response"))
+            case "response.cancel":
+                if not self._stop("client_cancelled"):
+                    raise BadEvent("no answer is being written")
+            case other:
+                raise BadEvent(f"unsupported event type: {str(other)[:80]}")
+
+    async def _configure(self, session: dict) -> None:
+        """Checks everything before it changes anything. What we don't have is named, and the rest still applies."""
+        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio"})
+        if session.get("model", self.model) != self.model:
+            ignored.append("model")
+        options = self._changed_options(session, ignored)
+        ear, turns, writes_down = self._ear, self._turns, self._writes_down
+        audio = _dict(session.get("audio") or {}, "audio")
+        if audio.get("input"):  # audio.output is about speech out, which there is none of
+            listening = _dict(audio["input"], "audio.input")
+            ignored += _unknown(listening, "audio.input.", {"format", "turn_detection", "transcription"})
+            ear, turns = _listening(listening, ear, turns, ignored)
+            writes_down = listening.get("transcription", writes_down) not in (None, False)
+            if not self.engine.hears and not writes_down:
+                writes_down = True
+                ignored.append("audio.input.transcription, because this model only gets the words")
+            if isinstance(listening.get("transcription"), dict):
+                ignored += _unknown(listening["transcription"], "audio.input.transcription.", {"model"})
+        self.options = options
+        self._ear, self._turns, self._writes_down = ear, turns, writes_down
+        described = self._describe()
+        settings = {
+            "instructions": options.instructions,
+            "tools": list(options.tools.values()),
+            "tool_choice": options.choice,
+            "max_output_tokens": options.most,
+        }
+        await self._save("settings", settings | {"listening": described["audio"]["input"]})
+        await self._send("session.updated", session=described)
+        await self._name(ignored)
+
+    async def _name(self, ignored: list[str]) -> None:
+        """Nothing that was asked for may be left out without a word."""
+        if ignored:
+            message = f"not supported here, and ignored: {', '.join(ignored)}"
+            await self._send_error("invalid_request_error", message)
+
+    def _changed_options(self, asked: dict, ignored: list[str]) -> Options:
+        """The session's options with what is asked for, by the names that a session and a response share."""
+        now = self.options
+        instructions = asked.get("instructions", now.instructions)
+        if not isinstance(instructions, str) or len(instructions) > MAX_TEXT_CHARS:
+            raise BadEvent(f"instructions must be text of at most {MAX_TEXT_CHARS} characters")
+        speak = asked.get("output_modalities") or [
+            "text"
+        ]  # asked for speech, it answers in text, and says so
+        if not isinstance(speak, list) or not all(kind in ("text", "audio") for kind in speak):
+            raise BadEvent('output_modalities must be ["text"] or ["audio"]')
+        tools = now.tools
+        if asked.get("tools") is not None:
+            if not isinstance(asked["tools"], list):
+                raise BadEvent("tools must be a list")
+            others = [
+                t for t in asked["tools"] if isinstance(t, dict) and t.get("type") not in (None, "function")
+            ]
+            ignored += [f"a tool of type {str(t['type'])[:80]}" for t in others]
+            tools = {tool["name"]: tool for tool in (_tool(t) for t in asked["tools"] if t not in others)}
+            if tools and not self.engine.calls_tools:
+                raise BadEvent(f"{self.model} can't call tools")
+        choice, most = now.choice, now.most
+        if isinstance(choice, dict) and choice["name"] not in tools:
+            choice = "auto"
+        if asked.get("tool_choice") is not None:
+            choice = _choice(asked["tool_choice"], tools)
+        if asked.get("max_output_tokens") is not None:
+            most = asked["max_output_tokens"]
+            if most == "inf":
+                most = None
+            elif type(most) is not int or not 1 <= most <= 4096:
+                raise BadEvent('max_output_tokens must be 1 to 4096, or "inf"')
+        return Options(instructions, tools, choice, most)
+
+    def _see(self, image) -> None:
+        frame = Frame(_image(image))
+        if image == self._shown:
+            return
+        self._shown, self._frame = image, frame
+        self.engine.get_ready(frame, self.id, frame=True)
+        if self._watching:
+            self._want_answer()
+
+    async def _hear(self, audio) -> None:
+        if not self.engine.hears and not self.engine.ears:
+            raise BadEvent(f"{self.model} takes no audio")
+        if not isinstance(audio, str) or len(audio) > MAX_AUDIO_CHARS:
+            raise BadEvent(f"audio must be base64 text of at most {MAX_AUDIO_CHARS} characters")
+        try:
+            pcm = base64.b64decode(audio, validate=True)
+        except binascii.Error as e:
+            raise BadEvent("audio must be base64 text") from e
+        if len(pcm) % 2:
+            raise BadEvent("audio must be 16-bit samples")
+        if self._ear.silence_ms is None and self._ear.seconds > MAX_UNSENT_SECONDS:
+            raise BadEvent("too much audio without a commit")
+        for what in self._ear.hear(pcm):
+            await self._send(f"input_audio_buffer.speech_{what}")
+            if what == "started" and self._turns["interrupt_response"]:
+                self._stop("turn_detected")
+            if what == "stopped":
+                await self._commit()
+                if self._turns["create_response"]:
+                    self._want_answer()
+
+    async def _commit(self) -> None:
+        id, before = _id("item"), self._last_item()
+        parts = [_recording(wav) for wav in self._ear.take()]
+        for part in parts:
+            for server in {self._ears} | ({self.engine} if self.engine.hears else set()):
+                server.get_ready(part, self.id)
+        item = _user_item(id, [{"type": "input_audio", "transcript": None}])
+        await self._say(item, parts)
+        await self._send("input_audio_buffer.committed", item_id=id, previous_item_id=before)
+        await self._send_item(item, before)
+        if self._writes_down:
+            self._unwritten.put_nowait((id, parts))
+
+    async def _write_down_forever(self) -> None:
+        """Keeps in words what was said out loud, because recordings are not saved and names are easier to read."""
+        while True:
+            id, parts = await self._unwritten.get()
+            try:
+                await self._write_down(id, parts)
+            finally:
+                self._unwritten.task_done()
+
+    async def _write_down(self, id: str, parts: list[Part]) -> None:
+        pause, told = TRY_AGAIN, False
+        while True:
+            if id not in self._items:  # deleted in the meantime
+                return
+            try:
+                async with asyncio.timeout(self.engine.silence):
+                    reply = await self._ears.write_down(parts, self.customer, self.id)
+                break
+            except (
+                Unavailable,
+                TimeoutError,
+            ) as e:  # these words are kept nowhere else, so it doesn't give up
+                log.warning("session %s: a recording is not written down yet: %r", self.id, e)
+                if not self.engine.hears and not told:
+                    told = True
+                    message = "speech can't be written down right now. The answer comes once it can"
+                    await self._send_error("server_error", message)
+            except EngineError as e:
+                log.warning("session %s: a recording was not written down: %s", self.id, e)
+                await self._send(
+                    "conversation.item.input_audio_transcription.failed",
+                    item_id=id,
+                    content_index=0,
+                    error={"type": "server_error", "message": str(e)},
+                )
+                return
+            await asyncio.sleep(pause)
+            pause = min(2 * pause, 5)
+        self.used += reply.used
+        text = reply.strip()
+        if text and id in self._items:  # unless it was deleted in the meantime
+            await self._save("heard", {"id": id, "text": text})
+            self._heard[id] = text
+            if id in self._items:  # it may also have been deleted while this was saved
+                self._items[id]["content"] = [{"type": "input_audio", "transcript": text}]
+            await self._send(
+                "conversation.item.input_audio_transcription.completed",
+                item_id=id,
+                content_index=0,
+                transcript=text,
+            )
+
+    def _known(self, event: dict) -> str:
+        id = event.get("item_id")
+        if not isinstance(id, str) or id not in self._items:
+            raise BadEvent("there is no item with this item_id")
+        return id
+
+    def _last_item(self) -> str | None:
+        return next(reversed(self._items), None)
+
+    async def _add_item(self, item: dict, after) -> None:
+        id, before = item.get("id") or _id("item"), self._last_item()
+        if not isinstance(id, str):
+            raise BadEvent("the id of an item must be text")
+        await self._add_new_item(id, item, before)
+        if after is not None and after not in (before, id) and not (after == "root" and before is None):
+            await self._name(["previous_item_id; the item was added at the end"])
+
+    async def _add_new_item(self, id: str, item: dict, before: str | None) -> None:
+        if item.get("type") == "function_call_output":
+            call_id, output = item.get("call_id"), item.get("output")
+            if not isinstance(call_id, str) or call_id not in self._calls:
+                raise BadEvent("no call with this call_id is waiting for a result")
+            if not isinstance(output, str) or len(output) > MAX_TEXT_CHARS:
+                raise BadEvent(f"output must be text of at most {MAX_TEXT_CHARS} characters")
+            if id in self._items:
+                raise BadEvent("another item has this id")
+            await self._save("result", {"id": id, "call_id": call_id, "output": output})
+            self._add_result(id, call_id, output)
+            self._changed.set()  # an answer may have been waiting for this
+            return await self._send_item(self._items[id], before)
+        content, role = item.get("content"), item.get("role")
+        if item.get("type") != "message" or role not in ("user", "system", "assistant"):
+            raise BadEvent("item must be a function_call_output or a message")
+        if not isinstance(content, list) or not content:
+            raise BadEvent("content must be a list with at least one part")
+        if id in self._items:  # a client that lost its connection may not know that this had arrived
+            return await self._send_item(self._items[id], before)
+        if role != "user":
+            text = _text_of(content, "output_text" if role == "assistant" else "input_text")
+            if role == "system":
+                shown = _user_item(id, content) | {"role": "system"}
+                # Chat templates take a system message only at the very start.
+                await self._say(shown, [_words(f"(From the app, not from the user:)\n{text}")])
+            elif self._calls:
+                raise BadEvent("send the results of all calls before you add what the assistant said")
+            else:
+                self._add_loaded(id, text)
+                await self._save("loaded", {"id": id, "text": text})
+            return await self._send_item(self._items[id], before)
+        parts = []
+        for part in content:
+            match part:
+                case {"type": "input_text", "text": str(text)} if 0 < len(text.strip()) <= MAX_TEXT_CHARS:
+                    parts.append(_words(text.strip()))
+                case {"type": "input_image", "image_url": image}:
+                    parts.append(_image(image))
+                case _:
+                    raise BadEvent(
+                        f"content must be input_text of 1 to {MAX_TEXT_CHARS} characters, or input_image with an "
+                        "image_url; send frames and audio with input_image_buffer.append and "
+                        "input_audio_buffer.append"
+                    )
+        shown = _user_item(id, [part for part in content if part["type"] == "input_text"])
+        await self._say(shown, parts)
+        await self._send_item(shown, before)
+
+    async def _send_item(self, item: dict, before: str | None) -> None:
+        """Confirms that an item is saved. Pictures are not sent back."""
+        await self._send("conversation.item.added", item=item, previous_item_id=before)
+        await self._send("conversation.item.done", item=item, previous_item_id=before)
+
+    # Answering
+
+    async def _ask(self, options) -> None:
+        options = {k: v for k, v in _dict(options or {}, "response").items() if v is not None}
+        if options.get("conversation", "auto") != "auto" or "input" in options or "prompt" in options:
+            raise BadEvent("an answer outside the conversation is not supported: conversation, input, prompt")
+        ignored = _unknown(options, "", {*OPTIONS, "audio", "conversation", "metadata"})
+        once, metadata = self._changed_options(options, ignored), options.get("metadata")
+        if metadata is not None and (
+            not isinstance(metadata, dict)
+            or len(metadata) > 16
+            or not all(isinstance(v, str) and len(k) <= 64 and len(v) <= 512 for k, v in metadata.items())
+        ):
+            raise BadEvent("metadata must be at most 16 names with text of at most 512 characters")
+        self._once = replace(once, metadata=metadata) if options else None
+        self._want_answer()
+        await self._name(ignored)
+
+    def _stop(self, why: str) -> bool:
+        """Stops the answer that is being written. One that is complete is already saved, and goes ahead."""
+        if self._writing is None or self._writing.done() or self._stopped:
+            return False
+        self._stopped = why
+        self._writing.cancel()
+        return True
+
+    def _want_answer(self) -> None:
+        self._due = True
+        self._changed.set()
+
+    async def _answer_forever(self) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self._changed.wait(), LOOK_AGAIN if self._watching else None)
+            except TimeoutError:  # so that a wrong choice to wait gets another chance
+                self._due = True
+            self._changed.clear()
+            if self._due and not self._calls:  # it answers once it knows how its last actions went
+                self._due = self._watching = False
+                await self._answer()
+
+    async def _answer(self) -> None:
+        answer = self._now = Answer(self._once or self.options)
+        self._once = None
+        await self._send("response.created", response=answer.describe("in_progress"))
+        self._stopped = ""
+        self._writing = asyncio.create_task(self._write(answer))
+        try:
+            await asyncio.wait({self._writing})
+        finally:
+            self._writing.cancel()
+        status, details = "completed", None
+        if self._writing.cancelled() or self._writing.exception():
+            await self._take_back(answer)
+        if self._writing.cancelled():
+            answer.calls.clear()
+            status, details = "cancelled", {"type": "cancelled", "reason": self._stopped}
+        elif isinstance(error := self._writing.exception(), TooLong):
+            status, details = "incomplete", {"type": "incomplete", "reason": "max_output_tokens"}
+            if 0 < self._last.output < (answer.options.most or MAX_REPLY):  # the prompt left no room for more
+                self.engine.context = self._last.input + self._last.output
+        elif isinstance(error, EngineError):
+            self._now = None
+            log.warning("session %s: no answer: %s", self.id, error)
+            details = {"type": "failed", "error": {"type": "server_error", "message": str(error)}}
+            await self._send("response.done", response=answer.end(self.model, "failed", details))
+            await self._send_error("server_error", str(error))
+            return
+        elif error:
+            raise error
+
+        actions = [call for call in answer.calls if call["name"] != WAIT]
+        # Gemma 4 also ends an answer without a word when it sees nothing to do.
+        silent = status == "completed" and not answer.text and not answer.calls
+        may_watch = self._shown and answer.options.choice == "auto"
+        self._watching = not actions and (bool(answer.calls) or bool(silent and may_watch))
+        before = self._last_item()
+        if answer.text or actions:
+            await self._keep(answer, actions, status)
+            if self._frame in answer.frames:
+                self._frame = None
+        elif self._watching and self._frame not in answer.frames:  # the screen changed while it was thinking
+            self._want_answer()
+        if answer.text:
+            item = _message(
+                answer.item_id, "completed" if status == "completed" else "incomplete", answer.text
+            )
+            answer.output.append(item)
+            at = answer.at(answer.text_at) | {"item_id": item["id"], "content_index": 0}
+            await self._send("response.output_text.done", **at, text=answer.text)
+            await self._send("response.content_part.done", **at, part={"type": "text", "text": answer.text})
+            await self._send("response.output_item.done", **answer.at(answer.text_at), item=item)
+            await self._send_item(item, before)
+            before = item["id"]
+        for call in actions:
+            item = _call_item(call)
+            answer.output.append(item)
+            if call["call_id"] not in answer.begun:
+                await self._add_to_call(answer, **call)
+            at = answer.at(answer.begun[call["call_id"]]["place"])
+            where = at | {"item_id": item["id"], "call_id": call["call_id"]}
+            await self._send("response.function_call_arguments.done", **(where | call))
+            await self._send("response.output_item.done", **at, item=item)
+            await self._send_item(item, before)
+            before = item["id"]
+        await self._send("response.done", response=answer.end(self.model, status, details))
+
+    async def _add_to_call(self, answer: Answer, call_id: str, name: str, arguments: str) -> None:
+        """Passes on what the model has written of a call, before anyone knows how it ends."""
+        if call_id not in answer.begun:
+            item = _call_item({"call_id": call_id, "name": name, "arguments": ""}) | {"status": "in_progress"}
+            begun = answer.begun[call_id] = {"item": item, "place": answer.place()}
+            await self._send("response.output_item.added", **answer.at(begun["place"]), item=item)
+        item, place = answer.begun[call_id]["item"], answer.begun[call_id]["place"]
+        item["arguments"] += arguments
+        about = answer.at(place) | {"item_id": item["id"], "call_id": call_id}
+        await self._send("response.function_call_arguments.delta", **about, delta=arguments)
+
+    async def _take_back(self, answer: Answer) -> None:
+        """Ends the calls that the client saw begin and that nobody will ask it to carry out."""
+        begun, answer.begun, answer.call_ids = answer.begun, {}, []
+        for call in begun.values():
+            item = call["item"] | {"status": "incomplete"}
+            await self._send("response.output_item.done", **answer.at(call["place"]), item=item)
+
+    async def _write(self, answer: "Answer") -> None:
+        """Waits for a model server that is away, for as long as it takes. The client is told once."""
+        with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
+            await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
+        pause, failed, wrong_call = 0, 0, []
+        while True:
+            try:
+                return await self._stream(answer, self._prompt(answer) + wrong_call)
+            except WrongCall as e:
+                await self._take_back(answer)
+                if answer.text or wrong_call:
+                    raise
+                log.warning("session %s: asked again: %s", self.id, e)
+                text = (
+                    f"(From the app, not from the user:)\nYour last call was not carried out: {e}. Try again."
+                )
+                wrong_call = [{"role": "user", "content": [_words(text)]}]
+                continue
+            except TooMuch as e:
+                if not self._forget(len(self._history) // 2):
+                    raise EngineError(f"{e}, even without what came before. Delete some of it") from e
+                log.info("session %s: forgot the older half: %s", self.id, e)
+                continue
+            except Unavailable as e:
+                if answer.text:  # the client already has a part of it
+                    raise
+                await self._take_back(answer)
+                log.warning("session %s: no answer yet: %s", self.id, e)
+                metrics.add("openpersist_model_away_total", model=self.model)
+                failed += 1
+                if failed == 2:  # a single failure is made good at once
+                    await self._send_error(
+                        "server_error", f"{e}. The answer comes by itself once the model is ready"
+                    )
+            await asyncio.sleep(pause)
+            pause = min(2 * pause, 5) or TRY_AGAIN
+
+    def _prompt(self, answer: "Answer") -> list[dict]:
+        answer.said, answer.frames = len(self._said), [self._frame] if self._frame else []
+        self._trim(bool(answer.frames))
+        instructions = answer.options.instructions
+        messages = [{"role": "system", "content": instructions}] if instructions else []
+        if self._earlier:  # what they asked for may still hold, long after the turns around it are gone
+            text = "Earlier in this session the user said:\n" + "\n".join(
+                f"- {part['text']}" for part in self._earlier
+            )
+            messages.append({"role": "user", "content": [_words(text)]})
+        for message in self._history:
+            if message["role"] == "user":
+                message = message | {"content": self._with_words(message["content"])}
+            messages.append(message)
+        if answer.said or answer.frames:
+            # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
+            messages.append({"role": "user", "content": answer.frames + self._with_words(self._said)})
+        return messages
+
+    def _with_words(self, parts: list[Part]) -> list[dict]:
+        """Puts what was written down behind each recording. With both, Gemma 4 12B typed more names right (20 of 30)
+        than from the sound (10) or the words (15) alone."""
+        shown = []
+        for i, part in enumerate(parts):
+            heard = self.engine.hears or part["type"] != "input_audio"
+            if heard:
+                shown.append(part)
+            goes_on = i + 1 < len(parts) and parts[i + 1].item_id == part.item_id
+            if part["type"] != "input_audio" or goes_on:
+                continue
+            text = self._heard.get(part.item_id)
+            if not heard:
+                shown.append(_words(text or NOT_WRITTEN))
+            elif text:
+                shown.append(_words(f"(What the user just said, written down: {text})"))
+        return shown
+
+    async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
+        tools, must_call = answer.options.usable()
+        if self._shown and self.engine.calls_tools and answer.options.choice == "auto":
+            tools.append(WAIT_TOOL)
+        most, calls = answer.options.most, []
+        started, first = time.monotonic(), True
+        async for part in self.engine.stream(
+            messages, tools, self.customer, self.id, must_call=must_call, max_tokens=most
+        ):
+            if first:
+                first = False
+                metrics.time("openpersist_first_part_seconds", time.monotonic() - started, model=self.model)
+            match part:
+                case str():
+                    if not answer.text:
+                        answer.text_at = answer.place()
+                        item = _message(answer.item_id, "in_progress")
+                        await self._send("response.output_item.added", **answer.at(answer.text_at), item=item)
+                        at = answer.at(answer.text_at) | {"item_id": answer.item_id, "content_index": 0}
+                        await self._send(
+                            "response.content_part.added", **at, part={"type": "text", "text": ""}
+                        )
+                    answer.text += part
+                    await self._send(
+                        "response.output_text.delta",
+                        **answer.at(answer.text_at),
+                        item_id=answer.item_id,
+                        content_index=0,
+                        delta=part,
+                    )
+                case Piece() if any(part.name == tool["name"] != WAIT for tool in tools):
+                    await self._add_to_call(answer, answer.call_id(part.call), part.name, part.arguments)
+                case Piece():
+                    pass  # `_checked` sees to it
+                case Usage():
+                    answer.usage = (answer.usage or Usage()) + part
+                    self.used += part
+                    self._last = part
+                case _:
+                    calls = part
+        answer.calls = [
+            {"call_id": answer.call_id(i)} | _checked(call, [*tools, WAIT_TOOL])
+            for i, call in enumerate(calls)
+        ]
+        metrics.time("openpersist_answer_seconds", time.monotonic() - started, model=self.model)
+
+    async def _keep(self, answer: Answer, calls: list[dict], status: str) -> None:
+        """Makes an answer part of the conversation, saved before anyone is told to act on it."""
+        reply = {"id": answer.item_id, "said": answer.said, "text": answer.text, "calls": calls}
+        self._now = None
+        self._add_said(answer.said, answer.frames)
+        self._add_reply(
+            answer.item_id, answer.text, calls, "completed" if status == "completed" else "incomplete"
+        )
+        await self._save("reply", reply)
+
+    def _in_words(self, recording: Part) -> str:
+        """What stands for a recording that is no longer in the prompt."""
+        return self._heard.get(recording.item_id) or FORGOTTEN["input_audio"]
+
+    def _forget(self, count: int) -> bool:
+        """Drops about this many of the oldest turns, but not the last answer and what came of it. The user's words
+        stay for longer. False if there is nothing left to drop."""
+        answers = [i for i, message in enumerate(self._history) if message["role"] == "assistant"]
+        start = min(max(1, count), answers[-1] if answers else len(self._history))
+        while start < len(self._history) and self._history[start]["role"] == "tool":
+            start += 1  # a result can't stand without its call
+        if not start:
+            some, self._earlier = bool(self._earlier), []
+            return some
+        dropped, self._history = self._history[:start], self._history[start:]
+        self._earlier += [
+            part
+            for message in dropped
+            if message["role"] == "user"
+            for part in message["content"]
+            if part["type"] == "text" and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
+        ]
+        del self._earlier[:-KEEP_WORDS]
+        while len(self._earlier) > 1 and sum(len(part["text"]) for part in self._earlier) > KEEP_LETTERS:
+            del self._earlier[0]
+        return True
+
+    def _trim(self, new_frame: bool) -> None:
+        """Drops old frames, recordings and turns, several at once so that the prompt's start changes rarely."""
+        if len(self._history) > MAX_ITEMS:
+            self._forget(len(self._history) - KEEP_ITEMS)
+        elif self.engine.context and self._last.input + self._last.output > FULL * self.engine.context:
+            self._forget(len(self._history) // 2)
+        self._last = Usage()  # until the next answer says how long the prompt is now
+        turns = [m["content"] for m in self._history if m["role"] == "user"] + [self._said]
+        # Frames from before the last request go: with them, Gemma 4 12B pressed where things used to be. Those since
+        # then stay, as they show what its own steps changed. With only the newest, it went on pressing when it was done.
+        steps = max(1, min(STEPS, self.max_frames - _count(turns, "image_url")))
+        asked = max((i for i, turn in enumerate(turns) if any(map(_is_asked, turn))), default=0)
+        _drop(
+            turns[:asked],
+            "frame",
+            0 if new_frame or _count(turns[asked:], "frame") else 1,
+            lambda _: OLD_FRAME,
+        )
+        _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
+        frames = _count(turns, "frame") + new_frame  # the model server's limit on images counts these too
+        if _count(turns, "image_url") + frames > self.max_frames:
+            _drop(turns, "image_url", max(0, self.keep_frames - frames), lambda _: FORGOTTEN["image_url"])
+        if _count(turns, "input_audio") > MAX_CLIPS:
+            _drop(turns, "input_audio", KEEP_CLIPS, self._in_words)
+
+
+def _is_asked(part: dict) -> bool:
+    """Whether this is something that the user said, and not the screen."""
+    return not isinstance(part, Frame) and part.get("text") != OLD_FRAME
+
+
+def _count(turns: list[list[dict]], type: str) -> int:
+    return sum(_kind(part) == type for turn in turns for part in turn)
+
+
+def _kind(part: dict) -> str:
+    return "frame" if isinstance(part, Frame) else part["type"]
+
+
+def _drop(turns: list[list[dict]], type: str, keep: int, in_words: Callable[[dict], str]) -> None:
+    """Replaces all but the last `keep` parts of this kind with words."""
+    places = [(turn, i) for turn in turns for i, part in enumerate(turn) if _kind(part) == type]
+    for turn, i in places[: max(0, len(places) - keep)]:
+        turn[i] = _words(in_words(turn[i]), turn[i].item_id)
+
+
+def _id(kind: str) -> str:
+    return f"{kind}_{uuid.uuid4().hex}"
+
+
+def _message(id: str, status: str, text: str = "") -> dict:
+    content = [{"type": "output_text", "text": text}] if text else []
+    return {"id": id, "type": "message", "role": "assistant", "status": status, "content": content}
+
+
+def _image(url) -> dict:
+    if not isinstance(url, str) or not url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
+        raise BadEvent("an image must be a JPEG or PNG data URL")
+    if len(url) > MAX_IMAGE_CHARS:
+        raise BadEvent("the image is too large")
+    return Part(type="image_url", image_url={"url": url})
+
+
+def _recording(wav: bytes) -> Part:
+    return Part(type="input_audio", input_audio={"data": base64.b64encode(wav).decode(), "format": "wav"})
+
+
+def _words(text: str, item_id: str = "") -> Part:
+    part = Part(type="text", text=text)
+    part.item_id = item_id
+    return part
+
+
+def _whole(item_id: str, **message) -> Part:
+    message = Part(message)
+    message.item_id = item_id
+    return message
+
+
+def _user_item(id: str, content: list[dict]) -> dict:
+    return {"id": id, "type": "message", "role": "user", "status": "completed", "content": content}
+
+
+def _typed(texts: list[str]) -> list[dict]:
+    return [{"type": "input_text", "text": text} for text in texts]
+
+
+def _call_item(call: dict) -> dict:
+    """Its id comes from the call's own, so that it is the same after a restart."""
+    id = call["call_id"].replace("call_", "item_", 1)
+    return {"id": id, "type": "function_call", "status": "completed", **call}
+
+
+def _result_item(id: str, call_id: str, output: str) -> dict:
+    status = "completed"
+    return {"id": id, "type": "function_call_output", "status": status, "call_id": call_id, "output": output}
+
+
+def _text_of(content: list, type: str) -> str:
+    texts = [part.get("text") for part in content if isinstance(part, dict) and part.get("type") == type]
+    if len(texts) < len(content) or not all(isinstance(text, str) and text.strip() for text in texts):
+        raise BadEvent(f"content must be {type} here")
+    if len(text := "\n".join(texts)) > MAX_TEXT_CHARS:
+        raise BadEvent(f"a message must have at most {MAX_TEXT_CHARS} characters")
+    return text
+
+
+def _unknown(asked: dict, where: str, known: set[str]) -> list[str]:
+    """The names of settings that we don't have. One that is null asks for nothing."""
+    return [
+        f"{where}{str(name)[:80]}" for name, value in asked.items() if value is not None and name not in known
+    ]
+
+
+def _checked(call: dict, tools: list[dict]) -> dict:
+    """The model server should already keep calls to their schema. Nothing else may reach the developer."""
+    name = call["name"]
+    tool = next((tool for tool in tools if tool["name"] == name), None)
+    if tool is None:
+        raise WrongCall(f"the model called a tool that it was not given: {name[:80]!r}")
+    try:
+        arguments = json.loads(call["arguments"] or "{}")
+    except ValueError as e:
+        raise WrongCall(f"the model called {name} with arguments that are not JSON") from e
+    if wrong := next(Draft202012Validator(tool["parameters"]).iter_errors(arguments), None):
+        raise WrongCall(f"the model called {name} with wrong arguments: {wrong.message[:200]}")
+    return {"name": name, "arguments": call["arguments"] or "{}"}  # as written, which is what the client saw
+
+
+def _dict(value, name: str) -> dict:
+    if not isinstance(value, dict):
+        raise BadEvent(f"{name} must be a JSON object")
+    return value
+
+
+def _tool(tool) -> dict:
+    tool = _dict(tool, "a tool")
+    name, description = tool.get("name"), tool.get("description", "")
+    parameters = tool.get("parameters", {"type": "object", "properties": {}})
+    if tool.get("type") != "function" or not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,64}", name):
+        raise BadEvent('a tool needs "type": "function" and a name of letters, digits, _ and -')
+    if name == WAIT:
+        raise BadEvent(f"{WAIT} is built in; give your tool another name")
+    if not isinstance(description, str) or not isinstance(parameters, dict):
+        raise BadEvent(f"the description of {name} must be text, and its parameters a JSON Schema")
+    try:
+        Draft202012Validator.check_schema(parameters)
+    except SchemaError as e:
+        raise BadEvent(f"the parameters of {name} are not a JSON Schema: {e.message[:200]}") from e
+    return {"name": name, "description": description, "parameters": parameters}
+
+
+def _choice(choice, tools: dict) -> str | dict:
+    if choice in ("auto", "none", "required"):
+        return choice
+    match choice:
+        case {"type": "function", "name": str(name)} if name in tools:
+            return {"type": "function", "name": name}
+    raise BadEvent('tool_choice must be "auto", "none", "required" or one of the tools')
+
+
+def _listening(settings: dict, now: Ear, turns: dict, ignored: list[str]) -> tuple[Ear, dict]:
+    """How to listen from now on. The same ear is kept if nothing about it changes, with what it has heard."""
+    rate, silence, threshold, lead = now.rate, now.silence_ms, now.threshold, now.lead_ms
+    if settings.get("format") is not None:
+        form = _dict(settings["format"], "audio.input.format")
+        rate = form.get("rate", 24_000)
+        if (
+            form.get("type") != "audio/pcm"
+            or type(rate) is not int
+            or rate not in (8_000, 16_000, 24_000, 48_000)
+        ):
+            raise BadEvent("audio must be audio/pcm at a rate of 8000, 16000, 24000 or 48000")
+    if "turn_detection" in settings:
+        asked, silence = settings["turn_detection"], None
+        if asked is not None:
+            silence = _dict(asked, "turn_detection").get("silence_duration_ms") or 500
+            threshold, lead = asked.get("threshold"), asked.get("prefix_padding_ms")
+            threshold, lead = 0.5 if threshold is None else threshold, LEAD_MS if lead is None else lead
+            if type(silence) is not int or not 100 <= silence <= 5_000:
+                raise BadEvent("turn_detection must be null, or server_vad with 100 to 5000 ms of silence")
+            if type(threshold) not in (int, float) or not 0 < threshold < 1:
+                raise BadEvent("threshold must be between 0 and 1")
+            if type(lead) is not int or not 0 <= lead <= 2_000:
+                raise BadEvent("prefix_padding_ms must be 0 to 2000")
+            if asked.get("type") != "server_vad":  # it says in the answer that it is server_vad
+                ignored.append(f"turn_detection of type {str(asked.get('type'))[:80]}, so it is server_vad")
+            ignored += _unknown(asked, "audio.input.turn_detection.", KNOWN_TURNS)
+            turns = {name: asked.get(name, default) for name, default in TURNS.items()}
+            if not all(type(value) is bool for value in turns.values()):
+                raise BadEvent(f"{' and '.join(turns)} must be true or false")
+    if (rate, silence, threshold, lead) == (now.rate, now.silence_ms, now.threshold, now.lead_ms):
+        return now, turns
+    return Ear(rate, silence, threshold, lead), turns

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Fare Finder</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 15px/1.4 Arial, Helvetica, sans-serif; color: #202124; background: #fff }
+  button, input { font: inherit; color: inherit }
+  button { cursor: pointer }
+  header { display: flex; align-items: center; gap: 28px; height: 52px; padding: 0 28px; border-bottom: 1px solid #dadce0; color: #5f6368 }
+  header b { color: #1a73e8; font-size: 20px }
+  header span:nth-child(2) { color: #1a73e8; border-bottom: 3px solid #1a73e8; line-height: 49px }
+  main { width: 1080px; margin: 0 auto; padding: 14px 0 60px }
+  .card { border: 1px solid #dadce0; border-radius: 10px; padding: 12px 16px; box-shadow: 0 1px 3px #0002 }
+  .line { display: flex; gap: 12px; position: relative }
+  .plain { border: 0; background: none; padding: 6px 10px; border-radius: 5px }
+  .plain:hover, .menu button:hover { background: #f1f3f4 }
+  .field { position: relative; flex: 1 }
+  .field label { position: absolute; left: 12px; top: 5px; font-size: 12px; color: #5f6368 }
+  .field input, .field button.value { width: 100%; height: 54px; padding: 20px 12px 4px; text-align: left; border: 1px solid #9aa0a6; border-radius: 5px; background: #fff }
+  .field input:focus, .field button.value:focus { outline: 2px solid #1a73e8 }
+  .menu { position: absolute; z-index: 5; top: 58px; left: 0; min-width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 4px 16px #0004; padding: 6px 0 }
+  .menu button { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 10px 16px; white-space: nowrap }
+  .menu small { color: #5f6368 }
+  .calendar { left: auto; right: 0; width: 640px; padding: 14px 18px }
+  .calendar .months { display: flex; gap: 28px }
+  .calendar .month { flex: 1 }
+  .calendar h4 { margin: 4px 0 8px; text-align: center; font-weight: 600 }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center }
+  .days i { font-style: normal; font-size: 12px; color: #5f6368 }
+  .days button { width: auto; padding: 7px 0; text-align: center; border-radius: 50% }
+  .days button.on { background: #1a73e8; color: #fff }
+  .days button:disabled { color: #bdc1c6; background: none; cursor: default }
+  .calendar .turn { position: absolute; top: 12px; width: 36px; padding: 4px 0; text-align: center; font-size: 20px; border: 1px solid #dadce0; border-radius: 50% }
+  .main { background: #1a73e8; color: #fff; border: 0; border-radius: 20px; padding: 9px 26px; font-weight: 600 }
+  .error { color: #c5221f; min-height: 21px }
+  .chips { display: flex; gap: 10px; align-items: center; margin: 12px 0 8px }
+  .chips button { border: 1px solid #9aa0a6; background: #fff; border-radius: 16px; padding: 5px 14px }
+  .chips button.on { background: #d2e3fc; border-color: #1a73e8 }
+  .chips .count { margin-left: auto; color: #5f6368 }
+  .bar { height: 4px; background: #d2e3fc; margin: 14px 0; overflow: hidden }
+  .bar div { height: 4px; background: #1a73e8 }
+  .ghost { height: 58px; border-radius: 6px; background: #f1f3f4; margin-bottom: 8px }
+  .flight { display: grid; grid-template-columns: 200px 260px 120px 180px 90px 1fr; align-items: center; height: 62px; padding: 0 14px; border: 1px solid #dadce0; border-bottom-width: 0 }
+  .flight:last-child { border-bottom-width: 1px }
+  .flight .price { font-weight: 600; font-size: 17px; color: #188038 }
+  .flight .select { justify-self: end; border: 1px solid #dadce0; color: #1a73e8; background: #fff; border-radius: 16px; padding: 6px 18px }
+  .flight.gone { color: #9aa0a6; background: #f8f9fa }
+  .flight.gone .price { color: #9aa0a6; text-decoration: line-through }
+  .notice { background: #fef7e0; border: 1px solid #f9ab00; border-radius: 6px; padding: 9px 14px; margin: 8px 0 }
+  .review p { margin: 6px 0 }
+  .review .actions { display: flex; gap: 14px; margin-top: 16px }
+  .second { border: 1px solid #9aa0a6; background: #fff; border-radius: 20px; padding: 9px 22px }
+  .shade { position: fixed; inset: 0; z-index: 9; background: #0008; display: flex; align-items: center; justify-content: center }
+  .popup { position: relative; width: 460px; background: #fff; border-radius: 12px; padding: 26px 30px }
+  .popup h3 { margin: 0 0 8px; font-size: 21px }
+  .popup .line { margin-top: 18px }
+  .popup .close { position: absolute; right: 12px; top: 10px; font-size: 20px }
+  [hidden] { display: none !important }
+</style>
+<header><b>Fare Finder</b><span>Flights</span><span>Hotels</span><span>Cars</span></header>
+<main>
+  <form class="card" id="form">
+    <div class="line" style="margin-bottom:8px">
+      <button type="button" class="plain" id="trip"></button>
+      <div class="menu" id="trips" style="top:36px;min-width:150px" hidden>
+        <button type="button" data-trip="Round trip">Round trip</button>
+        <button type="button" data-trip="One way">One way</button>
+      </div>
+      <span class="plain">1 adult</span><span class="plain">Economy</span>
+    </div>
+    <div class="line">
+      <div class="field"><label for="from">From</label><input id="from" aria-label="From" autocomplete="off"><div class="menu" hidden></div></div>
+      <div class="field"><label for="to">To</label><input id="to" aria-label="To" autocomplete="off"><div class="menu" hidden></div></div>
+      <div class="field"><label>Depart</label><button type="button" class="value" id="depart"></button></div>
+      <div class="field" id="returning"><label>Return</label><button type="button" class="value" id="return"></button></div>
+      <div class="menu calendar" id="calendar" hidden></div>
+    </div>
+    <div class="line" style="margin-top:10px;align-items:center"><button class="main">Search</button><span class="error" id="error"></span></div>
+  </form>
+  <section id="results"></section>
+</main>
+<div class="shade" id="popup" hidden>
+  <div class="popup" role="dialog" aria-label="Price alerts">
+    <button type="button" class="plain close" aria-label="Close">×</button>
+    <h3>Never miss a deal</h3>
+    Turn on price alerts and we will email you when fares on this route change.
+    <div class="line"><button type="button" class="main" id="alerts">Turn on alerts</button><button type="button" class="second" id="no-alerts">No thanks</button></div>
+  </div>
+</div>
+<script>
+"use strict";
+// A practice flight site. Everything it does comes from the task that evals/flights.py puts in the address, and
+// all of its timing uses setTimeout, so the runner can stop the page's clock.
+const TASK = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(location.hash.slice(1)), (c) => c.charCodeAt(0))));
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+
+const STATES = {
+  Massachusetts: "MA", Maine: "ME", Oregon: "OR", "New York": "NY", Minnesota: "MN", "South Carolina": "SC", "West Virginia": "WV",
+  Ohio: "OH", California: "CA", Texas: "TX", Louisiana: "LA", Colorado: "CO", Michigan: "MI", Washington: "WA", Illinois: "IL", Georgia: "GA",
+};
+const TODAY = TASK.today;
+const state = {
+  trip: "Round trip", from: TASK.home, to: "", depart: "", return: "",
+  searched: null,    // the search the results belong to
+  searches: 0,
+  loading: false,
+  selected: null,    // the flight on the review page, with its search
+  booked: false, alerts: false, popup: "not shown", sold: [], events: [],
+};
+let sort = "best", nonstop = false, choosing = "", monthShown = TODAY.slice(0, 7), notice = "", saleTimer = 0, popupTimer = 0;
+const log = (what) => state.events.push([Math.round(performance.now()) / 1000, what]);
+window.practice = () => structuredClone(state);
+
+// Dates are "YYYY-MM-DD" text; UTC keeps them the same in every time zone.
+const asDate = (day) => new Date(day + "T00:00:00Z");
+const show = (day, options) => asDate(day).toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+const short = (day) => show(day, { weekday: "short", month: "short", day: "numeric" });
+const addMonths = (month, n) => { const d = asDate(month + "-01"); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+const clock = (m) => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, "0")} ${m % 1440 < 720 ? "AM" : "PM"}`;
+
+// Search form
+
+function drawForm() {
+  $("trip").textContent = state.trip + " ▾";
+  $("returning").hidden = state.trip === "One way";
+  $("depart").textContent = state.depart ? short(state.depart) : "Choose a date";
+  $("return").textContent = state.return ? short(state.return) : "Choose a date";
+}
+function closeMenus() {
+  for (const m of document.querySelectorAll(".menu")) m.hidden = true;
+}
+$("trip").onclick = () => { const open = $("trips").hidden; closeMenus(); $("trips").hidden = !open; };
+for (const b of $("trips").children) b.onclick = () => { state.trip = b.dataset.trip; log("trip: " + state.trip); closeMenus(); drawForm(); };
+
+for (const side of ["from", "to"]) {
+  const input = $(side), menu = input.nextElementSibling;
+  let timer = 0;
+  input.value = state[side];
+  const choose = (city) => { state[side] = input.value = city; log(`${side}: ${city}`); clearTimeout(timer); menu.hidden = true; };
+  const matches = () => {  // every word typed starts a word of the city, its state or its code; an exact code comes first
+    const words = (text) => text.toLowerCase().split(/[\s,()]+/).filter(Boolean);
+    const typed = words(input.value);
+    if (!typed.length) return [];
+    const known = (c) => words(c + " " + (STATES[c.split(", ")[1].split(" (")[0]] || ""));
+    const isCode = (c) => c.endsWith(`(${typed[0].toUpperCase()})`);
+    return TASK.cities.filter((c) => typed.every((t) => known(c).some((w) => w.startsWith(t))))
+      .toSorted((a, b) => isCode(b) - isCode(a)).slice(0, 6);
+  };
+  input.onclick = () => { closeMenus(); input.select(); };  // so typing replaces the old city, as on real flight sites
+  input.onfocus = () => input.select();
+  input.oninput = () => {
+    state[side] = "";
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      menu.replaceChildren(...matches().map((c) => {
+        const b = el("button", "", c);
+        b.type = "button";
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => choose(c);
+        return b;
+      }));
+      if (!menu.children.length) menu.append(el("button", "", "No matching city"));
+      menu.hidden = !input.value.trim();
+    }, 250);
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" && !state[side]) { e.preventDefault(); if (matches()[0]) choose(matches()[0]); }
+    if (e.key === "Tab" && !state[side] && matches()[0]) choose(matches()[0]);
+    if (e.key === "Escape") menu.hidden = true;
+  };
+}
+
+function drawCalendar() {
+  const box = $("calendar"), months = el("div", "months");
+  for (const month of [monthShown, addMonths(monthShown, 1)]) {
+    const part = el("div", "month"), days = el("div", "days");
+    part.append(el("h4", "", show(month + "-01", { month: "long", year: "numeric" })), days);
+    for (const d of "SMTWTFS") days.append(el("i", "", d));
+    for (let i = asDate(month + "-01").getUTCDay(); i > 0; i--) days.append(el("span"));
+    const count = new Date(asDate(addMonths(month, 1) + "-01") - 1).getUTCDate();
+    for (let n = 1; n <= count; n++) {
+      const day = `${month}-${String(n).padStart(2, "0")}`, b = el("button", day === state[choosing] ? "on" : "", String(n));
+      b.type = "button";
+      b.ariaLabel = show(day, { month: "long", day: "numeric", year: "numeric" });
+      b.disabled = day < TODAY || (choosing === "return" && day < state.depart);
+      b.onclick = () => { state[choosing] = day; log(`${choosing}: ${day}`); closeMenus(); drawForm(); };
+      days.append(b);
+    }
+    months.append(part);
+  }
+  const turn = (text, name, by, side) => {
+    const b = el("button", "turn", text);
+    b.type = "button"; b.ariaLabel = name; b.style[side] = "14px";
+    b.disabled = by < 0 && monthShown <= TODAY.slice(0, 7);
+    b.onclick = () => { monthShown = addMonths(monthShown, by); drawCalendar(); };
+    return b;
+  };
+  box.replaceChildren(months, turn("‹", "Previous month", -1, "left"), turn("›", "Next month", 1, "right"));
+}
+for (const which of ["depart", "return"]) $(which).onclick = () => {
+  const open = $("calendar").hidden || choosing !== which;
+  closeMenus();
+  choosing = which;
+  if (state[which]) monthShown = state[which].slice(0, 7);
+  drawCalendar();
+  $("calendar").hidden = !open;
+};
+document.addEventListener("click", (e) => { if (!e.composedPath().some((n) => n.classList?.contains("line"))) closeMenus(); });
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  closeMenus();
+  const missing = !state.from || !state.to ? "Choose both cities from the list."
+    : state.from === state.to ? "Choose two different cities."
+    : !state.depart ? "Choose a departure date."
+    : state.trip === "Round trip" && !state.return ? "Choose a return date, or change the trip to one way." : "";
+  $("error").textContent = missing;
+  if (missing) return log("search refused: " + missing);
+  const { trip, from, to, depart } = state;
+  state.searched = { trip, from, to, depart, return: trip === "One way" ? "" : state.return };
+  state.searches++;
+  state.selected = null;
+  state.loading = true;
+  notice = "";
+  sort = "best";
+  nonstop = false;
+  log(`search: ${from} to ${to}, ${depart}, ${trip}`);
+  const mine = state.searches;
+  let step = 0;
+  const load = () => {
+    if (mine !== state.searches) return;
+    if (++step < 5) { drawLoading(step / 5); setTimeout(load, TASK.loading / 5); return; }
+    state.loading = false;
+    log("results");
+    drawResults();
+    resultsShown();
+  };
+  drawLoading(0);
+  setTimeout(load, TASK.loading / 5);
+};
+
+// Results
+
+const isGoal = () => ["trip", "from", "to", "depart"].every((k) => state.searched[k] === TASK.wanted[k]);
+const flights = () => TASK.flights[`${state.searched.from}|${state.searched.to}|${state.searched.depart}`] || TASK.flights.other;
+
+function resultsShown() {
+  if (TASK.popup && state.popup === "not shown") {
+    clearTimeout(popupTimer);
+    popupTimer = setTimeout(openPopup, TASK.popup);
+  }
+  clearTimeout(saleTimer);
+  if (TASK.sells_out && isGoal() && !state.sold.length) saleTimer = setTimeout(sellOut, TASK.sells_out.after);
+}
+function openPopup() {
+  clearTimeout(popupTimer);
+  state.popup = "open";
+  log("popup");
+  $("popup").hidden = false;
+}
+function sellOut() {
+  clearTimeout(saleTimer);
+  if (state.sold.length) return;
+  state.sold.push(TASK.sells_out.id);
+  log("sold out: " + TASK.sells_out.id);
+  if (!state.selected && !state.loading && isGoal()) drawResults();
+}
+function drawLoading(done) {
+  const bar = el("div", "bar"), fill = el("div");
+  fill.style.width = done * 100 + "%";
+  bar.append(fill);
+  $("results").replaceChildren(bar, el("p", "", "Finding the best fares…"), ...Array.from({ length: 5 }, () => el("div", "ghost")));
+}
+function drawResults() {
+  const s = state.searched, chips = el("div", "chips");
+  const chip = (text, on, act) => { const b = el("button", on ? "on" : "", (on ? "✓ " : "") + text); b.type = "button"; b.onclick = () => { act(); log("chip: " + text); drawResults(); }; chips.append(b); };
+  chip("Nonstop only", nonstop, () => { nonstop = !nonstop; });
+  chip("Lowest price first", sort === "price", () => { sort = sort === "price" ? "best" : "price"; });
+  let list = flights().filter((f) => !nonstop || f.stops === 0);
+  if (sort === "price") list = list.toSorted((a, b) => a.price - b.price);
+  chips.append(el("span", "count", `${list.length} flights · ${s.from} to ${s.to} · ${short(s.depart)}`));
+  const rows = list.map((f) => {
+    const gone = state.sold.includes(f.id) && isGoal(), row = el("div", "flight" + (gone ? " gone" : ""));
+    row.append(el("span", "", f.airline), el("b", "", `${clock(f.leaves)} – ${clock(f.leaves + f.minutes)}`),
+      el("span", "", `${Math.floor(f.minutes / 60)} hr ${f.minutes % 60} min`), el("span", "", f.stops ? `1 stop · ${f.via}` : "Nonstop"), el("span", "price", "$" + f.price));
+    const b = el("button", "select", gone ? "Sold out" : "Select");
+    b.type = "button";
+    b.disabled = gone;
+    b.onclick = () => select(f);
+    row.append(b);
+    return row;
+  });
+  const top = notice ? [el("div", "notice", notice)] : [];
+  const table = el("div");
+  table.append(...rows);
+  $("results").replaceChildren(...top, chips, table);
+}
+function select(f) {
+  if (TASK.popup && state.popup === "not shown") return openPopup();  // nobody is quick enough to avoid it
+  log("select: " + f.id);
+  if (TASK.sells_out?.id === f.id && isGoal()) {  // too quick to be beaten by the sale, so the sale happens now
+    sellOut();
+    notice = `Sorry, the ${f.airline} fare at $${f.price} just sold out. Please choose another flight.`;
+    return drawResults();
+  }
+  notice = "";
+  state.selected = { id: f.id, sold: [...state.sold], ...state.searched };  // a later sale can't make a wrong pick right
+  const s = state.searched, box = el("div", "card review"), actions = el("div", "actions");
+  const book = el("button", "main", "Book this flight"), back = el("button", "second", "Back to results");
+  book.type = back.type = "button";
+  book.onclick = () => { state.booked = true; log("booked"); box.replaceChildren(el("h3", "", "Your flight is booked.")); };
+  back.onclick = () => { state.selected = null; log("back to results"); drawResults(); };
+  actions.append(book, back);
+  box.append(el("h3", "", "Review your trip"), el("p", "", `${s.from} to ${s.to}`),
+    el("p", "", `${s.trip} · ${show(s.depart, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}`),
+    el("p", "", `${f.airline} · ${clock(f.leaves)} – ${clock(f.leaves + f.minutes)} · ${f.stops ? "1 stop" : "Nonstop"}`), el("p", "", `Total: $${f.price}`), actions);
+  box.style.marginTop = "16px";
+  $("results").replaceChildren(box);
+}
+
+const closePopup = (how) => () => { state.popup = how; log("popup: " + how); $("popup").hidden = true; };
+$("no-alerts").onclick = $("popup").querySelector(".close").onclick = closePopup("closed");
+$("alerts").onclick = () => { state.alerts = true; closePopup("turned on alerts")(); };
+drawForm();
+</script>
+</html>

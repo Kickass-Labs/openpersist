@@ -1,0 +1,242 @@
+"""`openpersist up`, with a made-up llama.cpp in place of the real one."""
+
+import hashlib
+import io
+import sys
+import tarfile
+import textwrap
+import zipfile
+
+import httpx
+import pytest
+
+import openpersist
+from openpersist import main
+from openpersist.server import local
+from openpersist.server.local import Computer, Problem
+
+ASSETS = [
+    f"llama-{local.BUILD}-bin-macos-arm64.tar.gz",
+    f"llama-{local.BUILD}-bin-ubuntu-vulkan-x64.tar.gz",
+    f"llama-{local.BUILD}-bin-win-cpu-x64.zip",
+    f"llama-{local.BUILD}-bin-win-vulkan-x64.zip",
+    f"llama-{local.BUILD}-bin-win-cuda-12.4-x64.zip",
+    f"llama-{local.BUILD}-bin-win-cuda-13.5-x64.zip",
+    f"llama-{local.BUILD}-bin-win-cuda-13.5-arm64.zip",
+    "cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "cudart-llama-bin-win-cuda-13.5-x64.zip",
+]
+
+
+def packed(name: str) -> bytes:
+    """An archive as llama.cpp publishes it: programs at the top on Windows, in a folder elsewhere."""
+    out = io.BytesIO()
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("cudart64.dll" if name.startswith("cudart") else "llama-server.exe", name)
+    else:
+        with tarfile.open(fileobj=out, mode="w:gz") as t:
+            info = tarfile.TarInfo(f"llama-{local.BUILD}/llama-server")
+            info.size, info.mode = len(name), 0o755
+            t.addfile(info, io.BytesIO(name.encode()))
+    return out.getvalue()
+
+
+@pytest.fixture
+def release(monkeypatch):
+    """GitHub, with one release. Returns the names of the files that were downloaded, and what each contains."""
+    files, taken = {name: packed(name) for name in ASSETS}, []
+
+    def answer(request):
+        name = request.url.path.rsplit("/", 1)[1]
+        if name == local.BUILD:
+            assets = [
+                {
+                    "name": n,
+                    "size": len(data),
+                    "digest": f"sha256:{hashlib.sha256(packed(n)).hexdigest()}",
+                    "browser_download_url": f"https://github.example/{n}",
+                }
+                for n, data in files.items()
+            ]
+            return httpx.Response(200, json={"assets": assets})
+        taken.append(name)
+        return httpx.Response(200, content=files[name])
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        local.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
+    )
+    return files, taken
+
+
+@pytest.mark.parametrize(
+    ("computer", "names"),
+    [
+        (Computer("Windows", False, "RTX 4080", 16, (13, 5)), ["cuda-13.5-x64", "cuda-13.5-x64"]),
+        (Computer("Windows", False, "RTX 4080", 16, (12, 8)), ["cuda-12.4-x64", "cuda-12.4-x64"]),
+        (Computer("Windows", False, "GTX 970", 4, (11, 0)), ["win-vulkan-x64"]),
+        (Computer("Windows", False), ["win-vulkan-x64"]),
+        (Computer("Darwin", True, "Apple M2 Pro", 16), ["macos-arm64"]),
+        (Computer("Linux", False), ["ubuntu-vulkan-x64"]),
+    ],
+)
+def test_each_computer_gets_its_own_program_once(release, tmp_path, computer, names):
+    _, taken = release
+    program = local.llama_server(computer, tmp_path)
+    assert program.is_file()
+    assert len(taken) == len(names)
+    assert all(name in file for name, file in zip(names, taken, strict=True))
+    assert local.llama_server(computer, tmp_path) == program
+    assert len(taken) == len(names)
+
+
+def test_a_damaged_download_is_refused_and_not_kept(release, tmp_path):
+    files, _ = release
+    name = ASSETS[3]
+    whole, files[name] = files[name], b"half of it"
+    with pytest.raises(Problem, match="did not arrive"):
+        local.llama_server(Computer("Windows", False), tmp_path)
+    files[name] = whole
+    assert local.llama_server(Computer("Windows", False), tmp_path).is_file()
+
+
+@pytest.mark.parametrize(
+    ("computer", "model"),
+    [
+        (Computer("Windows", False, "RTX 4080", 15.99), "gemma-4-12b"),
+        (Computer("Windows", False, "RTX 4060", 8), "gemma-4-e4b"),
+        (Computer("Windows", False), "gemma-4-e2b"),
+        (Computer("Darwin", True, "Apple M2 Pro", 16), "gemma-4-e4b"),
+        (Computer("Darwin", True, "Apple M4 Max", 64), "gemma-4-12b"),
+    ],
+)
+def test_the_model_suits_the_computer(computer, model):
+    assert computer.model() == model
+
+
+def test_what_nvidia_says_is_understood(monkeypatch):
+    said = {
+        True: "NVIDIA GeForce RTX 4080, 16376, 13540",
+        False: "| Driver Version: 591.1    CUDA UMD Version: 13.3 |",
+    }
+    monkeypatch.setattr(local.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(local.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(local, "_output", lambda *command: said[len(command) > 1])
+    computer = local.this_computer()
+    assert (computer.gpu, round(computer.memory), computer.cuda) == ("NVIDIA GeForce RTX 4080", 16, (13, 3))
+    assert round(computer.free) == 13
+
+
+@pytest.mark.parametrize(("free", "fast"), [(13.2, True), (9, False), (0, False)])
+def test_the_fast_way_is_only_taken_with_room_for_it(free, fast):
+    command = local.command("llama-server", local.MODELS["gemma-4-12b"], 1, free)
+    assert ("--swa-full" in command) == fast
+    assert command[command.index("--parallel") + 1] == "2"
+
+
+LLAMA = """
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Model(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"modalities": {"vision": True, "audio": "--mmproj" in sys.argv}}).encode())
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "stop now" in json.dumps(body["messages"][-1]) and not os.path.exists("stopped"):
+            open("stopped", "w").close()
+            os._exit(1)
+        self.send_response(200)
+        self.end_headers()
+        event = {"choices": [{"delta": {"content": "Hello."}}]}
+        self.wfile.write(f"data: {json.dumps(event)}\\n\\ndata: [DONE]\\n\\n".encode())
+
+HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Model).serve_forever()
+"""
+
+
+@pytest.fixture
+def program(tmp_path, monkeypatch):
+    """Stands in for llama-server. Python runs it, because Windows can't run a script by itself."""
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "llama.py"
+    script.write_text(textwrap.dedent(LLAMA), encoding="utf-8")
+    real = local.command
+    monkeypatch.setattr(local, "command", lambda *a: [sys.executable, str(script), *real(*a)[1:]])
+    return "llama-server"
+
+
+async def test_a_session_works_and_is_still_there_next_time(program, tmp_path):
+    port = local._free_port()
+    server = f"ws://127.0.0.1:{port}"
+    async with (
+        local.running("gemma-4-e2b", port, tmp_path, program, []),
+        openpersist.connect("gemma-4-e2b", server=server) as live,
+    ):
+        assert await live.ask("Hi") == "Hello."
+        session = live.id
+    async with (
+        local.running("gemma-4-e2b", port, tmp_path, program, []),
+        openpersist.connect("gemma-4-e2b", server=server, session=session) as live,
+    ):
+        assert await live.ask("Still there?") == "Hello."
+
+
+async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):
+    file, port = tmp_path / "My-Model-Q4.gguf", local._free_port()
+    file.touch()
+    with pytest.raises(Problem, match="needs its mmproj file"):
+        async with local.running(str(file), port, tmp_path, program, []):
+            pass
+    (tmp_path / "mmproj-F16.gguf").touch()
+    async with local.running(str(file), port, tmp_path, program, []):
+        async with httpx.AsyncClient() as http:
+            [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
+        assert listed["id"] == "My-Model-Q4"
+        assert "audio" in listed["input_modalities"]
+        async with openpersist.connect("My-Model-Q4", server=f"ws://127.0.0.1:{port}") as live:
+            assert await live.ask("Hi") == "Hello."
+
+
+def test_a_model_that_is_nowhere_is_refused(tmp_path):
+    with pytest.raises(Problem, match="gemma-4-12b"):
+        local.find(str(tmp_path / "missing.gguf"))
+
+
+def test_a_model_is_known_to_be_here_once_it_was_downloaded(tmp_path):
+    model = local.MODELS["gemma-4-e2b"]
+    place = tmp_path / "models--unsloth--gemma-4-E2B-it-GGUF/snapshots/0314792d"
+    place.mkdir(parents=True)
+    (place / "mmproj-BF16.gguf").touch()
+    assert not local._is_here(model, tmp_path)
+    (place / "gemma-4-E2B-it-UD-Q4_K_XL.gguf").touch()
+    assert local._is_here(model, tmp_path)
+
+
+async def test_a_model_that_stops_is_started_again_and_the_answer_still_comes(program, tmp_path):
+    port = local._free_port()
+    async with (
+        local.running("gemma-4-e2b", port, tmp_path, program, []),
+        openpersist.connect("gemma-4-e2b", server=f"ws://127.0.0.1:{port}") as live,
+    ):
+        assert await live.ask("stop now") == "Hello."
+    assert (tmp_path / "stopped").exists()
+
+
+async def test_a_model_that_cannot_start_says_why(monkeypatch, tmp_path):
+    code = "import sys; print('not enough memory'); sys.exit(1)"
+    monkeypatch.setattr(local, "command", lambda *a: [sys.executable, "-c", code])
+    with pytest.raises(Problem, match="not enough memory"):
+        async with local.running("gemma-4-e2b", local._free_port(), tmp_path, "", []):
+            pass
+
+
+@pytest.mark.parametrize("typed", [[], ["--help"]])
+def test_the_bare_command_says_how_to_start(typed, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["openpersist", *typed])
+    main.main()
+    assert "openpersist up" in capsys.readouterr().out

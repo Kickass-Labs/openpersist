@@ -1,0 +1,71 @@
+# Checks with a real model
+
+These need the running server and the `dev` packages: `pip install -e '.[server,dev]'`.
+
+## Check recovery and load
+
+Both need nothing else using the GPU. The first kills the session service 20 times while a browser session works. The second needs `MAX_SESSIONS=8` in `.env`.
+
+```
+python evals/crash.py ws://127.0.0.1:8080
+python evals/load.py ws://127.0.0.1:8080
+```
+
+## Check what trimming costs
+
+This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. It needs the `dev` packages from above. Set `CONTEXT_TOKENS=32768` and `IMAGES_PER_PROMPT=48` in `.env` first.
+
+```
+docker compose up --wait
+docker compose run --rm -d -e MAX_FRAMES=48 -e KEEP_FRAMES=47 -p 127.0.0.1:8081:8080 sessions
+python evals/trimming.py trimmed=ws://127.0.0.1:8080 full=ws://127.0.0.1:8081
+```
+
+## Check how it copes with a complex page
+
+This plays `evals/flights.html`, a practice flight site, because the real ones change every day and two runs could not be compared. The model fills in a form, reads a list of fares and stops on the page to review the right one. It has three levels: `plain`, `changing` (a pop-up opens and the best fare sells out) and `corrected` (the person changes the city or date partway through).
+
+```
+python evals/flights.py --record videos
+```
+
+Each of the 4 variations of a level is played 3 times live and 3 times frozen, where the page's clock stops while the model thinks. With fewer tries there is no verdict, because one run says little.
+
+| Result | What it points at |
+| --- | --- |
+| Fails live and frozen | The model's judgement |
+| Passes frozen, fails live | Speed, or choosing the wrong moment |
+| Passes both | A harder test is needed |
+
+A run passes on what the page shows at the end, not on what the model says, and any press on Book fails it. The output also says how far each run got, out of 6 steps. Live runs take at most 72 minutes with nothing else using the GPU, and frozen runs usually less. For a quick look, add `--levels plain --tries 1 --frozen-tries 1`. To check that a task is fair, play it yourself with `--by-hand changing --variations 2`.
+
+`counting.py` checks a running service: a model counts through a function while you restart the service, and no number may be missing or doubled.
+
+```
+python evals/counting.py ws://127.0.0.1:8080 --model qwen3.5-9b --restart "docker compose restart sessions" --times 3
+```
+
+`pipes.py` needs no GPU and no real model. It runs a long session through the real service while the network, the service and the model server fail in turn, and says what was lost or repeated, how soon the session went on, and what delay the pipes add. Run it after every change to the service or the Python client.
+
+```
+python evals/pipes.py --minutes 10
+python evals/pipes.py --minutes 1 --every 0 --bandwidth 0.12 --delay 0.1      # a slow line, without faults
+```
+
+## Check speed
+
+This measures one session on a server that already runs, such as `openpersist up`: how soon a function call begins and is whole, and how soon the answer to speech is. Nothing else should use the computer meanwhile.
+
+```
+python evals/speed.py gemma-4-12b --speech evals/speech/status.wav
+```
+
+## Check speech
+
+The recordings in `evals/speech` were made with espeak-ng's `en-us` voice. `python evals/hearing.py` needs no model. It plays recordings with noise under them and counts how often the service notices exactly when someone starts and stops.
+
+This sends a new screen with a spoken request every few seconds, for several sessions at once. It needs a model that hears.
+
+```
+python evals/talking.py ws://127.0.0.1:8080 --model gemma-4-12b --sessions 1,2,4,8
+```

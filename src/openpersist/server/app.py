@@ -1,0 +1,323 @@
+"""The session service: one WebSocket per live session, at /v1/realtime?model=NAME.
+
+Adding `&session=ID` picks a saved session up again after a crash or a dropped connection. `&app=browser` opens
+the ready-made session that controls a browser window. `GET /v1/models` lists the models.
+
+A hosted service is built around this one. It brings its own `Door`, its own `Store` and more kinds of model servers.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import signal
+import time
+from collections import Counter
+from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urlsplit
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from openpersist.server import models
+from openpersist.server.conversation import Conversation
+from openpersist.server.door import Door, Guest
+from openpersist.server.engine import Usage
+from openpersist.server.metrics import metrics
+from openpersist.server.session import MAX_IMAGE_CHARS, Session
+from openpersist.server.store import FileStore, Store, TakenOver
+
+log = logging.getLogger(__name__)
+
+COUNT_EVERY = 15  # seconds between telling the door what a guest used and asking if they may go on
+FULL = "all sessions are in use; try again later"
+GUEST_FULL = "you have reached your limit of sessions at once"
+OFF = (None, "", "0", "false")  # an environment variable that is not used
+
+PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web pages offer when they connect
+
+# Reasons to close that a client should not answer by connecting again.
+TAKEN_OVER, NOT_ALLOWED = 4001, 4003
+
+# What a session is for: whatever tools the developer brings, or controlling a browser.
+APPS = {"": Conversation, "browser": Session}
+
+
+@dataclass
+class Asked:
+    """What a connection asked for, once checked."""
+
+    guest: Guest
+    engine: models.ModelServer
+    app: str
+    session_id: str  # empty for a new session
+
+
+@dataclass(eq=False)
+class Open:
+    guest: str
+    model: str
+    task: asyncio.Task | None = None
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+class Service:
+    def __init__(
+        self,
+        engines: list[models.ModelServer],
+        store: Store,
+        door: Door | None = None,
+        max_sessions: int = 4,
+        max_frames: int = 6,
+        keep_frames: int = 2,
+        origins: Collection[str] = (),
+    ):
+        self.engines = {engine.model: engine for engine in engines}
+        self.store, self.door = store, door or Door()
+        self.origins = origins  # web pages that may connect without a key made for them
+        self.max_sessions, self.max_frames, self.keep_frames = max_sessions, max_frames, keep_frames
+        self._open: dict[object, Open] = {}  # by session id, or by connection until a new session has an id
+
+    async def check(self, connection, request):
+        answer = await self._check(connection, request)
+        if answer is not None and answer.status_code >= 400:
+            metrics.add("openpersist_refused_total", status=str(answer.status_code))
+        return answer
+
+    async def _check(self, connection, request):
+        """Refuses a request before it becomes a session, with a plain HTTP answer."""
+        url = urlsplit(request.path)
+        if url.path == "/health":
+            return connection.respond(200, "ok\n")
+        paths = {"/v1/realtime": "GET", "/v1/models": "GET", **self.door.paths}
+        if url.path not in paths:
+            return connection.respond(404, "not found\n")
+        if request.method != paths[url.path]:
+            return connection.respond(405, f"use {paths[url.path]}\n")
+        query = {name: values[0] for name, values in parse_qs(url.query).items()}
+
+        guest = await self.door.who(_key(request))
+        if guest is None:
+            return connection.respond(401, "a working key is needed\n")
+        # Browsers always send an Origin. Without this, any web page could open a session on this machine.
+        origin = request.headers.get("Origin")
+        if origin and origin not in self.origins and not guest.any_page:
+            return connection.respond(403, "this web page may not connect; docs/web.md says how it can\n")
+        if url.path in self.door.paths:
+            status, answer = await self.door.answer(url.path, query, guest)
+            return (
+                connection.respond(status, answer) if isinstance(answer, str) else _json(connection, answer)
+            )
+        if url.path == "/v1/models":
+            return _json(connection, self._models())
+        if guest.stop:
+            return connection.respond(403, f"{guest.stop}\n")
+
+        model, app, session_id = (query.get(name, "") for name in ("model", "app", "session"))
+        if model not in self.engines:
+            return connection.respond(404, f"unknown model; this server has {', '.join(self.engines)}\n")
+        if app not in APPS:
+            return connection.respond(404, "unknown app; leave it out, or use browser\n")
+        if app and not self.engines[model].keeps_to_patterns:
+            return connection.respond(404, f"{model} can't run the browser agent\n")
+        asked = Asked(guest, self.engines[model], app, session_id)
+        if session_id:
+            saved = await self.store.find(session_id, guest.name)
+            if saved is None:
+                return connection.respond(404, "unknown session\n")
+            saved_model, asked.app = saved
+            if saved_model != model:
+                return connection.respond(409, f"this session belongs to the model {saved_model}\n")
+        if full := self._full(asked):
+            return connection.respond(503 if full == FULL else 429, f"{full}\n")
+        connection.asked = asked
+
+    def _models(self) -> dict:
+        data = []
+        for engine in self.engines.values():
+            takes = ["text", "image"] + ["audio"] * bool(engine.hears or engine.ears)
+            servers = [engine] + [engine.ears] * bool(engine.ears)
+            data.append(
+                {
+                    "id": engine.model,
+                    "object": "model",
+                    "input_modalities": takes,
+                    "tools": engine.calls_tools,
+                    "sent_to": sorted({server.company for server in servers} - {""}),
+                }
+            )
+        return {"object": "list", "data": data}
+
+    def _full(self, asked: Asked) -> str | None:
+        others = [o for id, o in self._open.items() if id != asked.session_id]
+        if len(others) >= self.max_sessions:
+            return FULL
+        most = asked.engine.max_sessions
+        if most is not None and sum(o.model == asked.engine.model for o in others) >= most:
+            return FULL
+        most = asked.guest.max_sessions
+        if most is not None and sum(o.guest == asked.guest.name for o in others) >= most:
+            return GUEST_FULL
+
+    async def handle(self, socket) -> None:
+        asked: Asked = socket.asked
+        # The old connection of a session often still looks alive when its client comes back.
+        while old := self._open.get(asked.session_id):
+            if old.task:
+                old.task.cancel()
+            await old.ended.wait()
+        if full := self._full(asked):  # several connections can pass check() at the same moment
+            await socket.close(1013, full)
+            return
+        slot, place = asked.session_id or socket, Open(asked.guest.name, asked.engine.model)
+        self._open[slot] = place
+        try:
+            if asked.session_id:
+                saved = await self.store.take(asked.session_id)
+            else:
+                saved = await self.store.create(asked.engine.model, asked.guest.name, asked.app)
+                del self._open[slot]
+                slot = saved.id
+                self._open[slot] = place
+            session = APPS[asked.app](
+                socket, asked.engine, saved, asked.guest.name, self.max_frames, self.keep_frames
+            )
+            place.task = asyncio.create_task(session.run())
+            metrics.add("openpersist_connections_total", kind="again" if asked.session_id else "new")
+            code, reason = await self._run(session, place.task, asked)
+        except ConnectionClosed:
+            return
+        except TakenOver:
+            code, reason = TAKEN_OVER, "the session was opened on another connection"
+        except Exception:
+            log.exception("session failed")
+            code, reason = 1011, "session failed"
+        finally:
+            del self._open[slot]
+            place.ended.set()
+        await socket.close(code, reason)
+
+    async def _run(self, session, task: asyncio.Task, asked: Asked) -> tuple[int, str]:
+        """Waits for the session to end while counting its time. Returns why it should be closed."""
+        counted = time.monotonic()
+
+        async def count() -> None:
+            nonlocal counted
+            now, used = time.monotonic(), session.used
+            seconds, counted, session.used = now - counted, now, Usage()
+            await self.door.used(asked.guest, seconds, used)
+
+        try:
+            while not (await asyncio.wait({task}, timeout=COUNT_EVERY if self.door.watches else None))[0]:
+                await count()
+                guest = await self.door.still(asked.guest)
+                if guest is None:
+                    return NOT_ALLOWED, "your key was revoked"
+                if guest.stop:
+                    return NOT_ALLOWED, guest.stop
+            if task.cancelled():
+                raise TakenOver
+            task.result()
+            return 1000, ""
+        finally:
+            task.cancel()
+            await asyncio.wait({task})
+            if self.door.watches:
+                await count()
+
+    def sessions(self) -> dict[str, int]:
+        """How many are open now, on each model."""
+        count = Counter(place.model for place in self._open.values())
+        return {name: count[name] for name in self.engines}
+
+    def serve(self, host: str, port: int):
+        return serve(
+            self.handle,
+            host,
+            port,
+            process_request=self.check,
+            select_subprotocol=lambda _, offered: PROTOCOL if PROTOCOL in offered else None,
+            max_size=MAX_IMAGE_CHARS + 10_000,
+            ping_interval=5,
+            ping_timeout=10,  # frees the place of a client that vanished without a word
+        )
+
+
+def _key(request) -> str:
+    """Web pages can't set headers on a WebSocket, so they offer their key as a protocol, as OpenAI does it."""
+    scheme, _, key = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        return key
+    offered = [
+        p.strip() for line in request.headers.get_all("Sec-WebSocket-Protocol") for p in line.split(",")
+    ]
+    return next((p.removeprefix(KEY_PROTOCOL) for p in offered if p.startswith(KEY_PROTOCOL)), "")
+
+
+def _json(connection, data: dict):
+    answer = connection.respond(200, json.dumps(data))
+    del answer.headers["Content-Type"]
+    answer.headers["Content-Type"] = "application/json"
+    return answer
+
+
+@asynccontextmanager
+async def running(
+    engines: list[models.ModelServer], store: Store, door: Door | None = None
+) -> AsyncIterator[Service]:
+    """The service, with its settings from the environment."""
+    env = os.environ
+    service = Service(
+        engines,
+        store,
+        door,
+        max_sessions=int(env.get("MAX_SESSIONS", 4)),
+        max_frames=int(env.get("MAX_FRAMES", 6)),
+        keep_frames=int(env.get("KEEP_FRAMES", 2)),
+        origins=env.get("ORIGINS", "").split(),
+    )
+    await store.open()
+    try:
+        await service.door.open()
+        async with service.serve(env.get("HOST", "127.0.0.1"), int(env.get("PORT", 8080))):
+            yield service
+    finally:
+        for engine in engines:
+            await engine.close()
+            if engine.ears:
+                await engine.ears.close()
+        await store.close()
+
+
+async def until_stopped() -> None:
+    stop = asyncio.Event()
+    with suppress(NotImplementedError):  # Windows
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+    log.info("ready")
+    await stop.wait()
+
+
+def log_plainly() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs every request
+
+
+async def run() -> None:
+    # Started like this by mistake, a service meant for customers would let everyone in and forget their sessions.
+    if hosted := [name for name in ("REQUIRE_KEYS", "DATABASE_URL") if os.environ.get(name) not in OFF]:
+        raise SystemExit(
+            f"{' and '.join(hosted)} can't be used here: this service has no keys and no Postgres."
+        )
+    async with running(models.load(), FileStore(os.environ.get("SESSIONS_FILE", "sessions.db"))):
+        await until_stopped()
+
+
+def main() -> None:
+    log_plainly()
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()
