@@ -498,7 +498,7 @@ class LiveSession:
     async def _show(self, socket, must: bool = False) -> dict:
         """Returns what the server has to know to wait for this picture, or that there is nothing to wait for."""
         async with self._showing:
-            taken = time.monotonic()
+            taken = time.perf_counter()
             try:
                 picture = await run(self._picture)
                 if self.transport == "webrtc":

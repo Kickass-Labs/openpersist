@@ -339,7 +339,7 @@ def shown(prompt):
     return [message for message in prompt if isinstance(message["content"], list)]
 
 
-@pytest.mark.parametrize("why", ["not installed", "no way through"])
+@pytest.mark.parametrize("why", ["not installed", "no way through", "not in this browser"])
 async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monkeypatch):
     engine = Talker(["Hello."])
     if why == "not installed":
@@ -354,6 +354,8 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
                   };
                 }"""
             )
+        elif why == "not in this browser":
+            await page.evaluate("delete window.RTCPeerConnection")
         await page.evaluate(CONNECT, options(url, transport="webrtc"))
         assert await page.evaluate("live.transport") == "websocket"
         assert await page.evaluate("live.ask('Hi')") == "Hello."

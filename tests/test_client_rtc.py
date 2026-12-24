@@ -4,9 +4,12 @@ import asyncio
 import base64
 import io
 import os
+import socket
 import wave
+from asyncio import selector_events
 
 import pytest
+from aioice import ice
 from PIL import Image
 from service import serving
 from test_client import place
@@ -145,6 +148,31 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
     async with serving(engine, store=store, app="") as url, call(url) as live:
         assert await live.ask("Hi") == "Hello."
         assert live.transport == "websocket"
+
+
+async def test_it_connects_over_ipv6_on_windows(store, monkeypatch):
+    if not has_ipv6():
+        pytest.skip("this machine has no IPv6")
+    send = selector_events._SelectorDatagramTransport.sendto
+
+    def send_as_windows_does(self, data, addr=None):
+        assert addr is None or len(addr) == 4, "WinError 10022"
+        send(self, data, addr)
+
+    monkeypatch.setattr(selector_events._SelectorDatagramTransport, "sendto", send_as_windows_does)
+    monkeypatch.setattr(ice, "get_host_addresses", lambda **_: ["::1"])
+    async with serving(Talker(["Hi."]), store=store, app="") as url, call(url) as live:
+        assert await live.ask("Hello") == "Hi."
+        assert live.transport == "webrtc"
+
+
+def has_ipv6() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
 
 
 async def test_a_refusal_says_why(store):

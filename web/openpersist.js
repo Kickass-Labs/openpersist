@@ -581,6 +581,7 @@ function dial(server, query, key, take, end) {
 
 /** The same over WebRTC, in the way of OpenAI's API. `show` and `hear` take a track, or null for none. */
 function call(server, query, key, take, end, fail) {
+  if (!globalThis.RTCPeerConnection) throw new NoCall("this browser has no WebRTC");
   const peer = new RTCPeerConnection();
   const channel = peer.createDataChannel("oai-events", { protocol: "openpersist" });
   // Both are there from the start, so that nothing needs to be agreed again once there is something to send.

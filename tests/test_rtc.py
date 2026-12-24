@@ -44,7 +44,7 @@ def post(url, body, method="POST", **headers):
 
 class Client:
     def __init__(self, channel):
-        self.channel, self.inbox = channel, asyncio.Queue()
+        self.channel, self.inbox, self.passed = channel, asyncio.Queue(), set()
         channel.on("message", lambda text: self.inbox.put_nowait(json.loads(text)))
 
     def send(self, type, **fields):
@@ -53,6 +53,7 @@ class Client:
     async def until(self, type):
         while True:
             event = await asyncio.wait_for(self.inbox.get(), 30)
+            self.passed.add(event["type"])
             if event["type"] == type:
                 return event
 
@@ -311,7 +312,8 @@ async def test_a_client_can_name_the_first_frame_that_counts(store, monkeypatch)
     async with serving(engine, store=store, app="") as url, calling(url, wall) as client:
         await client.until("session.created")
         client.send("session.update", session={"tools": [TOOL]})
-        await client.until("input_image_buffer.video_started")
+        if "input_image_buffer.video_started" not in client.passed:  # it may come before the session
+            await client.until("input_image_buffer.video_started")
         await asyncio.sleep(2.5)  # for a report that says what time it is in the video
         for its_clock_is_right in (False, True):
             client.send("conversation.item.create", item=HI)

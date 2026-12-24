@@ -23,6 +23,7 @@ from websockets.exceptions import ConnectionClosed, ConnectionClosedError, Inval
 from websockets.frames import Close
 from websockets.http11 import Response
 
+from openpersist.ipv6 import name_in_full
 from openpersist.pictures import read, smaller, spots
 
 TO_CONNECT = 6  # seconds until a WebSocket is used instead
@@ -106,10 +107,11 @@ class Line:
             raise NoCall("WebRTC could not connect") from None
         if self._why:
             raise NoCall("WebRTC could not connect")
-        self._began = time.monotonic()
+        self._began = time.perf_counter()
 
     async def _offer(self) -> str:
         await self._peer.setLocalDescription(await self._peer.createOffer())
+        name_in_full(self._peer)
         return self._peer.localDescription.sdp
 
     async def _set_answer(self, sdp: str) -> None:
@@ -138,7 +140,8 @@ class Line:
         await self._pass(text, event)
 
     async def film(self, picture: bytes, taken: float) -> None:
-        """The next frame of what is watched. `taken` is when it was, on the clock of `time.monotonic`."""
+        """The next frame of what is watched. `taken` is when it was, by `time.perf_counter`: on Windows,
+        `time.monotonic` moves in steps of 16 ms before Python 3.13, and a change could then fall into the same step."""
         self._check()
         await self._film.add(picture, taken)
 
@@ -151,7 +154,7 @@ class Line:
     @property
     def lacks_a_picture(self) -> bool:
         """Whether to send one until the server sees the video. At first, it would only be in the way of that."""
-        return self._arrived.is_set() and time.monotonic() - self._began > VIDEO_FIRST
+        return self._arrived.is_set() and time.perf_counter() - self._began > VIDEO_FIRST
 
     async def ping(self):
         """What it returns can be awaited. Unlike pictures over a WebSocket, video needs no waiting."""
@@ -267,7 +270,7 @@ class _Sound(MediaStreamTrack):
             if self.readyState != "live":
                 raise MediaStreamError
         behind = len(self._waiting) > 10 * self._size
-        now = time.monotonic()
+        now = time.perf_counter()
         self._next = max(self._next, now) + SOUND / (HURRY if behind else 1)
         await asyncio.sleep(self._next - now)
         frame = av.AudioFrame(format="s16", layout="mono", samples=self._size // 2)
@@ -296,7 +299,7 @@ class _Film(MediaStreamTrack):
         self._changed_at, self._added_at = 0.0, 0.0
 
     def changes(self) -> None:
-        self._changed_at = time.monotonic()
+        self._changed_at = time.perf_counter()
 
     async def add(self, picture: bytes, taken: float) -> None:
         if picture != self._picture:
@@ -348,7 +351,7 @@ class _Pacer:
         if self.ahead is None and packet[8:12] == self._ssrc and self._encoder.at is not None:
             self.ahead = int.from_bytes(packet[4:8]) - self._encoder.at
         if len(packet) > SMALL:
-            now = time.monotonic()
+            now = time.perf_counter()
             self._next = max(self._next, now - BURST) + len(packet) * 8 / (
                 max(LEAST_PACE, PACE * self._encoder.bits)
             )
@@ -366,7 +369,7 @@ class _Encoder(vpx.Vp8Encoder):
     at: int | None = None  # the time of the newest frame
 
     def encode(self, frame, *, config, force_keyframe: bool = False) -> tuple[list[bytes], int]:
-        now = time.monotonic()
+        now = time.perf_counter()
         size = (self.codec.width, self.codec.height) if self.codec else None
         whole = size != (frame.width, frame.height) or self._is_another(frame)
         if force_keyframe and now >= self._not_before:
@@ -393,7 +396,7 @@ class _Encoder(vpx.Vp8Encoder):
             return False
         before, self._last, self._spots = self._spots, frame, spots(frame)
         new = sum(abs(a - b) > 4 for a, b in zip(before, self._spots, strict=False))
-        stood, self._moved_at = time.monotonic() - self._moved_at > STOOD, time.monotonic()
+        stood, self._moved_at = time.perf_counter() - self._moved_at > STOOD, time.perf_counter()
         return stood and new > ANOTHER * len(self._spots)
 
     def _begin(self, frame: av.VideoFrame) -> None:

@@ -24,6 +24,7 @@ from aiortc.rate import BandwidthUsage
 from aiortc.rtp import RtcpSrPacket
 from websockets.exceptions import ConnectionClosedError
 
+from openpersist.ipv6 import name_in_full
 from openpersist.pictures import jpeg, spots
 from openpersist.server.udp import Port
 
@@ -157,6 +158,7 @@ class Call:
                 self._share(transceiver.sender.transport)
             self._share(self._peer.sctp.transport)
         await self._peer.setLocalDescription(await self._peer.createAnswer())
+        name_in_full(self._peer)
         answer = _tuned(self._peer.localDescription.sdp)
         return _also_at(await _addresses(host), self._port.number, answer) if self._port and host else answer
 
