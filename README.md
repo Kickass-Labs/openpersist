@@ -13,7 +13,7 @@ It is early. The connection may still change, and there is no speech out yet.
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the right Python by itself. The same two lines work on Windows, a Mac and Linux:
 
 ```
-uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip
+uv tool install openpersist
 openpersist up
 ```
 

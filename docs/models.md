@@ -168,7 +168,7 @@ A small speech model can do that part for any other model. It runs inside the se
 On your own computer, install it with one more package and add one option. It downloads the speech model once, 100 MB:
 
 ```
-uv tool install "openpersist[words] @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"
+uv tool install "openpersist[words]"
 openpersist up --words
 ```
 

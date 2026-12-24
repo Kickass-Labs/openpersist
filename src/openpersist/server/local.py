@@ -23,14 +23,13 @@ import tarfile
 import tempfile
 import time
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
-from openpersist.client.tools import SOURCE
 from openpersist.server import platforms
 from openpersist.server.app import Service
 from openpersist.server.door import door
@@ -548,9 +547,7 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
 
 def _words(home: Path) -> Words:
     if not importlib.util.find_spec("sherpa_onnx"):  # said before the download
-        raise Problem(
-            f'--words needs one more package. Install it with: uv tool install "openpersist[words] @ {SOURCE}"'
-        )
+        raise Problem('--words needs one more package. Install it with: uv tool install "openpersist[words]"')
     return Words("", SPEECH, folder=str(speech_model(home)))
 
 
@@ -656,6 +653,18 @@ def models(arguments: list[str]) -> None:
     asyncio.run(list_models(p.parse_args(arguments).folder))
 
 
+async def _until_stopped(work: Coroutine) -> None:
+    """A closed terminal window and a plain `kill` stop it as Ctrl+C does. Otherwise the model would stay in memory."""
+    for name in ("SIGTERM", "SIGHUP"):
+        kind = getattr(signal, name, None)  # Windows has no SIGHUP
+        if (
+            kind and signal.getsignal(kind) is not signal.SIG_IGN
+        ):  # as `nohup` has it, to go on without a window
+            with suppress(NotImplementedError):  # Windows
+                asyncio.get_running_loop().add_signal_handler(kind, asyncio.current_task().cancel)
+    await work
+
+
 def main(arguments: list[str]) -> None:
     p = argparse.ArgumentParser(
         prog="openpersist up", description="Run openpersist and a model on this computer."
@@ -695,13 +704,9 @@ def main(arguments: list[str]) -> None:
         door(os.environ.get("SERVER_KEY", ""))  # a key that is no good is said before a long download
     except ValueError as e:
         p.error(str(e))
-    # A closed terminal window and a plain `kill` stop it as Ctrl+C does. Otherwise the model would stay in memory.
-    for name in ("SIGTERM", "SIGHUP"):
-        if hasattr(signal, name):  # Windows has no SIGHUP
-            signal.signal(getattr(signal, name), lambda *_: signal.raise_signal(signal.SIGINT))
     try:
-        asyncio.run(up(a))
-    except KeyboardInterrupt:
+        asyncio.run(_until_stopped(up(a)))
+    except (KeyboardInterrupt, asyncio.CancelledError):
         print("Stopped.")
     except Problem as e:
         sys.exit(str(e))

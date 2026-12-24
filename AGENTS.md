@@ -34,5 +34,5 @@ ruff check . && ruff format --check .
 - Add a test that fails without your change.
 - If a change alters what someone sees or types, change its page in `docs/` too, and `skills/openpersist/SKILL.md` if it says so there.
 - A new page in `docs/` has to be listed in `docs/README.md`.
-- openpersist is not on PyPI. Never write its bare name in an install command: use the address in `SOURCE`, in `client/tools.py`.
+- A new version goes to PyPI when its tag is pushed in the public repository: `v0.1.0` for version 0.1.0 in `pyproject.toml`.
 - Keys never go into code, logs or commits.

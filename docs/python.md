@@ -3,7 +3,7 @@
 The client connects your Python program to a model. It stays connected, calls your functions and reports their results.
 
 ```
-pip install https://github.com/Kickass-Labs/openpersist/archive/main.zip
+pip install openpersist
 ```
 
 ```python

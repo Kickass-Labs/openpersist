@@ -14,7 +14,7 @@ It prints how to start the agent.
 
 The [quick start](start.md) shows both parts.
 
-1. Install openpersist: `uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip`
+1. Install openpersist: `uv tool install openpersist`
 2. Have a server. Either leave `openpersist up` running, or set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` in the window you work in.
 
 ## Choose your agent

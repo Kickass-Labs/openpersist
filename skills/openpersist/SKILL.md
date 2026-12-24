@@ -10,14 +10,12 @@ openpersist keeps a live session open between an app and an open model. Video, s
 
 ## Install
 
-It is **not on PyPI**. Never run `pip install openpersist` or write the bare name into a requirements file: that name could be someone else's. Use the address:
-
 ```bash
-uv add "openpersist @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"    # into a project
-uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip           # the command, for the server
+uv add openpersist             # into a project
+uv tool install openpersist    # the command, for the server
 ```
 
-With pip: `pip install https://github.com/Kickass-Labs/openpersist/archive/main.zip`. It needs Python 3.11 or newer.
+With pip: `pip install openpersist`. It needs Python 3.11 or newer.
 
 ## Read the documentation
 

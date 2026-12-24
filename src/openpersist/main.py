@@ -2,9 +2,7 @@
 
 import sys
 
-from openpersist.client.tools import SOURCE
-
-HELP = f"""openpersist up           Run a model on this computer, ready for your program.
+HELP = """openpersist up           Run a model on this computer, ready for your program.
                          `openpersist up --help` lists the options.
 
 openpersist models       List the models that you can use here, also those in Ollama, LM Studio and vLLM.
@@ -18,7 +16,7 @@ openpersist docs         Read the documentation. `openpersist docs python` print
 
 openpersist URL GOAL     Open a web page and let a model do something there.
                          `openpersist URL --help` lists the options. It needs a browser:
-                         pip install "openpersist[browser] @ {SOURCE}"
+                         pip install "openpersist[browser]"
                          playwright install chromium"""
 
 

@@ -67,7 +67,7 @@ It listens only to programs on this computer.
 This is optional, and adds about 120 MB of packages:
 
 ```
-uv tool install "openpersist[webrtc] @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"
+uv tool install "openpersist[webrtc]"
 ```
 
 Each session then listens on a UDP port of its own, which the system picks, on all of the computer's addresses. Only the page that opened the session can use it.

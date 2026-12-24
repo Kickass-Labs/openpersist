@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import textwrap
+import time
 import zipfile
 
 import httpx
@@ -198,8 +199,17 @@ async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows has other signals")
-@pytest.mark.parametrize("how", ["SIGTERM", "SIGHUP", "SIGINT"])
-def test_the_model_does_not_outlive_the_program(how, tmp_path):
+@pytest.mark.parametrize(
+    ("how", "ignored"),
+    [("SIGTERM", ""), ("SIGHUP", ""), ("SIGINT", ""), ("SIGTERM", "SIGINT"), ("SIGTERM", "SIGHUP")],
+)
+def test_the_model_does_not_outlive_the_program(how, ignored, tmp_path):
+    """Scripts start programs in the background with SIGINT ignored, and `nohup` does that with SIGHUP."""
+
+    def begin():
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+            signal.signal(getattr(signal, name), signal.SIG_IGN if name == ignored else signal.SIG_DFL)
+
     fake, port = tmp_path / "llama-server", local._free_port()
     noted = f"import os\nopen({str(tmp_path / 'pid')!r}, 'w').write(str(os.getpid()))\n"
     fake.write_text(f"#!{sys.executable}\n{noted}{textwrap.dedent(LLAMA)}", encoding="utf-8")
@@ -210,9 +220,14 @@ def test_the_model_does_not_outlive_the_program(how, tmp_path):
         cwd=tmp_path,
         stdout=subprocess.PIPE,
         text=True,
+        preexec_fn=begin,  # noqa: PLW1509
     )
     try:
         assert any("Ready" in line for line in up.stdout)
+        if ignored:
+            up.send_signal(getattr(signal, ignored))
+            time.sleep(0.5)
+            assert up.poll() is None
         up.send_signal(getattr(signal, how))
         assert "Stopped." in up.communicate(timeout=15)[0]
         with pytest.raises(ProcessLookupError):
@@ -309,7 +324,7 @@ def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
 
 def test_words_say_which_package_is_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
-    with pytest.raises(Problem, match="openpersist\\[words\\] @ https://"):
+    with pytest.raises(Problem, match="openpersist\\[words\\]"):
         local._words(tmp_path)
 
 

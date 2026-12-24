@@ -15,7 +15,6 @@ from test_start import SWITCH, run
 
 import openpersist
 from openpersist import guide, main
-from openpersist.client.tools import SOURCE
 
 ROOT = Path(__file__).parents[1]
 SKILL = ROOT / guide.SKILL
@@ -83,14 +82,6 @@ def test_what_the_skill_names_is_there():
     assert all((ROOT / "docs" / f"{page}.md").exists() for page in pages)
     for file in re.findall(r"raw\.githubusercontent\.com/Kickass-Labs/openpersist/main/([\w/.-]+)", TEXT):
         assert (ROOT / file.replace("PAGE", "start")).exists(), file
-
-
-def test_nothing_installs_a_name_that_is_not_ours():
-    """Not on PyPI yet, so anyone could take it."""
-    for page in (SKILL, ROOT / "AGENTS.md", ROOT / "README.md", *(ROOT / "docs").glob("*.md")):
-        for line in page.read_text(encoding="utf-8").splitlines():
-            if re.search(r"(pip install|uv add|tool install|uvx)\b.*openpersist", line):
-                assert SOURCE in line or "Never run" in line, f"{page.name}: {line}"
 
 
 def test_the_skill_goes_where_agents_look(home, monkeypatch, tmp_path):

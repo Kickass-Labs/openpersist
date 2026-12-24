@@ -29,7 +29,7 @@ Take one of these three. Your program is the same with each.
 It is free, needs no key, and nothing leaves your computer. It takes a Windows or Linux computer with a graphics card, or a Mac with an Apple chip.
 
 ```
-uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip
+uv tool install openpersist
 openpersist up
 ```
 
@@ -48,7 +48,7 @@ Already have models in Ollama or LM Studio? `openpersist models` shows which one
 Your computer needs no graphics card for this. Give the address of the server that has the model, such as vLLM on a rented GPU:
 
 ```
-uv tool install https://github.com/Kickass-Labs/openpersist/archive/main.zip
+uv tool install openpersist
 openpersist up --at https://gpu.example.com
 ```
 
@@ -81,7 +81,7 @@ Save this as `first.py`:
 ```python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["openpersist @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"]
+# dependencies = ["openpersist"]
 # ///
 import asyncio
 
@@ -128,7 +128,7 @@ This one watches your screen and listens to you, until you stop it. Save it as `
 ```python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["openpersist @ https://github.com/Kickass-Labs/openpersist/archive/main.zip"]
+# dependencies = ["openpersist"]
 # ///
 import asyncio
 
