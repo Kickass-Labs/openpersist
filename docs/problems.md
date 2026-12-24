@@ -52,6 +52,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `... can't take pictures`, `can't call functions` | A live session needs both. `openpersist models` lists the models that have them |
 | `... can't be used`, and what went wrong | The model was tried and failed. Small models often do. The message says how; take another one from `openpersist models` |
 | `vLLM was started without ...` | Start it with [the whole command](models.md#a-model-server-that-already-runs) |
+| `... runs, but has no chat model yet` | Download one in that program. The message says how |
 | `... is installed, but offers no model now` | Start that program, and run `openpersist models` again |
 | `... did not take the key in ENGINE_KEY` | The key is wrong, or for another server |
 | `No model server could be reached at ...` | Check the address after `--at`, and that the server lets this computer in |

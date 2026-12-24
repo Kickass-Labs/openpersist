@@ -3,7 +3,7 @@ going wrong: a bad network, crashes, and a model server that goes away.
 
     python evals/pipes.py --minutes 10
     python evals/pipes.py --minutes 10 --web     # the app is a web page in Chromium, with web/openpersist.js
-    python evals/pipes.py --minutes 10 --webrtc  # the same page over WebRTC, with its pictures still as JPEG
+    python evals/pipes.py --minutes 10 --webrtc  # over WebRTC; also with --web, where pictures stay JPEG
 
 Needs no GPU. The model is a stand-in that calls `count` with the next number and always knows what it should have been
 sent, so nothing here depends on how clever a model is.
@@ -15,6 +15,7 @@ or if the session does not go on after a fault.
 import argparse
 import asyncio
 import base64
+import io
 import itertools
 import json
 import os
@@ -29,9 +30,13 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
+from PIL import Image
+
 import openpersist
+from openpersist.client import rtc
 
 THINKS = 0.15  # seconds until the stand-in starts to answer
+BITS = 40
 FRAME = os.urandom(75_000)  # about what a screen takes as a JPEG
 with wave.open(str(Path(__file__).parent / "speech" / "status.wav")) as file:
     CLIP = file.readframes(file.getnframes()) + bytes(32_000)  # someone speaks, and a pause
@@ -135,10 +140,27 @@ class Model:
         self.seen |= set(said)
         if frame and frame != self.last:
             self.last = frame
-            taken = float(base64.b64decode(frame.split(",")[1])[2:22])
+            data = base64.b64decode(frame.split(",")[1])
+            taken = float(data[2:22]) if data.endswith(FRAME) else read_clock(data)
             self.ages.append((arrived, arrived - taken))
         self.reached.setdefault(done, arrived)
         return done
+
+
+def clock() -> bytes:
+    """A picture that says when it was taken, and still does after it was video: a square is black or white."""
+    picture = Image.frombytes("RGB", (80, 60), FRAME[: 80 * 60 * 3]).resize((640, 480))
+    for bit in range(BITS):
+        shade = 255 * (int(time.perf_counter() * 1000) >> bit & 1)
+        picture.paste((shade,) * 3, (bit % 8 * 80, bit // 8 * 80, bit % 8 * 80 + 80, bit // 8 * 80 + 80))
+    picture.save(file := io.BytesIO(), "JPEG")
+    return file.getvalue()
+
+
+def read_clock(data: bytes) -> float:
+    picture = Image.open(io.BytesIO(data)).convert("L")
+    places = [(bit % 8 * 80 + 40, bit // 8 * 80 + 40) for bit in range(BITS)]
+    return sum((picture.getpixel(place) > 127) << bit for bit, place in enumerate(places)) / 1000
 
 
 def _chunk(text: str) -> bytes:
@@ -343,8 +365,25 @@ class WebPage:
 
 
 @asynccontextmanager
-async def python_app(address: str, count: Callable, picture: Callable):
-    async with openpersist.connect("stand-in", server=address, tools=[count], rate=16_000) as live:
+async def python_app(address: str, count: Callable, picture: Callable, transport: str, udp: Callable):
+    class Through(rtc.Line):
+        """Its calls go through our bad network too."""
+
+        async def _offer(self) -> str:
+            lines = (await super()._offer()).splitlines(keepends=True)
+            return "".join(x for x in lines if not x.startswith("a=candidate:"))  # no way around it
+
+        async def _set_answer(self, sdp: str) -> None:
+            _, _, _, _, host, port, *_ = next(
+                x for x in sdp.splitlines() if x.startswith("a=candidate:")
+            ).split()
+            other = await udp(host, int(port))
+            await super()._set_answer(sdp.replace(f"{host} {port} ", f"{host} {other} "))
+
+    rtc.Line = Through
+    async with openpersist.connect(
+        "stand-in", server=address, tools=[count], rate=16_000, transport=transport
+    ) as live:
 
         async def speak() -> None:
             for i in range(0, len(CLIP), 3200):
@@ -352,8 +391,9 @@ async def python_app(address: str, count: Callable, picture: Callable):
                 await asyncio.sleep(0.1)
 
         live.speak = speak
-        live.watch(picture)
+        live.watch(picture, every=0.5)
         yield live
+        print("connected at the end over", live.transport)
 
 
 def options() -> argparse.ArgumentParser:
@@ -371,7 +411,7 @@ def options() -> argparse.ArgumentParser:
         "--gpu-bandwidth", type=float, default=0, help="MB per second to the model; 0 for no limit"
     )
     p.add_argument("--web", action="store_true", help="the app is a web page; needs Playwright with Chromium")
-    p.add_argument("--webrtc", action="store_true", help="the same page over WebRTC")
+    p.add_argument("--webrtc", action="store_true", help="the app connects over WebRTC")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--log", default="/tmp/pipes.log", help="where the service's own log goes")
     return p
@@ -396,14 +436,18 @@ async def main(
         return number
 
     async def picture() -> bytes:
+        if a.webrtc:
+            return clock()
         return b"\xff\xd8" + f"{time.perf_counter():020.6f}".encode() + FRAME
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:  # Windows frees a killed one late
         model = model or Model()
-        page = WebPage(count, "webrtc" if a.webrtc else "websocket") if a.web or a.webrtc else None
+        page = WebPage(count, "webrtc" if a.webrtc else "websocket") if a.web else None
         way = Network(await model.serve(), a.gpu_delay, a.gpu_bandwidth * 1e6)
         at = f"http://127.0.0.1:{await way.serve()}"
-        port = random.randrange(20_000, 30_000)
+        port = random.SystemRandom().randrange(
+            20_000, 30_000
+        )  # not from the seed, so that two runs can go on at once
         service = Service(
             module,
             {
@@ -505,7 +549,10 @@ async def main(
         await asyncio.sleep(2)
         memory = []
         try:
-            async with page.open(address) if page else python_app(address, count, picture) as live:
+            way_in = "webrtc" if a.webrtc else "websocket"
+            async with (
+                page.open(address) if page else python_app(address, count, picture, way_in, network.udp)
+            ) as live:
                 await live.answer()
                 talking = asyncio.create_task(talk(live))
                 if not await goes_on(0):

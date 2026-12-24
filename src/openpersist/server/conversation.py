@@ -52,6 +52,7 @@ from openpersist.server.words import Following
 log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 20_000
+LANGUAGE = r"([A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?)?"  # such as en or pt-BR
 MAX_AUDIO_CHARS = 1_400_000  # in one event; about 20 seconds at 24 kHz
 MAX_UNSENT_SECONDS = 300  # of audio waiting for input_audio_buffer.commit
 TRY_AGAIN = 1  # second until a model server that is away is asked again; doubles from there, up to 5
@@ -239,6 +240,7 @@ class Conversation:
         self._last_words = ""  # that an early answer was given
         self._ears = engine.ears or engine  # what turns recordings into words
         self._writes_down = True  # whether it does; always, if the model itself doesn't hear
+        self._language = ""  # that is spoken; without it, what writes down finds out by itself
         self._unwritten: asyncio.Queue[tuple[str, list[Part], Following | None]] = asyncio.Queue()
         self._following: Following | None = (
             None  # what writes speech down while it is being spoken, if it can
@@ -307,7 +309,7 @@ class Conversation:
         listening = {
             "format": {"type": "audio/pcm", "rate": self._ear.rate},
             "turn_detection": turns,
-            "transcription": {"model": self._ears.model} if self._writes_down else None,
+            "transcription": self._transcription() if self._writes_down else None,
         }
         return {
             "id": self.id,
@@ -335,6 +337,7 @@ class Conversation:
                     self.options = Options(data["instructions"], tools, choice, most)
                     self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
                     self._writes_down = data["listening"]["transcription"] is not None
+                    self._language = (data["listening"]["transcription"] or {}).get("language", "")
                 case "said":
                     id, texts = data["id"], data["texts"]
                     if heard := self._heard.get(id):  # as many parts as before, because replies count them
@@ -500,7 +503,7 @@ class Conversation:
         if session.get("model", self.model) != self.model:
             ignored.append("model")
         options = self._changed_options(session, ignored)
-        ear, turns, writes_down = self._ear, self._turns, self._writes_down
+        ear, turns, writes_down, language = self._ear, self._turns, self._writes_down, self._language
         audio = _dict(session.get("audio") or {}, "audio")
         if audio.get("input"):  # audio.output is about speech out, which there is none of
             listening = _dict(audio["input"], "audio.input")
@@ -511,12 +514,17 @@ class Conversation:
                 writes_down = True
                 ignored.append("audio.input.transcription, because this model only gets the words")
             if isinstance(listening.get("transcription"), dict):
-                ignored += _unknown(listening["transcription"], "audio.input.transcription.", {"model"})
+                about = listening["transcription"]
+                known = {"model", "language"} if self._ears.follow else {"model"}
+                ignored += _unknown(about, "audio.input.transcription.", known)
+                language = about.get("language") or "" if self._ears.follow else ""
+                if not isinstance(language, str) or not re.fullmatch(LANGUAGE, language):
+                    raise BadEvent('transcription.language must be like "en" or "pt-BR"')
         if ear is not self._ear:
             await self._drop_speech()
             self._following = None
         self.options = options
-        self._ear, self._turns, self._writes_down = ear, turns, writes_down
+        self._ear, self._turns, self._writes_down, self._language = ear, turns, writes_down, language
         described = self._describe()
         settings = {
             "instructions": options.instructions,
@@ -527,6 +535,9 @@ class Conversation:
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
         await self._send("session.updated", session=described)
         await self._name(ignored)
+
+    def _transcription(self) -> dict:
+        return {"model": self._ears.model} | ({"language": self._language} if self._language else {})
 
     async def _name(self, ignored: list[str]) -> None:
         """Nothing that was asked for may be left out without a word."""
@@ -615,7 +626,9 @@ class Conversation:
         if self._writes_down and self._ears.follow:
             if not self._following:
                 self._speech = id = self._speech or _id("item")
-                self._following = self._ears.follow(self._ear.rate, lambda more: self._send_words(id, more))
+                self._following = self._ears.follow(
+                    self._ear.rate, lambda more: self._send_words(id, more), self._language
+                )
             self._following.hear(self._ear.after(self._following.heard))
         return self._following
 

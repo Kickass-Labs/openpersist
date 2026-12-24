@@ -30,9 +30,17 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatu
 from openpersist.client.devices import Microphone
 from openpersist.client.tools import Tool, run, tool
 
+try:
+    from openpersist.client import rtc
+except ImportError:  # openpersist[webrtc] is not installed
+    rtc = None
+
 log = logging.getLogger(__name__)
 
 KEEP_TRYING = 120.0  # seconds to go on connecting again after the connection breaks
+OPEN_TIMEOUT = 10  # seconds
+AGAIN_TIMEOUT = 5  # once it has worked, because a request sent while the network was away may never arrive
+TRIES = 3  # how often WebRTC may fail in a row once it has worked
 FIRST_PAUSE = 0.25  # seconds before the first new try; it doubles from there, up to 2
 HERE = "ws://127.0.0.1:8080"  # where a server you run yourself is
 LOCAL = ("localhost", "127.0.0.1", "::1")
@@ -75,6 +83,8 @@ async def connect(
     rate: int = 24_000,
     pause: float | None = 0.5,
     early: float | None = None,
+    language: str = "",
+    transport: str = "websocket",
 ) -> AsyncIterator["LiveSession"]:
     """Opens a session, or picks up an earlier one if you give its id as `session`.
 
@@ -82,8 +92,13 @@ async def connect(
     `server` and `key` come from OPENPERSIST_SERVER and OPENPERSIST_KEY if you leave them out. `rate` is the sample
     rate of what you give to `hear`. A `pause` in speech of this many seconds starts an answer; with None, only
     `answer` does. With `early`, the model can also call your functions while someone is still speaking: it is asked
-    again after this many seconds of new speech, such as 0.3.
+    again after this many seconds of new speech, such as 0.3. `language`, such as "de", helps to write speech down;
+    without it, the server finds out which one is spoken.
     """
+    if transport not in ("websocket", "webrtc"):
+        raise ValueError('transport must be "websocket" or "webrtc"')
+    if transport == "webrtc" and rtc is None:
+        raise SessionError("WebRTC needs more packages; install openpersist[webrtc]")
     if early is not None and pause is None:
         raise ValueError("early needs a pause, because something has to end what is said")
     server = server or os.environ.get("OPENPERSIST_SERVER", HERE)
@@ -96,10 +111,18 @@ async def connect(
         "tools": [t.describe() for t in known.values()],
         "audio": {"input": {"format": {"type": "audio/pcm", "rate": rate}, "turn_detection": turns}},
     }
+    if language:
+        settings["audio"]["input"]["transcription"] = {"language": language}
     if instructions is not None:
         settings["instructions"] = instructions
     live = LiveSession(
-        server.rstrip("/"), key or os.environ.get("OPENPERSIST_KEY", ""), model, session, settings, known
+        server.rstrip("/"),
+        key or os.environ.get("OPENPERSIST_KEY", ""),
+        model,
+        session,
+        settings,
+        known,
+        transport,
     )
     running = asyncio.create_task(live._run())
     try:
@@ -120,11 +143,20 @@ class Ask:
 
 class LiveSession:
     def __init__(
-        self, server: str, key: str, model: str, session: str, settings: dict, tools: dict[str, Tool]
+        self,
+        server: str,
+        key: str,
+        model: str,
+        session: str,
+        settings: dict,
+        tools: dict[str, Tool],
+        transport: str = "websocket",
     ):
         self.id, self.model = session, model
         self._server, self._headers = server, headers(server, key)
         self._settings, self._tools = settings, tools
+        self.transport = transport  # the one in use
+        self._failed_calls, self._called_once = 0, False  # over WebRTC; the first counts those in a row
         self._rate = settings["audio"]["input"]["format"]["rate"]
         self._hears = True
         self._socket = None  # only while the session is ready to be used
@@ -137,6 +169,7 @@ class LiveSession:
         self._asks: list[Ask] = []  # programs waiting in `ask`
         self._unsaved: dict[str, dict] = {}  # what was said and is not confirmed yet, by id
         self._owed = False  # whether an answer is still to come
+        self._heard = False  # whether there was sound since the last `answer`
         self._must_go_on = False  # whether the model still has to be told that our functions are done
         self._results: dict[str, str | None] = {}  # by call id; None while the function runs
         self._reported: set[str] = set()  # call ids whose results went out on this connection
@@ -162,6 +195,9 @@ class LiveSession:
     async def answer(self) -> None:
         """Asks for an answer now. After `say` and after speech, one comes by itself."""
         self._owed = True
+        if self._heard and self._settings["audio"]["input"]["turn_detection"] is None:
+            await self._send("input_audio_buffer.commit")  # nothing else says that this was all
+        self._heard = False
         await self._send("response.create")
 
     async def ask(self, text: str, *pictures: bytes) -> str:
@@ -184,6 +220,7 @@ class LiveSession:
     async def hear(self, pcm: bytes) -> None:
         """Sends sound: 16-bit mono samples. What you send while the connection is broken is not heard."""
         if self._socket:
+            self._heard = True
             await self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
 
     def listen(self, device: int | str | None = None) -> None:
@@ -194,11 +231,12 @@ class LiveSession:
             )
         self._start(self._listen(Microphone(self._rate, device)))
 
-    def watch(self, picture: Callable[[], bytes | Awaitable[bytes]], every: float = 0.5) -> None:
+    def watch(self, picture: Callable[[], bytes | Awaitable[bytes]], every: float | None = None) -> None:
         """Keeps showing the JPEG or PNG that `picture` returns, and always a fresh one after your functions ran.
         `openpersist.screen` is one for this computer's screen.
 
-        `every` is in seconds. On a slow line it is less often, because each picture waits until the last has arrived."""
+        `every` is in seconds: 0.5 for pictures and 0.1 for video over WebRTC, unless you say otherwise. On a slow line it
+        is less often, because each picture waits until the last has arrived."""
         if self._picture:
             raise SessionError("this session is already watching something")
         self._picture = picture
@@ -251,21 +289,15 @@ class LiveSession:
         while True:
             query = {k: v for k, v in (("model", self.model), ("session", self.id)) if v}
             try:
-                async with open_socket(
-                    f"{self._server}/v1/realtime?{urlencode(query)}",
-                    additional_headers=self._headers,
-                    proxy=proxy(self._server),
-                    max_size=None,
-                    open_timeout=10,
-                    ping_interval=5,
-                    ping_timeout=10,
-                ) as socket:
+                async with self._open(f"{self._server}/v1/realtime?{urlencode(query)}") as socket:
                     receiving = asyncio.create_task(self._receive(socket))
                     try:
                         await receiving
                     finally:
                         receiving.cancel()
             except (ConnectionClosed, OSError, InvalidStatus, InvalidMessage) as e:
+                if self._give_up_calling(e):
+                    continue
                 now = time.monotonic()
                 if self._socket:  # it was working until now
                     give_up_at, pause = now + KEEP_TRYING, FIRST_PAUSE
@@ -276,6 +308,34 @@ class LiveSession:
                 log.info("connection lost (%s); picking the session up again", type(e).__name__)
             await asyncio.sleep(pause * random.uniform(0.5, 1))  # so that not everyone comes back at once
             pause = min(2 * pause, 2)
+
+    def _open(self, address: str):
+        timeout = AGAIN_TIMEOUT if self._began else OPEN_TIMEOUT
+        if self.transport == "webrtc":
+            rate = self._settings["audio"]["input"]["format"]["rate"]
+            return rtc.call(address, self._headers, rate, timeout, proxied=proxy(self._server) is True)
+        return open_socket(
+            address,
+            additional_headers=self._headers,
+            proxy=proxy(self._server),
+            max_size=None,
+            open_timeout=timeout,
+            ping_interval=5,
+            ping_timeout=10,
+        )
+
+    def _give_up_calling(self, e: Exception) -> bool:
+        """Whether to go on over a WebSocket. Some networks let nothing else through."""
+        if self.transport != "webrtc" or self._socket or not isinstance(e, OSError):
+            return False
+        if self._called_once and not isinstance(e, rtc.NoCall):
+            return False  # once it has worked, a server that can't be reached is just away
+        self._failed_calls += 1
+        if self._failed_calls < (TRIES if self._called_once else 1):
+            return False
+        log.warning("WebRTC can't connect here, so this session uses a WebSocket")
+        self.transport = "websocket"
+        return True
 
     async def _receive(self, socket) -> None:
         session = json.loads(await socket.recv())["session"]
@@ -288,6 +348,8 @@ class LiveSession:
             if event["type"] == "error":
                 raise SessionError(event["error"]["message"])
         self._socket = socket
+        if self.transport == "webrtc":
+            self._failed_calls, self._called_once = 0, True
         self._reported.clear()
         await self._catch_up(socket, session["unconfirmed_calls"])
         self._began = True
@@ -392,9 +454,8 @@ class LiveSession:
         if not self._must_go_on:
             return
         self._must_go_on = False
-        if self._picture:
-            await self._show(socket)
-        await _send_on(socket, "response.create")
+        more = await self._show(socket, must=True) if self._picture else {}
+        await _send_on(socket, "response.create", **more)
 
     async def _try(self, action: Callable[..., Awaitable]) -> None:
         """Does nothing without a connection, because `_catch_up` does the same once there is one."""
@@ -420,32 +481,42 @@ class LiveSession:
         finally:
             microphone.close()
 
-    async def _watch(self, every: float) -> None:
+    async def _watch(self, every: float | None) -> None:
         while True:
             began = time.monotonic()
+            pause = every if every is not None else 0.1 if self.transport == "webrtc" else 0.5
             if self._socket and not any(result is None for result in self._results.values()):
                 await self._try(self._show_and_wait)
-            await asyncio.sleep(max(0, began + every - time.monotonic()))
+            await asyncio.sleep(max(0, began + pause - time.monotonic()))
 
     async def _show_and_wait(self, socket) -> None:
         """Until the server has it. On a slow line, frames would otherwise queue up, with everything else behind them."""
         await self._show(socket)
         await (await socket.ping())
 
-    async def _show(self, socket) -> None:
+    async def _show(self, socket, must: bool = False) -> dict:
+        """Returns what the server has to know to wait for this picture, if it went out as video."""
         async with self._showing:
+            taken = time.monotonic()
             try:
                 picture = await run(self._picture)
+                if self.transport == "webrtc":
+                    await socket.film(picture, taken)
+                    if socket.filmed or not (must or socket.lacks_a_picture):
+                        return socket.frame_after(taken)
+            except ConnectionClosed:
+                raise
             except Exception as e:  # noqa: BLE001
                 if str(e) != self._no_picture:  # said once, and not twice a second
                     log.warning("no picture: %s", e)
                 self._no_picture = str(e)
-                return
+                return {}
             self._no_picture = ""
             digest = hashlib.sha256(picture).hexdigest()
             if digest != self._last_shown:
                 await _send_on(socket, "input_image_buffer.append", image=_url(picture))
                 self._last_shown = digest
+        return {}
 
     def _start(self, work) -> None:
         self._tasks.append(asyncio.create_task(work))

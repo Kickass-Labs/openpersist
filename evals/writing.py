@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy
 import soundfile
 
-from openpersist.server.audio import _wav
+from openpersist.server.audio import wav
 from openpersist.server.conversation import _recording
 from openpersist.server.engine import LlamaCpp
 from openpersist.server.words import Words
@@ -62,19 +62,30 @@ async def main() -> None:
     p.add_argument("speech", type=Path)
     p.add_argument("--folder", default="", help="of a streaming model for sherpa-onnx")
     p.add_argument("--threads", type=int, default=2)
+    p.add_argument(
+        "--at-once", type=int, default=1, help="pieces of sound that the speech model takes at once"
+    )
+    p.add_argument("--language", default="", help='such as "en"; without it, the model finds out')
+    p.add_argument(
+        "--talkers", default="", help="numbers of people who speak at the same time, such as 1,4,8"
+    )
     p.add_argument("--url", default="", help="of llama.cpp with a model that hears")
     p.add_argument("--count", type=int, default=60)
     a = p.parse_args()
-    writer = LlamaCpp(a.url, "model") if a.url else Words("", "words", folder=a.folder, threads=a.threads)
+    writer = (
+        LlamaCpp(a.url, "model")
+        if a.url
+        else Words("", "words", folder=a.folder, threads=a.threads, at_once=a.at_once)
+    )
     chosen = recordings(a.speech, a.count)
 
     async def write(pcm: bytes) -> tuple[list[str], float]:
         """In real pieces of 100 ms, but without waiting for them."""
         if a.url:
             began = time.perf_counter()
-            text = await writer.write_down([_recording(_wav(pcm, RATE))])
+            text = await writer.write_down([_recording(wav(pcm, RATE))])
         else:
-            following = writer.follow(RATE)
+            following = writer.follow(RATE, language=a.language)
             for i in range(0, len(pcm), RATE // 5):
                 following.hear(pcm[i : i + RATE // 5])
                 await following.now()
@@ -100,6 +111,31 @@ async def main() -> None:
             errors, count, empty = errors + wrong(said, got, cut=True), count + len(got), empty + (not got)
         result[f"first_{cut}_s"] = {"wrong_words": f"{errors / max(1, count):.1%}", "nothing_heard": empty}
     print(json.dumps(result))
+    for talkers in map(int, filter(None, a.talkers.split(","))):
+        late = await asyncio.gather(
+            *(talk(writer, [pcm for pcm, _ in chosen[n::talkers]][:6], a.language, n) for n in range(talkers))
+        )
+        late = sorted(chain.from_iterable(late))
+        print(
+            json.dumps({"talkers": talkers, "ready": [round(statistics.median(late), 3), round(late[-1], 3)]})
+        )
+
+
+async def talk(writer: Words, recordings: list[bytes], language: str, number: int) -> list[float]:
+    """Speaks at the speed of a person. Gives how long the words took after each recording."""
+    late, piece = [], RATE // 5
+    await asyncio.sleep(number * 0.137)  # so that they don't all speak in step
+    for pcm in recordings:
+        following, began = writer.follow(RATE, language=language), time.perf_counter()
+        pcm += bytes(RATE)  # half a second of silence, as the service hears it before speech is over
+        for i in range(0, len(pcm), piece):
+            await asyncio.sleep(max(0, began + (i + piece) / 2 / RATE - time.perf_counter()))
+            following.hear(pcm[i : i + piece])
+        end = time.perf_counter()
+        following.end(0.5)
+        await following.now()
+        late.append(time.perf_counter() - end)
+    return late
 
 
 if __name__ == "__main__":

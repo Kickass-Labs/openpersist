@@ -94,6 +94,7 @@ class Service:
         self.origins = origins  # web pages that may connect without a key made for them
         self.max_sessions, self.max_frames, self.keep_frames = max_sessions, max_frames, keep_frames
         self._calls: set[asyncio.Task] = set()  # over WebRTC, those that are still connecting included
+        self._udp = None  # the port that they share
         self._open: dict[object, Open] = {}  # by session id, or by connection until a new session has an id
 
     async def check(self, connection, request):
@@ -176,10 +177,12 @@ class Service:
         if len(self._calls) >= 2 * self.max_sessions:  # those that are open, and as many that connect
             return connection.respond(503, f"{FULL}\n")
         hears = bool(asked.engine.hears or asked.engine.ears)
-        call = rtc.Call(hears, rtc.ice_servers(servers))
+        call = rtc.Call(hears, rtc.ice_servers(servers), self._udp)
         call.asked = asked
         try:
-            description = await call.answer(connection.body.decode(), _address(connection, request))
+            description = await call.answer(
+                connection.body.decode(), _address(connection, request), _host(request)
+            )
         except Exception:  # whatever is wrong with it, the client wrote it
             log.warning("an offer could not be answered", exc_info=True)
             await call.finish()
@@ -307,12 +310,16 @@ class Service:
     @asynccontextmanager
     async def serve(self, host: str, port: int):
         async with self._listen(host, port) as server:
+            if rtc:
+                self._udp = rtc.Port(server.sockets[0].getsockname()[1])
             try:
                 yield server
             finally:
                 for task in self._calls:
                     task.cancel()
                 await asyncio.gather(*self._calls, return_exceptions=True)
+                if self._udp:
+                    self._udp.close()
 
     def _listen(self, host: str, port: int):
         return serve(
@@ -365,6 +372,14 @@ def _address(connection, request) -> str:
     first = request.headers.get("X-Forwarded-For", "").partition(",")[0].strip()
     try:
         return str(ip_address(first or connection.remote_address[0]))
+    except ValueError:
+        return ""
+
+
+def _host(request) -> str:
+    """What the client calls this machine, without the port."""
+    try:
+        return urlsplit("//" + request.headers.get("Host", "")).hostname or ""
     except ValueError:
         return ""
 

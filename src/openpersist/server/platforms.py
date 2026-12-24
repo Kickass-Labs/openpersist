@@ -186,6 +186,7 @@ class Platform:
     port: int | None = None  # where it listens unless told otherwise
     program: str = ""  # which is there if it is installed
     start: str = ""  # how to start it
+    get: str = "Give it one first"  # how it comes to a model
 
 
 # The first one that knows a server is asked about it. llama.cpp also answers some of Ollama's questions.
@@ -197,8 +198,16 @@ PLATFORMS = {
         1234,
         "~/.lmstudio/bin/lms",
         "Run `lms server start`, or turn on its server in the app",
+        "Download one in its app",
     ),
-    "Ollama": Platform(_ollama, "ollama", 11434, "ollama", "Open its app, or run `ollama serve`"),
+    "Ollama": Platform(
+        _ollama,
+        "ollama",
+        11434,
+        "ollama",
+        "Open its app, or run `ollama serve`",
+        "Get one with `ollama pull gemma4:e4b`, for example",
+    ),
     "vLLM": Platform(
         _vllm, "vllm", 8000, "vllm", "docs/models.md has the command that starts it with a model"
     ),
@@ -215,6 +224,8 @@ async def at(url: str, key: str = "") -> list[Found]:
     async with http_to(url, key, timeout=ANSWERS_IN) as http:
         for name, platform in PLATFORMS.items():
             if (models := await platform.ask(http)) is not None:
+                if not models:
+                    raise Problem(f"{name} runs, but has no chat model yet. {platform.get}.")
                 return [replace(model, platform=name, url=url) for model in models]
     return []
 

@@ -4,13 +4,23 @@ import asyncio
 import base64
 import io
 import json
+import socket
+import time
 import urllib.error
 import urllib.request
 from contextlib import asynccontextmanager
 from fractions import Fraction
+from urllib.parse import urlsplit
 
 import av
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc import (
+    RTCConfiguration,
+    RTCPeerConnection,
+    RTCRtpReceiver,
+    RTCSessionDescription,
+    VideoStreamTrack,
+)
+from aiortc.rate import BandwidthUsage
 from PIL import Image
 from service import serving
 from test_conversation import Talker, kinds, press, sound
@@ -48,7 +58,7 @@ class Client:
 
 
 @asynccontextmanager
-async def calling(url, *tracks, key="", session=""):
+async def calling(url, *tracks, key="", session="", host=""):
     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     client = Client(peer.createDataChannel("oai-events"))
     for track in tracks:
@@ -56,9 +66,13 @@ async def calling(url, *tracks, key="", session=""):
     await peer.setLocalDescription(await peer.createOffer())
     offer = peer.localDescription.sdp.encode()
     headers = {"Authorization": f"Bearer {key}"} if key else {}
+    headers |= {"Host": host} if host else {}
     url += f"&session={session}" if session else ""
     status, _, answer = await asyncio.to_thread(post, url, offer, **headers)
     assert status == 201, answer
+    client.places = {
+        tuple(line.split()[4:6]) for line in answer.splitlines() if line.startswith("a=candidate:")
+    }
     await peer.setRemoteDescription(RTCSessionDescription(answer, "answer"))
     try:
         yield client
@@ -105,6 +119,7 @@ def shade(picture):
     return image.getpixel((image.width // 2, image.height // 2))
 
 
+HI = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}
 TOOL = {
     "type": "function",
     "name": "press",
@@ -139,10 +154,9 @@ async def test_it_sees_hears_and_acts_and_sees_what_that_changed(store, entry):
 
 async def test_a_session_moves_between_the_two_ways(store, entry):
     engine, (door, key) = Talker(["Hello."], ["Still here."], ["Here too."]), entry
-    say = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}
     async with serving(engine, store=store, door=door, app="") as url, calling(url, key=key) as client:
         id = (await client.until("session.created"))["session"]["id"]
-        client.send("conversation.item.create", item=say)
+        client.send("conversation.item.create", item=HI)
         client.send("response.create")
         await client.until("response.done")
         # The first connection is still open, and is told why it ends.
@@ -152,7 +166,7 @@ async def test_a_session_moves_between_the_two_ways(store, entry):
             assert (await client.until("session.closed"))["code"] == 4001
             async with calling(url, key=key, session=id) as again:
                 assert (await again.until("session.created"))["session"]["id"] == id
-                again.send("conversation.item.create", item=say)
+                again.send("conversation.item.create", item=HI)
                 again.send("response.create")
                 await again.until("response.done")
                 await socket.wait_closed()
@@ -249,3 +263,101 @@ async def test_a_picture_that_only_got_sharper_is_shown_once_more():
     call._newest = seen(41, 120)
     assert await call._look() is None and await call._look(answering=True) is None
     await call.finish()
+
+
+async def test_all_sessions_share_one_udp_port(store):
+    """So that one port is all that a firewall has to let in. It has the number of the service's own."""
+    engine = Talker(*[["Yes."] for _ in range(4)])
+    async with serving(engine, store=store, max_sessions=3, app="") as url:
+        port = urlsplit(url).port
+        async with calling(url) as first, calling(url) as second:
+            for client in (first, second):
+                assert client.places and {number for _, number in client.places} == {str(port)}
+                await ask(client)
+        async with calling(url) as third:
+            await ask(third)
+
+
+async def test_another_program_may_have_the_udp_port(store):
+    async with serving(Talker(["Yes."]), store=store, app="") as url:
+        port = urlsplit(url).port
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.bind(("0.0.0.0", port))
+            async with calling(url) as client:
+                await ask(client)
+
+
+async def test_the_answer_names_the_address_that_the_client_used(store):
+    """At a cloud provider or in a container, a machine doesn't know its own public address, but its clients do."""
+    async with serving(Talker(["Yes."], ["Yes."]), store=store, app="") as url:
+        async with calling(url, host="203.0.113.7:443") as client:
+            assert ("203.0.113.7", str(urlsplit(url).port)) in client.places
+            await ask(client)
+        async with calling(url, host="nobody.invalid") as client:
+            await ask(client)
+
+
+async def ask(client):
+    await client.until("session.created")
+    client.send("conversation.item.create", item=HI)
+    client.send("response.create")
+    assert (await client.until("response.done"))["response"]["status"] == "completed"
+
+
+async def test_a_client_can_name_the_first_frame_that_counts(store, monkeypatch):
+    """Guessing it from when things came needs a margin, which is most of the time that an answer takes."""
+    monkeypatch.setattr(rtc, "MARGIN", 1.4)  # so that a guess would take that long
+    engine, wall = Talker([press("Export")], ["Done."], [press("Export")], ["Done."]), Wall()
+    async with serving(engine, store=store, app="") as url, calling(url, wall) as client:
+        await client.until("session.created")
+        client.send("session.update", session={"tools": [TOOL]})
+        await client.until("input_image_buffer.video_started")
+        await asyncio.sleep(2.5)  # for a report that says what time it is in the video
+        for its_clock_is_right in (False, True):
+            client.send("conversation.item.create", item=HI)
+            client.send("response.create")
+            call = await client.until("response.function_call_arguments.done")
+            await client.until("response.done")
+            item = {"type": "function_call_output", "call_id": call["call_id"], "output": "ok"}
+            client.send("conversation.item.create", item=item)
+            began = time.monotonic()
+            now = time.time() * 1000 if its_clock_is_right else 0
+            client.send("response.create", frame_after={"ms": now + 100})
+            await client.until("response.done")
+            took = time.monotonic() - began
+            assert (
+                0.05 < took < 0.6 if its_clock_is_right else took > 1
+            )  # one that is far off is not believed
+
+
+async def test_lost_packets_are_not_asked_for_many_times_over(monkeypatch):
+    asked = []
+
+    async def ask(self, ssrc, lost):
+        asked.append(lost)
+
+    monkeypatch.setattr(RTCRtpReceiver, "_send_rtcp_nack", ask)
+    call = rtc.Call(False, [])
+    call._peer.addTransceiver("video", direction="recvonly")
+    receiver = call._peer.getReceivers()[0]
+    receiver._track = Wall()
+    call._listen_for_reports()
+    await receiver._send_rtcp_nack(1, [5])
+    await receiver._send_rtcp_nack(1, [5, 7])
+    assert asked == [[5], [7]]
+    await asyncio.sleep(rtc.ASK_AGAIN)
+    await receiver._send_rtcp_nack(1, [5, 7])
+    assert asked[2:] == [[5, 7]]
+    await call.finish()
+
+
+def test_a_still_screen_does_not_slow_down_what_comes_next():
+    rate = rtc._Rate()
+    for now in range(0, 10_000, 500):
+        assert rate.update(BandwidthUsage.NORMAL, 20_000, now) == rtc.MOST_BITS
+    for now in range(10_000, 13_000, 20):
+        slow = rate.update(BandwidthUsage.OVERUSING, 900_000, now)
+    assert slow < 1_000_000
+    for now in range(13_000, 60_000, 500):
+        rate.update(BandwidthUsage.NORMAL, 20_000, now)
+    assert rate.update(BandwidthUsage.NORMAL, 20_000, 60_000) == rtc.MOST_BITS

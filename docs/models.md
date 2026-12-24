@@ -22,9 +22,9 @@ A session stays with the model it started on. To switch, start another session.
 | `gemma-4-12b` | yes | yes | NVIDIA card with 16 GB, or a Mac with 24 GB | Almost everything. Start here |
 | `gemma-4-e4b` | yes | yes | NVIDIA card with 8 GB, or a Mac with 16 GB | Smaller computers |
 | `gemma-4-e2b` | yes | yes | Less than that | Trying it out |
-| `qwen3.5-9b` | yes | no | NVIDIA card with 16 GB | Apps without sound, and [the browser agent](browser.md) |
+| `qwen3.5-9b` | yes | no | NVIDIA card with 16 GB | [The browser agent](browser.md) |
 
-All four call your functions. A model that doesn't hear needs a second one that writes down what is said, such as [Gemma as its ears](#give-a-model-ears).
+All four call your functions. A model that doesn't hear needs a second one that writes down what is said, and `openpersist up` [brings one](#write-speech-down-while-it-is-spoken).
 
 ## On your own computer
 
@@ -58,7 +58,7 @@ Before a model from another program is used, `up` tries it: the model gets two p
 | Program | What to know |
 | --- | --- |
 | Ollama | Nothing to set up. openpersist asks it for enough room for a session, which Ollama itself doesn't give on most cards |
-| LM Studio | Turn on its server, in the app or with `lms server start`. It takes no sound, so add [`--words`](#write-speech-down-while-it-is-spoken) if people speak |
+| LM Studio | Turn on its server, in the app or with `lms server start`. It takes no sound, so speech reaches it [as text](#write-speech-down-while-it-is-spoken) if people speak |
 | vLLM, llama.cpp | They have to be [started with the right options](#a-model-server-that-already-runs) |
 
 Models that run in Ollama's cloud are left out, because your pictures would leave your computer.
@@ -163,41 +163,47 @@ ears = "gemma-4-12b"
 
 ### Write speech down while it is spoken
 
-A small speech model can do that part for any other model. It runs inside the server, on the processor and not on the graphics card, and has the words nearly as soon as they are said. The model that answers then gets pictures and text only, whichever one it is.
+Every model gets speech as text. A small speech model writes it down while someone is still speaking, inside the server, on the processor and not on the graphics card. The model that answers gets pictures and text, whichever one it is.
 
-On your own computer, install it with one more package and add one option. It downloads the speech model once, 100 MB:
+`openpersist up` does this by itself, with NVIDIA's Nemotron 3.5 ASR. It finds out which language is spoken, out of 28: Arabic, Bulgarian, Chinese, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Hindi, Hungarian, Italian, Japanese, Korean, Norwegian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. If your app knows the language, say so [when it connects](protocol.md), as in `"transcription": {"language": "de"}`. It made little difference in the four languages we tried.
 
-```
-uv tool install "openpersist[words]"
-openpersist up --words
-```
+| Option | |
+| --- | --- |
+| `openpersist up` | Nemotron 3.5 ASR, 475 MB |
+| `openpersist up --ears fastconformer` | A lighter one for slow computers, 100 MB. English only, without capitals and punctuation |
+| `openpersist up --ears none` | The model hears by itself, if it can |
 
 On a server, unpack a streaming model for [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and give its folder a table of its own:
 
 ```toml
-[words]
+[speech]
 engine = "sherpa-onnx"
-folder = "/models/sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
-threads = 2                # processor threads for it; 2 if left out
+folder = "/models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
+threads = 1                # processor threads for one piece of sound; 1 if left out
+at_once = 8                # pieces of sound at the same time; one for each processor if left out, and at most 8
 
 ["gemma-4-12b"]
 engine = "llama.cpp"
 url = "http://127.0.0.1:9000"
-ears = "words"
+ears = "speech"
 ```
 
-Apps can't pick `words`. With `hears = true` as well, the model that answers gets the recording and the words.
+Apps can't pick `speech`. With `hears = true` as well, the model that answers gets the recording and the words.
 
-These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA and know English only. Gemma is there to compare:
+These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA. Gemma is there to compare:
 
-| Model | Wrong words | The rest of the words come after | Processor time for a second of speech | Wrong words after 2 s of a sentence |
-| --- | --- | --- | --- | --- |
-| FastConformer, 80 ms (`openpersist up --words`) | 3.4% | 0.02 s | 0.15 s | 8.5% |
-| Nemotron Speech Streaming, 560 ms | 2.7% | at once | 0.20 s | 4.3% |
-| Nemotron Speech Streaming, 160 ms | 3.2% | 0.08 s | 0.58 s | 7.2% |
-| Gemma 4 12B, on an RTX 4080 | 4.4% | 0.30 s | none | 21.5% |
+| Model | Languages | Wrong words | The last words come after | Processor time for a second of speech | Wrong words after 2 s of a sentence |
+| --- | --- | --- | --- | --- | --- |
+| Nemotron 3.5 ASR, 560 ms (`openpersist up`) | 28 | 3.8% | at once | 0.19 s | 8.0% |
+| Nemotron Speech Streaming, 560 ms | English | 2.7% | at once | 0.20 s | 4.3% |
+| FastConformer, 80 ms (`--ears fastconformer`) | English | 3.4% | 0.02 s | 0.15 s | 8.5% |
+| Gemma 4 12B, on an RTX 4080 | many | 4.4% | 0.30 s | none | 21.5% |
 
-Medians of 60 LibriSpeech recordings, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The speech models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. FastConformer writes no capitals and no punctuation. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second. Check the licences before you sell something with them: Nemotron's allows it, and for FastConformer NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
+With eight people speaking at once, half of them had their words at once and all within 0.19 s. The model takes 0.8 GB of memory.
+
+Medians of 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
+
+Check the licences before you sell something with them. Both Nemotrons allow it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
 
 ## What makes a model work well
 

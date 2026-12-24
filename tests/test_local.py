@@ -214,7 +214,18 @@ def test_the_model_does_not_outlive_the_program(how, ignored, tmp_path):
     noted = f"import os\nopen({str(tmp_path / 'pid')!r}, 'w').write(str(os.getpid()))\n"
     fake.write_text(f"#!{sys.executable}\n{noted}{textwrap.dedent(LLAMA)}", encoding="utf-8")
     fake.chmod(0o755)
-    options = ["--model", "gemma-4-e2b", "--port", str(port), "--folder", tmp_path, "--llama-server", fake]
+    options = [
+        "--model",
+        "gemma-4-e2b",
+        "--port",
+        str(port),
+        "--folder",
+        tmp_path,
+        "--llama-server",
+        fake,
+        "--ears",
+        "none",
+    ]
     up = subprocess.Popen(
         [sys.executable, "-m", "openpersist.main", "up", *options],
         cwd=tmp_path,
@@ -302,7 +313,7 @@ print(kernel.GetPriorityClass(kernel.GetCurrentProcess()), flush=True)
 def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
     out, taken = io.BytesIO(), []
     with tarfile.open(fileobj=out, mode="w:bz2") as t:
-        t.addfile(tarfile.TarInfo(f"{local.SPEECH}/tokens.txt"))
+        t.addfile(tarfile.TarInfo("small/tokens.txt"))
     client = httpx.Client
 
     def answer(request):
@@ -313,26 +324,35 @@ def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
         local.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
     )
     with pytest.raises(Problem, match="did not arrive"):
-        local.speech_model(tmp_path)
-    url, size, _ = local.SPEECH_FILE
-    monkeypatch.setattr(local, "SPEECH_FILE", (url, size, hashlib.sha256(out.getvalue()).hexdigest()))
+        local.speech_model(local.SpeechModel("small", 1, "0"), tmp_path)
+    small = local.SpeechModel("small", 1, hashlib.sha256(out.getvalue()).hexdigest())
     for _ in range(2):
-        assert (local.speech_model(tmp_path) / "tokens.txt").is_file()
+        assert (local.speech_model(small, tmp_path) / "tokens.txt").is_file()
     assert len(taken) == 2
-    assert [file.name for file in (tmp_path / "speech").iterdir()] == [local.SPEECH]
+    assert [file.name for file in (tmp_path / "speech").iterdir()] == ["small"]
 
 
-def test_words_say_which_package_is_missing(monkeypatch, tmp_path):
+def test_where_nothing_can_write_speech_down_the_model_hears(monkeypatch, tmp_path, capsys):
+    assert local._ears("none", tmp_path) is None and not capsys.readouterr().out
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
-    with pytest.raises(Problem, match="openpersist\\[words\\]"):
-        local._words(tmp_path)
+    assert local._ears("nemotron-3.5", tmp_path) is None
+    assert "hear by itself" in capsys.readouterr().out
 
 
-async def test_with_words_the_model_gets_no_sound(program, tmp_path):
+def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, tmp_path, capsys):
+    def offline(*_):
+        raise httpx.ConnectError("no network")
+
+    monkeypatch.setattr(local, "speech_model", offline)
+    assert local._ears("nemotron-3.5", tmp_path) is None
+    assert "no network" in capsys.readouterr().out
+
+
+async def test_with_ears_the_model_gets_no_sound(program, tmp_path):
     port = local._free_port()
     words = Words("", "words", recognizer=Recognizer())
     async with (
-        local.running("gemma-4-e2b", port, tmp_path, program, [], words=words),
+        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=lambda: words),
         httpx.AsyncClient() as http,
     ):
         [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]

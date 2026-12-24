@@ -274,12 +274,14 @@ async def test_a_key_is_never_sent_unencrypted():
         await browser.run(None, "a goal", "ws://example.com", "test", None, key="op_x")
 
 
-async def test_a_proxy_is_not_asked_for_what_runs_on_this_computer(store, monkeypatch):
+@pytest.mark.parametrize("transport", ["websocket", "webrtc"])
+async def test_a_proxy_is_not_asked_for_what_runs_on_this_computer(store, monkeypatch, transport):
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     async with serving(Talker(["Hello."]), store=store, app="") as url:
-        async with openpersist.connect("test", server=place(url)) as live:
+        async with openpersist.connect("test", server=place(url), transport=transport) as live:
             assert await live.ask("Hi") == "Hello."
+            assert live.transport == transport
         await platforms.at(place(url).replace("ws", "http", 1))  # raises if nothing can be reached

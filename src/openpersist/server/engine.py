@@ -459,8 +459,9 @@ class Ollama(OpenAIFormat):
 
 
 def _for_ollama(message: dict, names: dict[str, str]) -> dict:
-    """Pictures and sound go beside the words. Ollama puts them before the words, as we do. `names` says which
-    function each call was for, because a result has to name it."""
+    """Pictures and sound go beside the words, and Ollama puts them before the words. Where words come first, as
+    when speech is written down, `[img]` keeps the place of each. Gemma makes up what was said otherwise.
+    `names` says which function each call was for, because a result has to name it."""
     content = message.get("content") or ""
     parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
     media = [
@@ -470,10 +471,13 @@ def _for_ollama(message: dict, names: dict[str, str]) -> dict:
         for part in parts
         if part["type"] != "text"
     ]
-    told = {
-        "role": message["role"],
-        "content": "\n".join(part["text"] for part in parts if part["type"] == "text"),
-    }
+    words_first = media and parts[0]["type"] == "text"
+    texts = [
+        part["text"].replace("[img]", "[image]") if part["type"] == "text" else "[img]"
+        for part in parts
+        if part["type"] == "text" or words_first
+    ]
+    told = {"role": message["role"], "content": "\n".join(texts)}
     if media:
         told["images"] = media
     if calls := message.get("tool_calls"):

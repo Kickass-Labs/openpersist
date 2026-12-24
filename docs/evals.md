@@ -90,7 +90,8 @@ With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from
 | | Waits for the pause: right | First call | Asked every 300 ms: right | First call |
 | --- | --- | --- | --- | --- |
 | Gemma hears and writes down speech itself | 24 of 24 | 1.39 s | 6 of 24 | 2.7 s before the end |
-| A speech model writes it down, Gemma gets words only (`--words`) | 24 of 24 | 1.04 s | 20 of 24 | 2.3 s before the end |
+| Nemotron 3.5 ASR writes it down, Gemma gets words only (`openpersist up`) | 24 of 24 | 1.12 s | 22 of 24 | 2.3 s before the end |
+| FastConformer writes it down, Gemma gets words only | 24 of 24 | 1.04 s | 20 of 24 | 2.3 s before the end |
 
 `evals/writing.py` checks only the writing down, on recordings of people reading aloud from [LibriSpeech](https://www.openslr.org/12): how many words are wrong, and how soon they are there. `python evals/writing.py --help` says how.
 

@@ -31,9 +31,11 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `server` | The address. Without it, `OPENPERSIST_SERVER`, or else `ws://127.0.0.1:8080` |
 | `key` | Without it, `OPENPERSIST_KEY`. A server on your own computer needs none |
 | `session` | The id of an earlier session, to pick it up |
+| `transport` | `"webrtc"` goes [over WebRTC](#over-webrtc). A WebSocket if you leave it out |
 | `rate` | Samples a second of the sound you send. 24,000 if you leave it out |
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
 | `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
+| `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself |
 
 ## Give it functions
 
@@ -106,6 +108,12 @@ async for event in live:
 Once it has said something, it stops watching. `live.answer()` lets it go on. Don't use `say` there: the model replies to each one, and never goes quiet.
 
 A real camera is never quite still, so the model may act more than once for the same visitor. Let your function refuse, for example if the phone rang less than a minute ago.
+
+## Over WebRTC
+
+`connect(..., transport="webrtc")` sends the screen as real video, 10 pictures a second, and the sound compressed. All else stays as it is. On a slow upload, the model sees what your function changed [much sooner](web.md#over-webrtc).
+
+Your program needs `openpersist[webrtc]`, and [so does the server](server.md#webrtc). Where WebRTC can't connect, the session goes on over a WebSocket by itself, and `live.transport` says which one is in use.
 
 ## Let it hear you
 

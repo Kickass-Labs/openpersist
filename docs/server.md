@@ -14,7 +14,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | --- | --- |
 | `--model NAME` | One of those that `openpersist models` lists, or the path of a `.gguf` file. Without it, the best one that is here |
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
-| `--words` | [Writes speech down while it is spoken](models.md#write-speech-down-while-it-is-spoken). English only |
+| `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
 | `--port 8080` | Where programs connect |
 | `--folder PATH` | Where downloads and saved sessions go |
 | `--llama-server PROGRAM` | Your own llama.cpp, instead of a download |
@@ -28,7 +28,7 @@ Without `--folder`, everything is here:
 | Mac | `~/Library/Application Support/openpersist` |
 | Linux | `~/.local/share/openpersist` |
 
-`sessions.db` in it holds the saved sessions, `models` the models, `speech` the one for `--words`, and `model.log` what llama.cpp says. Delete the folder and all of it is gone.
+`sessions.db` in it holds the saved sessions, `models` the models, `speech` the one that writes speech down, and `model.log` what llama.cpp says. Delete the folder and all of it is gone.
 
 It listens only to programs on this computer.
 
@@ -64,23 +64,25 @@ It listens only to programs on this computer.
 
 ## WebRTC
 
-This is optional, and adds about 120 MB of packages:
+Install openpersist with it, which adds about 120 MB. `openpersist up` and `openpersist-server` then both offer it:
 
 ```
 uv tool install "openpersist[webrtc]"
 ```
 
-Each session then listens on a UDP port of its own, which the system picks, on all of the computer's addresses. Only the page that opened the session can use it.
+All sessions share one UDP port, with the same number as the server's own: 8080, unless you chose another.
 
-- **On your own computer or network:** nothing to set up.
-- **On a server with a public address:** let UDP in on the ports that the system hands out, on Linux 32768 to 60999.
-- **Behind a host or a container that lets no UDP in:** name a TURN server, which passes everything on. Clients need no setting for it.
+- **On your own computer:** nothing to set up.
+- **On a server elsewhere:** let UDP port 8080 in. With Docker, add `-p 8080:8080/udp`.
+- **Where no UDP gets in**, as at Railway or Render: name a TURN server, which passes everything on. Clients need no setting for it.
 
   ```
   ICE_SERVERS=[{"urls": ["turns:turn.example.com:443?transport=tcp"], "username": "...", "credential": "..."}]
   ```
 
 Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures.
+
+The server tells clients to come to the name that they used for it. So that name has to lead straight to the server, and a proxy in front has to keep the `Host` header, as Caddy does. Otherwise clients go on over a WebSocket.
 
 ## Your GPU is on another computer
 

@@ -2,6 +2,7 @@
 
     python evals/lines.py                              # every line, both ways; about 3 minutes
     python evals/lines.py --lines mobile --ways webrtc
+    python evals/lines.py --python                     # the Python client instead of a web page
 
 Needs no GPU. A web page in Chromium shows a made-up screen full of text. The model is a stand-in that asks for the next
 screen again and again. For every step this measures how long it takes from the moment the function is done until the
@@ -22,9 +23,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 from playwright.async_api import async_playwright
 
+import openpersist
 from openpersist.server import rtc
 from openpersist.server.app import Service
 from openpersist.server.engine import ModelServer
@@ -70,6 +72,53 @@ window.go = async (server, transport) => {
   return live.transport;
 };
 </script>"""
+
+
+WORDS = PAGE.split('words = "')[1].split('"')[0].split()
+
+
+class Screen:
+    """The same for Python, as a JPEG each time that it is looked at."""
+
+    def __init__(self, change: str):
+        self.change, self.font = {"page": self.paint, "line": self.type}[change], ImageFont.load_default(14)
+        self.paint()
+
+    def paint(self) -> None:
+        self.image = Image.new("RGB", (1280, 720), "white")
+        self.pen = ImageDraw.Draw(self.image)
+        shade = tuple(random.randrange(40, 140) for _ in range(3))
+        self.pen.rectangle((0, 0, 220, 720), shade)
+        for y in range(28, 690, 34):
+            self.pen.text((20, y), self.some(3), "white", self.font)
+        for y in range(28, 690, 24):
+            self.pen.text((250, y), self.some(16), "#222", self.font)
+
+    def type(self) -> None:
+        self.pen.rectangle((240, 340, 1280, 363), "white")
+        self.pen.text((250, 344), self.some(16), "#222", self.font)
+
+    def some(self, n: int) -> str:
+        return " ".join(random.choices(WORDS, k=n))
+
+    def saved(self, kind: str) -> bytes:
+        self.image.save(file := io.BytesIO(), kind, **({"quality": 80} if kind == "JPEG" else {}))
+        return file.getvalue()
+
+
+async def python_app(server: str, way: str, change: str, real: list) -> str:
+    screen = Screen(change)
+
+    def next() -> str:
+        screen.change()
+        real.append((time.monotonic(), "," + base64.b64encode(screen.saved("PNG")).decode()))
+        return "ok"
+
+    async with openpersist.connect("test", server=server, tools=[next], transport=way) as live:
+        live.watch(lambda: screen.saved("JPEG"))
+        await asyncio.sleep(1.5)
+        await live.ask("Go on")
+        return live.transport
 
 
 class Asker(ModelServer):
@@ -187,12 +236,13 @@ def likeness(shown: str, real: str) -> float:
     return 99.0 if error == 0 else 20 * math.log10(255 / error)
 
 
-async def measure(name: str, way: str, change: str, steps: int, keep: Path | None) -> None:
+async def measure(name: str, way: str, change: str, steps: int, keep: Path | None, python: bool) -> None:
     line, engine, real = Line(*LINES[name]), Asker(steps), []
     answer = rtc.Call.answer
 
-    async def through_the_line(self, offer, address=""):
-        lines = (await answer(self, offer, address)).split("\r\n")
+    async def through_the_line(self, offer, address="", host=""):
+        hidden = "".join(x for x in offer.splitlines(keepends=True) if not x.startswith("a=candidate:"))
+        lines = (await answer(self, hidden, address)).split("\r\n")  # so there is no way around the line
         found = next(x for x in lines if x.startswith("a=candidate:")).split()
         host, port = found[4], found[5]
         front = await line.udp(host, int(port))
@@ -211,13 +261,17 @@ async def measure(name: str, way: str, change: str, steps: int, keep: Path | Non
             async_playwright() as p,
         ):
             port = await line.tcp(server.sockets[0].getsockname()[1])
-            browser = await p.chromium.launch()
-            page = await browser.new_page()
-            await page.expose_function("truth", lambda picture: real.append((time.monotonic(), picture)))
-            await page.goto(f"{site}?change={change}")
-            await page.wait_for_function("() => !!window.go")
-            used = await page.evaluate("([s, t]) => go(s, t)", [f"ws://127.0.0.1:{port}", way])
-            await browser.close()
+            address = f"ws://127.0.0.1:{port}"
+            if python:
+                used = await python_app(address, way, change, real)
+            else:
+                browser = await p.chromium.launch()
+                page = await browser.new_page()
+                await page.expose_function("truth", lambda picture: real.append((time.monotonic(), picture)))
+                await page.goto(f"{site}?change={change}")
+                await page.wait_for_function("() => !!window.go")
+                used = await page.evaluate("([s, t]) => go(s, t)", [address, way])
+                await browser.close()
         await store.close()
     asked = engine.asked[1:]
     waits = [then - done for (then, _), (done, _) in zip(asked, real, strict=True)]
@@ -241,6 +295,7 @@ async def main() -> None:
     )
     p.add_argument("--steps", type=int, default=12)
     p.add_argument("--keep", type=Path, help="a folder for the last picture that the model got in each case")
+    p.add_argument("--python", action="store_true", help="the Python client instead of a web page")
     a = p.parse_args()
     for name in a.lines:
         for way in a.ways:
@@ -256,8 +311,9 @@ async def main() -> None:
                 str(a.steps),
             ]
             if len(a.lines) * len(a.ways) == 1:
-                return await measure(name, way, a.change, a.steps, a.keep)
+                return await measure(name, way, a.change, a.steps, a.keep, a.python)
             command += ["--keep", str(a.keep)] if a.keep else []
+            command += ["--python"] * a.python
             await (await asyncio.create_subprocess_exec(sys.executable, *command)).wait()
 
 

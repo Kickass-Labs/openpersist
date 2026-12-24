@@ -47,6 +47,7 @@ If the command is missing, run `uv run openpersist docs`, or read `https://raw.g
 | Is a web page | Copy `openpersist.js` next to it, and read `web`. `openpersist docs` says where the file is |
 | Already uses OpenAI's Realtime API | Keep its code. Change the address, the key and the model's name: `protocol` |
 | Is an open source agent, such as Freefall or Opensky | Run `openpersist connect NAME` in its folder: `agents` |
+| Runs on slow or poor connections | WebRTC, one setting in both clients: `web` and `server`, under "WebRTC" |
 | Is in another language | A WebSocket with JSON: `protocol`, under "A whole session" |
 
 ## Python

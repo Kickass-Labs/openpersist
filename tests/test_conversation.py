@@ -947,3 +947,15 @@ async def test_a_model_that_is_done_and_says_nothing_is_not_asked_over_and_over(
         await show(socket, "two")  # it still looks when something changes
         await until(socket, "response.done")
         assert len(engine.prompts) == 3
+
+
+async def test_it_is_not_asked_again_at_once_when_the_screen_was_already_answered(store):
+    engine = Talker(["Hello."], *[[WAIT]] * 50)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "still")
+        for _ in range(2):
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+        await asyncio.sleep(0.3)
+    assert len(engine.prompts) == 2

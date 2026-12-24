@@ -13,11 +13,15 @@
 
 const KEEP_TRYING = 120_000; // milliseconds to go on connecting again after the connection breaks
 const OPEN_TIMEOUT = 10_000;
+const AGAIN_TIMEOUT = 5_000; // once it has worked, because a request sent while the network was away may never arrive
 const FRAME_TIMEOUT = 20_000; // milliseconds for a frame to arrive
 const RATE = 24_000;
 const TO_CALL = 6_000; // milliseconds for a WebRTC connection to come about, before a WebSocket is used instead
+const TAIL = 200; // milliseconds
+const SURE = 8; // milliseconds that the time of a frame may be wrong
 const TRIES = 3; // how often WebRTC may fail in a row once it has worked
-const LOST = 2_000; // milliseconds that a WebRTC connection may be silent before it is made again
+const LISTEN = 500; // milliseconds between looks at whether a WebRTC connection is still alive. The server shows it every second
+const LOST = 7; // looks in a row without a sign of life after which it is made again
 const MOST = 180_000; // letters of pictures in one event over WebRTC, which takes 256 KB at once
 const UNKNOWN =
   "unknown: the app was restarted, so this may or may not have happened. Check before doing it again";
@@ -33,6 +37,7 @@ export class SessionError extends Error {}
  * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in
  * speech of this many seconds starts an answer; with null, only `answer` does. With `early`, the model can also call
  * your functions while someone is still speaking: it is asked again after this many seconds of new speech, such as 0.3.
+ * `language`, such as "de", helps to write speech down; without it, the server finds out which one is spoken.
  */
 export async function connect(options) {
   const live = new LiveSession(options);
@@ -64,12 +69,14 @@ class LiveSession {
   #source = null;
   #lastShown = "";
   #shownAt = 0;
+  #connectedAt = 0;
   #seen = ""; // the newest frame given to `see`, because the server doesn't save it
   #frames = 0;
   #failedCalls = 0; // in a row, over WebRTC
   #calledOnce = false;
   #film = null; // what is watched, as a video track for WebRTC
   #microphone = null;
+  #heard = false; // whether sound went out over the WebSocket since the last `answer`
   #onItsWay = ""; // the frame that the server has not confirmed yet
   #arrival;
 
@@ -82,6 +89,7 @@ class LiveSession {
     session = "",
     pause = 0.5,
     early = null,
+    language = "",
     transport = "websocket",
   }) {
     if (!["websocket", "webrtc"].includes(transport)) throw new SessionError('transport must be "websocket" or "webrtc"');
@@ -91,7 +99,7 @@ class LiveSession {
     this.transport = transport; // the one in use: "webrtc" becomes "websocket" where it can't connect
     this.id = session;
     this.model = model;
-    this.#options = { server: server.replace(/\/$/, ""), key };
+    this.#options = { server: server.replace(/\/$/, ""), key, pause };
     this.#tools = new Map(tools.map((tool) => [tool.name, tool]));
     this.#settings = {
       type: "realtime",
@@ -108,6 +116,7 @@ class LiveSession {
         },
       },
     };
+    if (language) this.#settings.audio.input.transcription = { language };
     if (instructions !== undefined) this.#settings.instructions = instructions;
   }
 
@@ -129,6 +138,15 @@ class LiveSession {
   /** Asks for an answer now. After `say` and after speech, one comes by itself. */
   async answer() {
     this.#owed = true;
+    const calling = this.transport === "webrtc";
+    if (this.#options.pause === null && (calling ? this.#microphone : this.#heard)) {
+      // Nothing else says that this was all. Over WebRTC, sound travels separately, and the last of it is on its way.
+      if (calling) await new Promise((resolve) => setTimeout(resolve, TAIL));
+      this.#heard = false;
+      await this.#send("input_audio_buffer.commit");
+    }
+    // The video may still be on its way too, and the model should see something from its first answer on.
+    if (calling && this.#source && !this.#lastShown && !this.#line?.filmed) await this.#show();
     await this.#send("response.create");
   }
 
@@ -175,7 +193,8 @@ class LiveSession {
       if (filming) await this.#shoot();
       let pause = 10; // until the frame before has arrived
       if (!this.#onItsWay || filming) {
-        const due = !filming || Date.now() - this.#shownAt >= 500;
+        // At first, pictures would only be in the way of the video.
+        const due = !filming || Date.now() - Math.max(this.#shownAt, this.#connectedAt + 500) >= 500;
         if (this.#line && this.#queued === 0 && !this.#onItsWay && !this.#line.filmed && due) await this.#show();
         pause = Math.max(0, next - performance.now());
       }
@@ -213,7 +232,9 @@ class LiveSession {
       await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       const recorder = new AudioWorkletNode(context, "recorder", { numberOfOutputs: 0 });
       recorder.port.onmessage = ({ data }) => {
-        if (this.#line && !this.#line.hear) this.#sendNow("input_audio_buffer.append", { audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+        if (!this.#line || this.#line.hear) return;
+        this.#heard = true;
+        this.#sendNow("input_audio_buffer.append", { audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
       };
       context.createMediaStreamSource(stream).connect(recorder);
       await context.resume();
@@ -300,7 +321,7 @@ class LiveSession {
     try {
       return await new Promise((resolve, reject) => {
         this.#end = resolve;
-        timeout = setTimeout(() => resolve({ code: 1006 }), OPEN_TIMEOUT);
+        timeout = setTimeout(() => resolve({ code: 1006 }), this.#began ? AGAIN_TIMEOUT : OPEN_TIMEOUT);
         const take = (data) => {
           const event = JSON.parse(data);
           try {
@@ -315,6 +336,7 @@ class LiveSession {
             } else if (event.type === "session.updated") {
               clearTimeout(timeout);
               this.#line = line;
+              this.#connectedAt = Date.now();
               if (line.show) [this.#calledOnce, this.#failedCalls] = [true, 0];
               line.show?.(this.#film?.track);
               line.hear?.(this.#microphone);
@@ -483,8 +505,15 @@ class LiveSession {
     if (!this.#mustGoOn || !this.#line) return; // without a connection, `#catchUp` does it
     this.#mustGoOn = false;
     const line = this.#line;
-    if (!line.filmed) await this.#show(); // over WebRTC the server waits for a frame of the video, once that has begun
-    if (this.#line === line) this.#sendNow("response.create");
+    // Once there is video, the server waits for a frame that shows what the functions did, and learns here which do.
+    let more;
+    if (line.filmed) {
+      await this.#shoot();
+      more = { frame_after: { ms: Date.now() + SURE } };
+      await new Promise((resolve) => setTimeout(resolve, SURE + 1));
+      await this.#shoot(); // which is certainly new enough, and need not wait for the next one of `watch`
+    } else await this.#show();
+    if (this.#line === line) this.#sendNow("response.create", more);
   }
 
   get #most() {
@@ -553,16 +582,21 @@ function dial(server, query, key, take, end) {
 /** The same over WebRTC, in the way of OpenAI's API. `show` and `hear` take a track, or null for none. */
 function call(server, query, key, take, end, fail) {
   const peer = new RTCPeerConnection();
-  const channel = peer.createDataChannel("oai-events");
+  const channel = peer.createDataChannel("oai-events", { protocol: "openpersist" });
   // Both are there from the start, so that nothing needs to be agreed again once there is something to send.
   const [sound, video] = ["audio", "video"].map((kind) => peer.addTransceiver(kind, { direction: "sendonly" }).sender);
   let timeout;
+  let looking;
+  let silent = 0;
   let open = true;
   const lost = () => (channel.readyState === "connecting" ? fail(new NoCall("WebRTC could not connect")) : end({ code: 1006 }));
   channel.onclose = lost;
   channel.onopen = () => clearTimeout(timeout);
   channel.onmessage = ({ data }) => {
     const { type, code, reason } = JSON.parse(data);
+    silent = 0;
+    // Counted in looks and not in time, so that a page that was busy for a while doesn't take that for silence.
+    if (type === "session.alive") return (looking ??= setInterval(() => ++silent >= LOST && lost(), LISTEN));
     if (type === "session.closed") return end({ code, reason });
     if (type === "input_image_buffer.video_started") line.filmed = true; // until then, pictures are sent
     take(data);
@@ -570,7 +604,7 @@ function call(server, query, key, take, end, fail) {
   peer.onconnectionstatechange = () => {
     clearTimeout(timeout);
     if (["failed", "closed"].includes(peer.connectionState)) lost();
-    else if (peer.connectionState !== "connected") timeout = setTimeout(lost, channel.readyState === "open" ? LOST : TO_CALL);
+    else if (channel.readyState === "connecting") timeout = setTimeout(lost, TO_CALL);
   };
   const connect = async () => {
     await peer.setLocalDescription();
@@ -599,6 +633,7 @@ function call(server, query, key, take, end, fail) {
     close() {
       open = false;
       clearTimeout(timeout);
+      clearInterval(looking);
       channel.onclose = channel.onmessage = peer.onconnectionstatechange = null;
       peer.close();
     },

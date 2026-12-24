@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.1.1"
+version = "0.2.0"
 dynamic = ["readme"]
 description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
 license = "Apache-2.0"
@@ -19,6 +19,8 @@ dependencies = [
     # For the server.
     "httpx>=0.28",
     "jsonschema>=4.23",
+    "sherpa-onnx>=2",
+    "numpy>=2",
     # It has nothing ready-made for a Mac with an Intel chip and Windows on ARM. The client works there without it.
     "pysilero-vad>=3.4; platform_machine != 'ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')",
 ]
@@ -30,8 +32,7 @@ Source = "https://github.com/Kickass-Labs/openpersist"
 [project.optional-dependencies]
 browser = ["playwright>=1.50"]
 webrtc = ["aiortc>=1.18"]
-words = ["sherpa-onnx>=2", "numpy>=2"]
-dev = ["openpersist[browser,webrtc,words]", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
+dev = ["openpersist[browser,webrtc]", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
 
 [project.scripts]
 openpersist = "openpersist.main:main"

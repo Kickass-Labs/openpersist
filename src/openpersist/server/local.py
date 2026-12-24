@@ -26,6 +26,7 @@ import zipfile
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -113,13 +114,27 @@ MODELS = {
 }
 
 
-# What writes speech down with --words: NVIDIA's small streaming model, 80 ms of sound at a time.
-SPEECH = "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
-SPEECH_FILE = (
-    f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{SPEECH}.tar.bz2",
-    102_813_625,
-    "7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
-)
+@dataclass(frozen=True)
+class SpeechModel:
+    folder: str  # as sherpa-onnx publishes it
+    size: int  # bytes of the download
+    sha256: str
+
+
+# What writes speech down, so that every model gets it as text. NVIDIA made both.
+EARS = {
+    "nemotron-3.5": SpeechModel(  # finds out by itself which of 28 languages is spoken
+        "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
+        475_271_763,
+        "c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a",
+    ),
+    "fastconformer": SpeechModel(  # English only, and lighter
+        "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8",
+        102_813_625,
+        "7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
+    ),
+}
+SPEECH_MODELS = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 
 
 def find(name: str) -> tuple[str, Model] | None:
@@ -239,17 +254,18 @@ def llama_server(computer: Computer, home: Path) -> Path:
     return program
 
 
-def speech_model(home: Path) -> Path:
-    """The folder of the model that writes speech down, downloaded if it isn't here yet."""
-    place = home / "speech" / SPEECH
+def speech_model(model: SpeechModel, home: Path) -> Path:
+    """The folder of a model that writes speech down, downloaded if it isn't here yet."""
+    place = home / "speech" / model.folder
     if not place.exists():
         place.parent.mkdir(parents=True, exist_ok=True)
+        url = f"{SPEECH_MODELS}/{model.folder}.tar.bz2"
         with (
             tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
             httpx.Client(follow_redirects=True, timeout=60) as http,
         ):
-            _unpack(_download(http, *SPEECH_FILE, Path(unfinished)), Path(unfinished))
-            (Path(unfinished) / SPEECH).rename(place)
+            _unpack(_download(http, url, model.size, model.sha256, Path(unfinished)), Path(unfinished))
+            (Path(unfinished) / model.folder).rename(place)
     return place
 
 
@@ -416,21 +432,37 @@ def _free_port() -> int:
 
 
 @asynccontextmanager
-async def serving(engine: ModelServer, port: int, home: Path, origins: list[str], words: Words | None = None):
-    """The service on this computer, with one model. With `words`, it reads what is said instead of hearing it."""
+async def serving(
+    engine: ModelServer,
+    port: int,
+    home: Path,
+    origins: list[str],
+    ears: Callable[[], Words | None] | None = None,
+):
+    """The service on this computer, with one model.
+
+    `ears` gives what writes speech down, so that the model reads what is said instead of hearing it. It is called at
+    once, because it may have to be downloaded, beside the model. Wait for the task that this gives.
+    """
     home.mkdir(parents=True, exist_ok=True)
     engine.silence, store = SILENCE, FileStore(home / "sessions.db")
-    if words:
-        engine.hears, engine.ears = False, words
+
+    async def listen() -> None:
+        if ears and (found := await asyncio.to_thread(ears)):
+            engine.ears, engine.hears = found, False
+
     await store.open()
+    listening = asyncio.create_task(listen())
     try:
         entry = door(os.environ.get("SERVER_KEY", ""))
         async with Service([engine], store, entry, SESSIONS, origins=origins).serve("127.0.0.1", port):
-            yield
+            yield listening
     finally:
+        listening.cancel()
+        await asyncio.gather(listening, return_exceptions=True)
         await engine.close()
-        if words:
-            await words.close()
+        if engine.ears:
+            await engine.ears.close()
         await store.close()
 
 
@@ -442,7 +474,7 @@ async def running(
     program: Path | str,
     origins: list[str],
     free: float = 0,
-    words: Words | None = None,
+    ears: Callable[[], Words | None] | None = None,
 ):
     """The service with a model in our own llama.cpp, ready to take sessions."""
     home.mkdir(parents=True, exist_ok=True)
@@ -453,15 +485,16 @@ async def running(
     engine.hears, engine.context = bool(model.hears), CONTEXT
     try:
         # The port first: if another one is running already, this says so before a long download.
-        async with serving(engine, port, home, origins, words):
+        async with serving(engine, port, home, origins, ears) as listening:
             await process.ready()
+            await listening
             if model.hears is None:  # someone's own file, which may be any model
                 [about] = await platforms.at(url)
-                engine.hears = bool(about.hears and not words)
+                engine.hears = bool(about.hears and not engine.ears)
                 await _try(engine, about)
             again = asyncio.create_task(process.keep_running())
             try:
-                yield
+                yield listening
             finally:
                 again.cancel()
     finally:
@@ -545,10 +578,31 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     return None
 
 
-def _words(home: Path) -> Words:
-    if not importlib.util.find_spec("sherpa_onnx"):  # said before the download
-        raise Problem('--words needs one more package. Install it with: uv tool install "openpersist[words]"')
-    return Words("", SPEECH, folder=str(speech_model(home)))
+def _ears(name: str, home: Path) -> Words | None:
+    if name == "none":
+        return None
+    if not importlib.util.find_spec("sherpa_onnx"):
+        print("Nothing can write speech down on this computer, so the model has to hear by itself.")
+        return None
+    try:
+        return Words("", name, folder=str(speech_model(EARS[name], home)))
+    except (Problem, httpx.HTTPError, OSError, ValueError, RuntimeError) as e:
+        # Typed programs work without it, and it is tried again at the next start.
+        print(f"The speech model could not be had, so the model has to hear by itself: {e}", flush=True)
+        return None
+
+
+def _speech_download(name: str, home: Path) -> list[tuple[float, str]]:
+    """The GB and what they are for, if it isn't here yet."""
+    if name == "none" or (home / "speech" / EARS[name].folder).exists():
+        return []
+    return [(EARS[name].size / 1e9, "what writes speech down")]
+
+
+def _said(downloads: list[tuple[float, str]]) -> str:
+    if not downloads:
+        return ""
+    return f" This downloads about {sum(d[0] for d in downloads):.1f} GB, once: {' and '.join(d[1] for d in downloads)}."
 
 
 async def up(a: argparse.Namespace) -> None:
@@ -560,6 +614,7 @@ async def up(a: argparse.Namespace) -> None:
     computer = this_computer()
     chosen = a.model or computer.model()
     ours = None if a.at else find(chosen)
+    ears = partial(_ears, a.ears, a.folder)
     # Our own model is taken if it was downloaded before, and then what else is here, also under the same name.
     if ours is None or (ours[1].download and not _is_here(ours[1], _weights(a.folder))):
         engine = await borrow(a.model or "", a.at, computer)
@@ -570,10 +625,11 @@ async def up(a: argparse.Namespace) -> None:
                     f" {ENOUGH:,} are better.",
                     flush=True,
                 )
-            if not (engine.hears or a.words):
-                print("It takes no sound. Add --words to have speech written down for it.", flush=True)
-            words = await asyncio.to_thread(_words, a.folder) if a.words else None
-            return await _serve(serving(engine, a.port, a.folder, a.origin, words), a.port, engine.model)
+            if not engine.hears and a.ears == "none":
+                print("It takes no sound. Leave out --ears to have speech written down for it.", flush=True)
+            if downloads := _speech_download(a.ears, a.folder):
+                print(_said(downloads).strip(), flush=True)
+            return await _serve(serving(engine, a.port, a.folder, a.origin, ears), a.port, engine.model)
     name, model = ours
     if computer.gpu:
         print(f"{computer.gpu}, {computer.memory:.0f} GB")
@@ -581,8 +637,8 @@ async def up(a: argparse.Namespace) -> None:
         print("No NVIDIA card found. Another card is used if it can be; without one, answers take very long.")
     program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
     new = model.download and not _is_here(model, _weights(a.folder))
-    download = f" This downloads the model itself, about {model.download} GB, once." if new else ""
-    print(f"Starting {name}.{download}", flush=True)
+    downloads = [(model.download, "the model itself")] * bool(new) + _speech_download(a.ears, a.folder)
+    print(f"Starting {name}.{_said(downloads)}", flush=True)
     needed = _fast_from(model)
     if computer.system != "Darwin" and computer.free < needed <= computer.memory:  # on a Mac we only guess
         print(
@@ -590,12 +646,12 @@ async def up(a: argparse.Namespace) -> None:
             f" {needed:.0f} would be better. Close other programs and start again to change that.",
             flush=True,
         )
-    words = await asyncio.to_thread(_words, a.folder) if a.words else None
-    await _serve(running(chosen, a.port, a.folder, program, a.origin, computer.free, words), a.port, name)
+    await _serve(running(chosen, a.port, a.folder, program, a.origin, computer.free, ears), a.port, name)
 
 
 async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
-    async with service:
+    async with service as listening:
+        await listening
         print(f"\nReady at ws://127.0.0.1:{port} with the model {name}. Ctrl+C stops it.", flush=True)
         if os.environ.get("SERVER_KEY"):
             print("Programs need the same key, in OPENPERSIST_KEY.", flush=True)
@@ -608,8 +664,8 @@ async def list_models(home: Path) -> None:
     found, notes = await platforms.here()
     if computer.gpu:
         print(f"This computer: {computer.gpu}, {computer.memory:.0f} GB\n")
-    rows = []
-    for model in best(found, computer) + [m for m in found if not m.lacks and not m.known]:
+    rows, others = [], best(found, computer)
+    for model in others + [m for m in found if not m.lacks and not m.known]:
         senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
         rows.append((model.name, model.platform, senses if model.known else "tried when you start it"))
     for name, model in MODELS.items():
@@ -618,7 +674,8 @@ async def list_models(home: Path) -> None:
             continue  # that one is taken
         if computer.fits(model.download) or name == computer.model():
             senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
-            best_one = ", suits this computer best" if name == computer.model() else ""
+            # Nobody has to download another one if there is one that works.
+            best_one = ", suits this computer best" * (name == computer.model() and (here or not others))
             rows.append(
                 (name, "downloaded" if here else f"{model.download} GB to download", senses + best_one)
             )
@@ -681,9 +738,11 @@ def main(arguments: list[str]) -> None:
         help="use a model that runs elsewhere, such as https://gpu.example.com; ENGINE_KEY is its key, if it has one",
     )
     p.add_argument(
-        "--words",
-        action="store_true",
-        help="write speech down while it is spoken, with a small model of its own on the processor (English only)",
+        "--ears",
+        choices=[*EARS, "none"],
+        default=next(iter(EARS)),
+        help="what writes down speech for the model: nemotron-3.5 knows 28 languages, fastconformer is lighter and"
+        " knows English only. With none, the model hears by itself, if it can",
     )
     p.add_argument(
         "--port", type=int, default=8080, help="where your program connects; 8080 if you leave it out"

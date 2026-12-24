@@ -1,7 +1,9 @@
 """The JavaScript client in a real browser, with a scripted model and a pretend camera and microphone."""
 
 import asyncio
+import base64
 import json
+import os
 import sys
 import threading
 import wave
@@ -30,20 +32,55 @@ CONNECT = """async (options) => {
 }"""
 
 
+def _chromium(recording):
+    flags = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
+    return {"args": flags + ([f"--use-file-for-fake-audio-capture={recording}"] if recording else [])}
+
+
+# BROWSER=firefox or webkit, which is Safari's engine, runs these tests there. Only Chromium can take a recording for
+# the microphone, so in the others the page plays it.
+BROWSER = os.environ.get("BROWSER", "chromium")
+FLAGS = {
+    "chromium": _chromium,
+    "firefox": lambda _: {
+        "firefox_user_prefs": {"media.autoplay.default": 0, "media.autoplay.blocking_policy": 0}
+    },
+    "webkit": lambda _: {},
+}
+PLAYED = """(recording) => {
+    navigator.mediaDevices.getUserMedia = async (wanted) => {
+        const context = new AudioContext();
+        const buffer = await context.decodeAudioData(Uint8Array.from(atob(recording), (c) => c.charCodeAt()).buffer);
+        const source = Object.assign(context.createBufferSource(), { buffer });
+        const ear = context.createMediaStreamDestination();
+        source.connect(ear);
+        await context.resume();
+        source.start();
+        const camera = document.createElement("canvas");
+        camera.getContext("2d").fillRect(0, 0, 100, 100);
+        const [video] = camera.captureStream(10).getVideoTracks();
+        setInterval(() => camera.getContext("2d").fillRect(0, 0, 100, 100), 100);
+        return new MediaStream([...(wanted.video ? [video] : []), ...ear.stream.getAudioTracks()]);
+    };
+}"""
+
+
 @asynccontextmanager
 async def page_for(url, key="", recording=None):
     """The example's page. Its origin is known only once it is served, so it is given to the service here."""
     server = web.serve(url.split("/v1/")[0], key, "test", 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    flags = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
-    if recording:
-        flags.append(f"--use-file-for-fake-audio-capture={recording}")
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(args=flags)
+            browser = await getattr(p, BROWSER).launch(**FLAGS[BROWSER](recording))
             page = await browser.new_page()
+            if recording and BROWSER != "chromium":
+                played = base64.b64encode(Path(recording).read_bytes()).decode()
+                await page.add_init_script(f"({PLAYED})({json.dumps(played)})")
             page.set_default_timeout(10_000)
-            await page.goto(f"http://localhost:{server.server_port}")
+            # In a container, Firefox finds no way out to others from a page at `localhost`.
+            host = "127.0.0.1" if BROWSER == "firefox" else "localhost"
+            await page.goto(f"http://{host}:{server.server_port}")
             yield page
             await browser.close()
     finally:
@@ -55,7 +92,7 @@ class Anyone:
     """Lets the page in whatever its port is."""
 
     def __contains__(self, origin):
-        return origin.startswith("http://localhost:")
+        return origin.startswith(("http://localhost:", "http://127.0.0.1:"))
 
 
 @pytest.fixture(params=["websocket", "webrtc"])
@@ -68,6 +105,10 @@ def options(url, **more):
 
 
 async def test_the_example_sees_hears_and_acts(store, entry, tmp_path, transport):
+    if BROWSER == "webkit" and transport == "webrtc":
+        pytest.skip(
+            "on Linux, WebKit turns silence into loud noise on the way to WebRTC, also without our code"
+        )
     recording = str(tmp_path / "speech.wav")
     with wave.open(recording, "wb") as file:
         file.setnchannels(1)
@@ -229,6 +270,28 @@ async def test_it_acts_while_someone_is_still_speaking(store, tmp_path, transpor
         await page.evaluate("live.listen().then(() => 0)")
         await page.wait_for_function("pressed.length === 1")
         assert "input_audio_buffer.speech_stopped" not in await page.evaluate("heard")
+
+
+async def test_without_a_pause_only_the_page_decides_when_something_was_said(store, tmp_path, transport):
+    recording = str(tmp_path / "speech.wav")
+    with wave.open(recording, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(RATE)
+        file.writeframes(sound(30))
+    engine = Talker(["I heard you."])
+    async with (
+        serving(engine, store=store, origins=Anyone(), app="") as url,
+        page_for(url, recording=recording) as page,
+    ):
+        await page.evaluate(CONNECT, options(url, pause=None, transport=transport))
+        await page.evaluate("live.listen().then(() => 0)")
+        await page.wait_for_timeout(1000)
+        assert not engine.prompts
+        await page.evaluate("live.answer()")
+        while not engine.prompts:
+            await asyncio.sleep(0.01)
+    assert "input_audio" in kinds(engine.prompts[0][-1])
 
 
 async def test_what_a_function_changed_is_in_the_video_before_the_model_goes_on(store):

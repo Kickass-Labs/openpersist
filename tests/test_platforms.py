@@ -172,6 +172,16 @@ async def test_everything_on_this_computer_is_found(servers, monkeypatch):
     assert "lms server start" in note
 
 
+async def test_a_platform_without_a_model_says_how_to_get_one(servers, monkeypatch):
+    servers[0]["http://127.0.0.1:11434"] = OLLAMA | {"/api/tags": {"models": []}}
+    monkeypatch.setattr(platforms.shutil, "which", lambda program: "/bin/x" if program == "ollama" else None)
+    found, [note] = await platforms.here()
+    assert not found
+    assert "ollama pull" in note
+    with pytest.raises(Problem, match="ollama pull"):
+        await local.borrow("", "http://127.0.0.1:11434", Computer("Linux", False))
+
+
 async def test_a_server_that_makes_no_sense_does_not_hide_the_others(servers):
     running, _ = servers
     running |= {"http://127.0.0.1:11434": OLLAMA, "http://127.0.0.1:8000": {"/v1/models": {"data": [1]}}}
@@ -229,6 +239,7 @@ async def test_ollama_writes_speech_down(servers):
     assert await engine.write_down([sound]) == "Press it."
     [message] = json.loads(servers[1][-1].content)["messages"]
     assert message["images"] == ["UklGRg=="]
+    assert message["content"].endswith("\n[img]")  # after the words that ask for it
 
 
 async def test_ollama_says_when_a_prompt_is_too_long(servers):
@@ -373,6 +384,7 @@ async def test_the_list_says_what_works_what_does_not_and_what_to_type(
     assert "gemma4:e2b" in use
     assert "gemma-4-e4b" in use
     assert "gemma-4-12b" not in use  # too large
+    assert "suits this computer best" not in use  # the one in Ollama will do
     assert "can't call functions" in no
     assert "openpersist up --model" in no
 
@@ -430,7 +442,7 @@ async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
     monkeypatch.setattr(local, "_serve", serve)
     monkeypatch.setattr(local, "llama_server", no_download)
     monkeypatch.setattr(local, "_go_before_others", lambda: None)
-    options = {"at": "", "folder": tmp_path, "port": 8099, "origin": [], "words": False, "llama_server": None}
+    options = {"at": "", "folder": tmp_path, "port": 8099, "origin": [], "ears": "none", "llama_server": None}
     await local.up(argparse.Namespace(model="gemma-4-12b", **options))
     assert served == ["gemma-4-12b"]
     assert "Found gemma-4-12b in vLLM" in capsys.readouterr().out

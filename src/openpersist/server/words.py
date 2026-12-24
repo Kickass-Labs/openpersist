@@ -1,13 +1,13 @@
 """Writes speech down while it is being spoken, inside this service and without a graphics card.
 
-Any model that `sherpa-onnx` can stream works, such as NVIDIA's FastConformer. In the file that MODELS names:
+Any model that `sherpa-onnx` can stream works, such as NVIDIA's Nemotron 3.5 ASR. In the file that MODELS names:
 
-    [words]
+    [speech]
     engine = "sherpa-onnx"
-    folder = "/models/sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8"
+    folder = "/models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
 
     [gemma-4-12b]
-    ears = "words"
+    ears = "speech"
 
 The words are there when someone stops speaking, so an answer doesn't wait for them, and no sound is sent anywhere.
 """
@@ -15,6 +15,8 @@ The words are there when someone stops speaking, so an answer doesn't wait for t
 import asyncio
 import base64
 import io
+import math
+import os
 import wave
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -23,27 +25,43 @@ from typing import ClassVar
 
 from openpersist.server.engine import EngineError, ModelServer, Reply
 
-THREADS = 2  # for one piece of sound; more hardly helps
+# With one thread for each piece of sound, eight people could speak at once on a PC with 14 cores.
+THREADS = 1
+AT_ONCE = min(8, os.cpu_count() or 1)  # pieces of sound
+RATE = 16_000  # what the speech models take
+LEAD = (
+    0.2  # seconds of silence before the first word; without any, a model for many languages drops that word
+)
 TAIL = 0.6  # seconds of silence after the last word, so that it comes out too
 
 
 class Words(ModelServer):
     """Only writes speech down. Clients can't pick it."""
 
-    settings: ClassVar[dict[str, type]] = {"folder": str, "threads": int}
+    settings: ClassVar[dict[str, type]] = {"folder": str, "threads": int, "at_once": int}
     picked = needs_url = False
     separates_customers = True  # it keeps nothing between two recordings
     calls_tools = keeps_to_patterns = False
 
     def __init__(
-        self, url: str, model: str, *about, folder: str = "", threads: int = THREADS, recognizer=None
+        self,
+        url: str,
+        model: str,
+        *about,
+        folder: str = "",
+        threads: int = THREADS,
+        at_once: int = AT_ONCE,
+        recognizer=None,
     ):
         super().__init__(url, model)
         self._recognizer = recognizer or _load(Path(folder), threads)
-        self._pool = ThreadPoolExecutor(1, "words")  # sessions take turns, a fraction of a second each
+        self._pool = ThreadPoolExecutor(at_once, "words")
 
-    def follow(self, rate: int, on_words: Callable[[str], Awaitable[None]] | None = None) -> "Following":
-        return Following(self._recognizer, self._pool, rate, on_words)
+    def follow(
+        self, rate: int, on_words: Callable[[str], Awaitable[None]] | None = None, language: str = ""
+    ) -> "Following":
+        """`language` such as "de" helps a model that knows several. Without it, the model finds out by itself."""
+        return Following(self._recognizer, self._pool, rate, on_words, language)
 
     async def write_down(self, recordings: list[dict], customer: str = "", session: str = "") -> Reply:
         words = []
@@ -63,10 +81,12 @@ class Words(ModelServer):
 class Following:
     """What is being said in one recording. Words are only added, and never changed later."""
 
-    def __init__(self, recognizer, pool: ThreadPoolExecutor, rate: int, on_words):
+    def __init__(self, recognizer, pool: ThreadPoolExecutor, rate: int, on_words, language: str):
         self._recognizer, self._pool, self._rate, self._on_words = recognizer, pool, rate, on_words
         self._stream = recognizer.create_stream()
-        self._waiting = bytearray()
+        self._resampler = None if rate == RATE else Resampler(rate)
+        self._stream.set_option("language", language or "auto")
+        self._waiting = bytearray(int(LEAD * rate) * 2)
         self._working: asyncio.Task | None = None
         self.heard = 0  # bytes so far
         self.text = ""
@@ -103,17 +123,53 @@ class Following:
         import numpy
 
         samples = numpy.frombuffer(pcm, dtype=numpy.int16).astype(numpy.float32) / 32768
-        self._stream.accept_waveform(self._rate, samples)
+        if self._resampler:
+            samples = self._resampler(samples)
+        self._stream.accept_waveform(RATE, samples)
         while self._recognizer.is_ready(self._stream):
             self._recognizer.decode_stream(self._stream)
         return self._recognizer.get_result(self._stream)
+
+
+class Resampler:
+    """Brings sound to the rate of the speech models, piece by piece. sherpa-onnx could do that too, but it prints
+    four lines for each recording."""
+
+    WIDTH = 16  # zero crossings on each side
+
+    def __init__(self, rate: int):
+        import numpy
+
+        common = math.gcd(rate, RATE)
+        self._up, self._down = RATE // common, rate // common
+        cutoff = min(1, RATE / rate) * 0.95  # of what both rates can hold
+        self._half = math.ceil(self.WIDTH / cutoff)
+        away = numpy.arange(1 - self._half, self._half + 1) - numpy.arange(self._up)[:, None] / self._up
+        window = numpy.cos(numpy.pi / 2 * numpy.clip(away / self._half, -1, 1)) ** 2
+        self._filters = (cutoff * numpy.sinc(cutoff * away) * window).astype(numpy.float32)
+        self._held = numpy.zeros(self._half - 1, dtype=numpy.float32)
+        self._next = 0  # where the next sample is, in steps of 1 / up, from the first one that is held
+
+    def __call__(self, samples):
+        import numpy
+
+        held = numpy.concatenate([self._held, samples])
+        starts = max(0, len(held) - 2 * self._half + 1)  # places where a whole filter fits
+        at = numpy.arange(self._next, starts * self._up, self._down)
+        whole, part = at // self._up, at % self._up
+        windows = held[whole[:, None] + numpy.arange(2 * self._half)]
+        self._next += len(at) * self._down
+        gone = min(self._next // self._up, len(held))
+        self._next -= gone * self._up
+        self._held = held[gone:]
+        return numpy.einsum("ij,ij->i", windows, self._filters[part], dtype=numpy.float32)
 
 
 def _load(folder: Path, threads: int):
     try:
         import sherpa_onnx
     except ImportError as e:
-        raise ValueError('writing speech down here needs more: pip install "openpersist[words]"') from e
+        raise ValueError("writing speech down here needs more: pip install sherpa-onnx numpy") from e
     files = {}
     for part in ("encoder", "decoder", "joiner"):
         found = sorted(folder.glob(f"{part}*.onnx"), key=lambda file: "int8" not in file.name)
