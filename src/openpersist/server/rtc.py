@@ -178,6 +178,11 @@ class Call:
 
     # What a session uses
 
+    @property
+    def films(self) -> bool:
+        """Whether there is video. Answers then wait here for a fresh frame, and the session doesn't have to."""
+        return self._newest is not None
+
     async def send(self, text: str) -> None:
         if self._over.is_set() or self._channel is None or self._channel.readyState != "open":
             raise ConnectionClosedError(None, None)

@@ -152,6 +152,8 @@ async def test_frames_speech_and_text_reach_the_model_together_and_text_and_a_ca
         ]
         call = the_call(events)
         assert (call["name"], json.loads(call["arguments"])) == ("press", {"button": "Export"})
+        ids = [e[id] for e in events for id in ("event_id", "item_id", "response_id", "call_id") if e.get(id)]
+        assert max(map(len, ids)) <= 32  # OpenAI's limit, which LiveKit's client holds others to
         assert [item["type"] for item in events[-1]["response"]["output"]] == ["message", "function_call"]
 
         await send(socket, "response.create")  # has to wait for the result
@@ -959,3 +961,99 @@ async def test_it_is_not_asked_again_at_once_when_the_screen_was_already_answere
             await until(socket, "response.done")
         await asyncio.sleep(0.3)
     assert len(engine.prompts) == 2
+
+
+def picture_message(image, text=""):
+    words = [{"type": "input_text", "text": text}] if text else []
+    content = [*words, {"type": "input_image", "image_url": image}]
+    return {"type": "message", "role": "user", "content": content}
+
+
+async def show_in_message(socket, image, **more):
+    await send(socket, "conversation.item.create", item=picture_message(image, **more))
+    await until(socket, "conversation.item.done")
+
+
+@pytest.mark.parametrize("as_message", [False, True])
+async def test_an_answer_after_a_result_waits_for_the_screen_that_the_call_led_to(store, as_message):
+    """Freefall and LiveKit send the result and `response.create` at once, and the new screen a moment later."""
+    engine = Talker([press("Cat")], ["Done."])
+    before, after = IMAGE + "before", IMAGE + "after"
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        if as_message:
+            await show_in_message(socket, before)
+        else:
+            await show(socket, "before")
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await send(socket, "response.create")
+        await until(socket, "response.created")
+        await asyncio.sleep(0.1)
+        assert len(engine.prompts) == 1
+        if as_message:
+            await send(socket, "conversation.item.create", item=picture_message(after))
+        else:
+            await show(socket, "after")
+        await until(socket, "response.done")
+        assert after in json.dumps(engine.prompts[1][-1])
+
+
+async def test_a_result_that_changed_nothing_holds_an_answer_up_only_briefly(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.2)
+    engine = Talker([press("Cat")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "a")
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await send(socket, "response.create")
+        async with asyncio.timeout(2):
+            await until(socket, "response.done")
+
+
+@pytest.mark.parametrize("shows", ["nothing", "a photo", "the same screen again", "that it has looked"])
+async def test_nothing_is_waited_for_without_a_live_view_or_once_the_picture_is_there(
+    store, monkeypatch, shows
+):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
+    engine = Talker([press("Cat")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        if shows == "a photo":
+            await show_in_message(socket, IMAGE, text="This is my cat.")
+        elif shows != "nothing":
+            await show(socket, "a")
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        if shows == "the same screen again":
+            await show(socket, "a")
+        looked = {"frame_after": None} if shows == "that it has looked" else {}
+        await send(socket, "response.create", **looked)
+        async with asyncio.timeout(5):
+            await until(socket, "response.done")
+
+
+async def test_an_answer_that_waits_for_a_picture_can_be_stopped(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
+    engine = Talker([press("Cat")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "a")
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await send(socket, "response.create")
+        await until(socket, "response.created")
+        await asyncio.sleep(0.05)
+        await send(socket, "response.cancel")
+        async with asyncio.timeout(5):
+            done = (await until(socket, "response.done"))[-1]
+        assert done["response"]["status"] == "cancelled"

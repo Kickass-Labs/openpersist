@@ -506,7 +506,7 @@ class LiveSession {
     this.#mustGoOn = false;
     const line = this.#line;
     // Once there is video, the server waits for a frame that shows what the functions did, and learns here which do.
-    let more;
+    let more = { frame_after: null }; // the picture goes ahead of the question, or there is no new one
     if (line.filmed) {
       await this.#shoot();
       more = { frame_after: { ms: Date.now() + SURE } };

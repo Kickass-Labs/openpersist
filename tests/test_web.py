@@ -209,6 +209,16 @@ async def test_a_page_needs_no_model_name_if_the_server_has_one(store):
         assert await page.evaluate("live.model") == "test"
 
 
+async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store, monkeypatch, transport):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
+    engine = Talker([press("Export")], ["It is exported."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url, transport=transport))
+        await page.evaluate("live.see('data:image/jpeg;base64,b25l')")
+        async with asyncio.timeout(10):
+            assert await page.evaluate("live.ask('Export it')") == "It is exported."
+
+
 async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
     async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))

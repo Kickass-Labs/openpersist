@@ -58,6 +58,7 @@ MAX_UNSENT_SECONDS = 300  # of audio waiting for input_audio_buffer.commit
 TRY_AGAIN = 1  # second until a model server that is away is asked again; doubles from there, up to 5
 LOOK_AGAIN = 5  # seconds until a model that keeps watching is asked again, even if nothing changed
 WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written down; usually it takes 0.3
+WAIT_FOR_PICTURE = 1  # second after a result in which an answer waits for a picture that came later
 MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are dropped, and how many then stay
 STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
 MAX_ITEMS, KEEP_ITEMS = 60, 30  # the same for everything said and done
@@ -261,6 +262,9 @@ class Conversation:
         self._frame: dict | None = None  # the newest frame, unless an answer has already been given on it
         self._shown = ""  # the last frame we were sent
         self._calls: dict[str, dict] = {}  # calls whose result we are waiting for
+        self._live = False  # whether the client shows a screen, also as messages with only a picture
+        self._result_at: float | None = None  # when the last result came, until a picture comes after it
+        self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
         self._changed = asyncio.Event()
@@ -467,6 +471,8 @@ class Conversation:
                 await self._configure(_dict(event.get("session"), "session"))
             case "input_image_buffer.append":
                 self._see(event.get("image"))
+                self._live = True
+                self._show_result()
                 if id := event.get("event_id"):  # so that a client on a slow line knows when to send the next
                     await self._send("input_image_buffer.appended", client_event_id=id)
             case "input_audio_buffer.append":
@@ -490,6 +496,8 @@ class Conversation:
                 await self._save("deleted", {"id": id})
                 await self._send("conversation.item.deleted", item_id=id)
             case "response.create":
+                if "frame_after" in event:  # the client took care that the model gets a fresh look
+                    self._show_result()
                 await self._ask(event.get("response"))
             case "response.cancel":
                 if not self._stop("client_cancelled"):
@@ -821,6 +829,9 @@ class Conversation:
                 raise BadEvent("another item has this id")
             await self._save("result", {"id": id, "call_id": call_id, "output": output})
             self._add_result(id, call_id, output)
+            if self._live:
+                self._result_at = time.monotonic()
+                self._pictured.clear()
             self._changed.set()  # an answer may have been waiting for this
             return await self._send_item(self._items[id], before)
         content, role = item.get("content"), item.get("role")
@@ -857,7 +868,25 @@ class Conversation:
                     )
         shown = _user_item(id, [part for part in content if part["type"] == "input_text"])
         await self._say(shown, parts)
+        if any(part["type"] == "image_url" for part in parts):
+            self._live = self._live or len(parts) == 1
+            self._show_result()
         await self._send_item(shown, before)
+
+    def _show_result(self) -> None:
+        """A picture came, so the model can see what its last calls did."""
+        self._result_at = None
+        self._pictured.set()
+
+    async def _wait_for_picture(self) -> None:
+        """Apps made for other services ask for the next step together with a result, and send the screen a moment later.
+        The model would then decide on the screen from before its own click. Over WebRTC, `Call` waits for the video."""
+        if self._result_at is None or getattr(self.socket, "films", False):
+            return
+        left = self._result_at + WAIT_FOR_PICTURE - time.monotonic()
+        with suppress(TimeoutError):  # nothing changed, or the app shows nothing now
+            await asyncio.wait_for(self._pictured.wait(), max(0, left))
+        self._result_at = None
 
     async def _send_item(self, item: dict, before: str | None) -> None:
         """Confirms that an item is saved. Pictures are not sent back."""
@@ -1046,6 +1075,7 @@ class Conversation:
 
     async def _write(self, answer: "Answer") -> None:
         """Waits for a model server that is away, for as long as it takes. The client is told once."""
+        await self._wait_for_picture()
         if answer.early:
             return await self._write_early(answer)
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
@@ -1297,7 +1327,8 @@ def _drop(turns: list[list[dict]], type: str, keep: int, in_words: Callable[[dic
 
 
 def _id(kind: str) -> str:
-    return f"{kind}_{uuid.uuid4().hex}"
+    # At most 32 characters, as at OpenAI. LiveKit's client changes longer ones, and then no result finds its call.
+    return f"{kind}_{uuid.uuid4().hex[:20]}"
 
 
 def _message(id: str, status: str, text: str = "") -> dict:

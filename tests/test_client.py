@@ -50,6 +50,28 @@ async def test_functions_are_called_and_their_results_answered(store):
     assert engine.prompts[1][-1]["content"][0]["type"] == "image_url"  # a fresh look after the press
 
 
+@pytest.mark.parametrize("shown", ["watched", "seen once"])
+async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store, monkeypatch, shown):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
+
+    def press(button: str) -> str:
+        """Press a button"""
+        return "ok"
+
+    engine = Talker(_calls("Export"), ["It is exported."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url), tools=[press]) as live,
+    ):
+        if shown == "watched":
+            live.watch(picture, every=0.02)
+            await asyncio.sleep(0.1)
+        else:
+            await live.see(b"a screen")
+        async with asyncio.timeout(5):
+            assert await live.ask("Export it") == "It is exported."
+
+
 async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
     taken = []
 

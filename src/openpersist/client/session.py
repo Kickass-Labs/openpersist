@@ -45,6 +45,7 @@ FIRST_PAUSE = 0.25  # seconds before the first new try; it doubles from there, u
 HERE = "ws://127.0.0.1:8080"  # where a server you run yourself is
 LOCAL = ("localhost", "127.0.0.1", "::1")
 MOST_EVENTS = 10_000  # kept for a program that is not reading them; the oldest go first
+LOOKED = {"frame_after": None}  # so that the server doesn't wait for a picture that never comes
 UNKNOWN = "unknown: the app was restarted, so this may or may not have happened. Check before doing it again"
 
 
@@ -454,7 +455,7 @@ class LiveSession:
         if not self._must_go_on:
             return
         self._must_go_on = False
-        more = await self._show(socket, must=True) if self._picture else {}
+        more = await self._show(socket, must=True) if self._picture else LOOKED
         await _send_on(socket, "response.create", **more)
 
     async def _try(self, action: Callable[..., Awaitable]) -> None:
@@ -495,7 +496,7 @@ class LiveSession:
         await (await socket.ping())
 
     async def _show(self, socket, must: bool = False) -> dict:
-        """Returns what the server has to know to wait for this picture, if it went out as video."""
+        """Returns what the server has to know to wait for this picture, or that there is nothing to wait for."""
         async with self._showing:
             taken = time.monotonic()
             try:
@@ -510,13 +511,13 @@ class LiveSession:
                 if str(e) != self._no_picture:  # said once, and not twice a second
                     log.warning("no picture: %s", e)
                 self._no_picture = str(e)
-                return {}
+                return LOOKED
             self._no_picture = ""
             digest = hashlib.sha256(picture).hexdigest()
             if digest != self._last_shown:
                 await _send_on(socket, "input_image_buffer.append", image=_url(picture))
                 self._last_shown = digest
-        return {}
+        return LOOKED
 
     def _start(self, work) -> None:
         self._tasks.append(asyncio.create_task(work))
