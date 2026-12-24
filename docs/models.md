@@ -34,7 +34,7 @@ All four call your functions. A model that doesn't hear needs a second one that 
 openpersist up --model gemma-4-e4b
 ```
 
-It is downloaded once, 4 to 8 GB, and runs in [llama.cpp](https://github.com/ggml-org/llama.cpp).
+The model itself is downloaded once, 4 to 8 GB, and runs in [llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 ### Your own model file
 

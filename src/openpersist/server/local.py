@@ -386,7 +386,7 @@ async def up(a: argparse.Namespace) -> None:
         print("No NVIDIA card found. Another card is used if it can be; without one, answers take very long.")
     program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
     new = model.download and not _is_here(model, _weights(a.folder))
-    download = f" This downloads about {model.download} GB, once." if new else ""
+    download = f" This downloads the model itself, about {model.download} GB, once." if new else ""
     print(f"Starting {name}.{download}", flush=True)
     needed = _fast_from(model)
     if computer.system != "Darwin" and computer.free < needed <= computer.memory:  # on a Mac we only guess

@@ -17,7 +17,9 @@ uv tool install git+https://github.com/Kickass-Labs/openpersist
 openpersist up
 ```
 
-That runs a model on your own computer. It takes a graphics card, or a Mac with an Apple chip. The first start downloads [llama.cpp](https://github.com/ggml-org/llama.cpp) and a model that suits your computer, 4 to 8 GB. If you have the address and key of a server that already runs, [set those](docs/start.md#on-a-server-that-already-runs) instead.
+The first line installs openpersist, which is small: about 17 MB. The second runs a model on your own computer. It takes a graphics card, or a Mac with an Apple chip. Its first start downloads the model itself, once: 4 to 8 GB, because an open model is that big. [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs it, comes along.
+
+With a server that already runs, no model is downloaded. If you have its address and key, [set those](docs/start.md#on-a-server-that-already-runs) instead.
 
 Then, in a second window:
 

@@ -24,6 +24,8 @@ Open a new window, and install openpersist:
 uv tool install git+https://github.com/Kickass-Labs/openpersist
 ```
 
+It is small, about 17 MB. No model comes with it.
+
 ## 2. Get a server
 
 Take one of these two.
@@ -36,7 +38,7 @@ It is free, needs no key, and nothing leaves your computer. It takes a Windows o
 openpersist up
 ```
 
-The first start downloads a model that suits your computer, 4 to 8 GB. When it says this, it is ready:
+The first start downloads the model itself, one that suits your computer. That is 4 to 8 GB, because an open model is that big, and it happens once. When it says this, it is ready:
 
 ```text
 Ready at ws://127.0.0.1:8080 with the model gemma-4-12b. Ctrl+C stops it.
@@ -46,7 +48,7 @@ Leave that window open, and go on in a second one.
 
 ### On a server that already runs
 
-You need its address and a key. Set both in the window you work in.
+The model runs there, so nothing big is downloaded. You need the server's address and a key. Set both in the window you work in.
 
 On a Mac or Linux:
 
