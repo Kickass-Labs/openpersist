@@ -1,6 +1,6 @@
 # Checks with a real model
 
-These need the running server and the `dev` packages: `pip install -e '.[server,dev]'`.
+These need the running server and the `dev` packages: `pip install -e '.[dev]'`.
 
 ## Check recovery and load
 

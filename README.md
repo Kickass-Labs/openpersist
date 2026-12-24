@@ -8,63 +8,22 @@ Live sessions for open models. Video, audio and text stream in over one open con
 
 It is early. The connection may still change, and there is no speech out yet.
 
-## Use a server that is already running
+## Start
 
-You need its address, a key if it asks for one, and Python 3.11 or newer. The client is small and needs no GPU, no Docker and no database.
+You need [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the right Python by itself. The same two lines work on Windows, a Mac and Linux:
 
 ```
-pip install git+https://github.com/Kickass-Labs/openpersist
-export OPENPERSIST_SERVER=wss://live.example.com
-export OPENPERSIST_KEY=...
-python examples/thermostat.py gemma-4-12b
+uv tool install git+https://github.com/Kickass-Labs/openpersist
+openpersist up
 ```
 
-Then go on to [build with it](#build-with-it). Does your app already talk to OpenAI's Realtime API? Change its address and key, and [see what differs](docs/protocol.md#where-we-differ-from-openai).
+That runs a model on your own computer. It takes a graphics card, or a Mac with an Apple chip. The first start downloads [llama.cpp](https://github.com/ggml-org/llama.cpp) and a model that suits your computer, 4 to 8 GB. If you have the address and key of a server that already runs, [set those](docs/start.md#on-a-server-that-already-runs) instead.
 
-## Run it yourself
+Then, in a second window:
 
-One command runs everything on your own computer: Windows or Linux with a graphics card, or a Mac with an Apple chip. You need Python 3.11 or newer, and nothing else. The one that comes with Apple's developer tools is 3.9, which is too old.
-
-1. Get the code.
-
-   ```
-   git clone https://github.com/Kickass-Labs/openpersist
-   cd openpersist
-   ```
-
-2. Install it.
-
-   On a Mac or Linux:
-
-   ```
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -e '.[server]'
-   ```
-
-   On Windows, in PowerShell:
-
-   ```
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1
-   pip install -e '.[server]'
-   ```
-
-   If PowerShell says that running scripts is disabled, run `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window and try again.
-
-3. Start it, and leave the window open.
-
-   ```
-   openpersist up
-   ```
-
-   The first start downloads [llama.cpp](https://github.com/ggml-org/llama.cpp) and a model that suits your computer, 4 to 8 GB. It then prints the model's name.
-
-4. In a second window, run the smallest example, in which the model turns up the heating. Go to the same folder there and run the line with `activate` again.
-
-   ```
-   python examples/thermostat.py
-   ```
+- **Connect an agent that you like.** `openpersist connect opensky` does it, and [ten more](docs/agents.md) work the same way.
+- **Or build your own.** The [quick start](docs/start.md) has a first program to copy.
+- **Or keep the app you have.** If it uses OpenAI's Realtime API, [change the address, the key and the model's name](docs/protocol.md#with-openais-package).
 
 | Your computer | Model |
 | --- | --- |
@@ -149,7 +108,7 @@ python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12
 ## Develop
 
 ```
-pip install -e '.[server,dev]'
+pip install -e '.[dev]'
 playwright install chromium
 ruff check . && ruff format --check .
 pytest

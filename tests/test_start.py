@@ -1,4 +1,4 @@
-"""The code in docs/start.md and the event loop of docs/python.md, run as they stand there."""
+"""The programs in docs/start.md and docs/protocol.md, and the event loop of docs/python.md, run as they stand there."""
 
 import asyncio
 import os
@@ -16,7 +16,8 @@ SWITCH = {"name": "switch_light", "arguments": '{"room": "kitchen", "on": true}'
 
 
 async def test_the_guide_works_as_written(store, entry, tmp_path):
-    openai_way, sdk_way = python_in("start.md")
+    [sdk_way] = python_in("start.md")
+    [openai_way] = [code for code in python_in("protocol.md") if "asyncio.run" in code]
     [events] = [code for code in python_in("python.md") if code.startswith("async for event")]
     door, key = entry
     engine = Talker([[SWITCH]], ["It is on."], [[SWITCH]], ["It is on."], ["Yes."])

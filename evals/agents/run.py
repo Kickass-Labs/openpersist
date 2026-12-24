@@ -1,5 +1,5 @@
-"""Runs other people's agents against our session service: their own live client, our real service, a scripted
-model, and a real recording of someone speaking. See README.md.
+"""Runs other people's agents against our session service: connected with `openpersist connect`, their own live
+client, our real service, a scripted model, and a real recording of someone speaking. See README.md.
 
     python run.py FOLDER [agent ...]
 
@@ -60,15 +60,23 @@ def fetch(name: str, agent: Agent, folder: Path) -> Path:
     if not repo.exists():
         quiet("git", "clone", f"https://github.com/{agent.repository}", str(repo))
     quiet("git", "checkout", "--force", agent.commit, folder=repo)
-    for name_of_file, old, new in agent.changes:
-        file = repo / name_of_file
-        text = file.read_text()
-        assert text.count(old) == 1, f"{name_of_file} no longer has this once: {old}"
-        file.write_text(text.replace(old, new.replace("{server}", f"ws://127.0.0.1:{PORT}")))
     if agent.copy_to:
         (repo / agent.copy_to).parent.mkdir(exist_ok=True)
         shutil.copy(HERE / "drivers" / f"{name}.rs", repo / agent.copy_to)
     return repo
+
+
+async def run(*command, folder: Path, env: dict, output):
+    done = await asyncio.create_subprocess_exec(
+        *command, cwd=folder, env=env, stdout=output, stderr=subprocess.STDOUT
+    )
+    if await done.wait():
+        sys.exit(f"{' '.join(command)} failed. See {output.name}")
+
+
+def building(command: list[str]) -> list[str]:
+    what = command[: command.index("--")] if "--" in command else command
+    return [*what, "--no-run"] if "test" in what else ["build" if part == "run" else part for part in what]
 
 
 async def test(name: str, agent: Agent, folder: Path) -> bool:
@@ -78,20 +86,24 @@ async def test(name: str, agent: Agent, folder: Path) -> bool:
     if command[0] == "python":
         command[0] = sys.executable
     command = [str(drivers / part) if (drivers / part).is_file() else part for part in command]
-    if command[0] == "cargo":  # built first, so that the time limit is only about the run
-        what = command[: command.index("--")] if "--" in command else command
-        build = (
-            [*what, "--no-run"] if "test" in what else ["build" if part == "run" else part for part in what]
-        )
-        await asyncio.to_thread(subprocess.run, build, check=True)
-    where = {
-        "ADDRESS": f"{'wss://localhost' if agent.tls else 'ws://127.0.0.1'}:{PORT}/v1",
-        "FILES": str(folder),
-    }
-    env = {k: v for k, v in os.environ.items() if not k.endswith(("_KEY", "_TOKEN"))} | where
+    home = folder / "home" / name  # where the agent's settings go
+    home.mkdir(parents=True, exist_ok=True)
     certificate = folder / "localhost.pem" if agent.tls else None
+    env = {k: v for k, v in os.environ.items() if not k.endswith(("_KEY", "_TOKEN"))} | {
+        "OPENPERSIST_SERVER": f"{'wss://localhost' if agent.tls else 'ws://127.0.0.1'}:{PORT}",
+        "FILES": str(folder),
+        "SETTINGS": str(home / ".config"),
+    }
     with (folder / f"{name}.events").open("w") as events, (folder / f"{name}.output").open("w") as output:
         async with stand(agent.answers, PORT, events, folder / "frame-id", certificate) as model:
+            await run(
+                *(sys.executable, "-m", "openpersist.main", "connect", agent.repository.split("/")[1]),
+                folder=repo,
+                env=env | {"HOME": str(home), "SSL_CERT_FILE": str(folder / "certificate.pem")},
+                output=output,
+            )
+            if command[0] == "cargo":  # built first, so that the time limit is only about the run
+                await run(*building(command), folder=folder, env=env, output=output)
             driver = await asyncio.create_subprocess_exec(
                 *command, cwd=folder, env=env, stdout=output, stderr=subprocess.STDOUT
             )

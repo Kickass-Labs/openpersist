@@ -1,0 +1,180 @@
+"""`openpersist connect`, on small files that look like the agents' own. evals/agents runs the real ones."""
+
+import json
+import subprocess
+import threading
+import tomllib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from openpersist import agents
+from openpersist.agents import Problem, Server, ask, connect, find, setting, starting
+
+HERE = Server("ws://127.0.0.1:8080", "gemma-4-12b")
+AWAY = Server("wss://live.example.com", "qwen3.5-9b")
+DOCS = Path(__file__).parents[1] / "docs"
+
+REALTIME = 'new WebSocket(\n  "wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model),\n);\n'
+CHECK = 'const checks = {\n  openai: (model) => ["https://api.openai.com/v1/models/" + model],\n};\n'
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(agents.sys, "platform", "linux")
+    return home
+
+
+@pytest.fixture
+def opensky(tmp_path):
+    folder = tmp_path / "opensky"
+    (folder / "app").mkdir(parents=True)
+    (folder / "app/realtime.js").write_text(REALTIME)
+    (folder / "app/connections.js").write_text(CHECK)
+    return folder
+
+
+def test_an_agent_is_pointed_at_the_server(opensky):
+    said = connect(find("Opensky", opensky), HERE, opensky)
+    address = '"ws://127.0.0.1:8080/v1/realtime?model=" + encodeURIComponent("gemma-4-12b")'
+    assert address in (opensky / "app/realtime.js").read_text()
+    assert '["http://127.0.0.1:8080/v1/models"]' in (opensky / "app/connections.js").read_text()
+    assert "npm start" in said
+
+
+def test_connecting_again_takes_another_server(opensky):
+    for server in (HERE, AWAY, AWAY):
+        connect(find("opensky", opensky), server, opensky)
+    text = (opensky / "app/realtime.js").read_text()
+    assert '"wss://live.example.com/v1/realtime?model=" + encodeURIComponent("qwen3.5-9b")' in text
+
+
+def test_an_agent_that_has_changed_is_left_alone(opensky):
+    (opensky / "app/connections.js").write_text("// moved")
+    with pytest.raises(Problem, match="Nothing was changed"):
+        connect(find("opensky", opensky), HERE, opensky)
+    assert (opensky / "app/realtime.js").read_text() == REALTIME
+
+
+def test_the_wrong_folder_says_how_to_get_the_agent(tmp_path):
+    with pytest.raises(Problem, match="git clone https://github.com/saadkamal/opensky"):
+        connect(find("opensky", tmp_path), HERE, tmp_path)
+
+
+def test_two_agents_with_one_name_are_told_apart(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/live.ts").write_text("")
+    assert find("opendive", tmp_path).repository == "BOT-HARI-01/opendive"
+    assert find("opendive", tmp_path / "elsewhere").repository == "elreco/opendive"
+    with pytest.raises(Problem, match="I can connect freefall"):
+        find("skyfall", tmp_path)
+
+
+def test_settings_keep_what_is_there(home):
+    file = home / ".config/freefall/config.toml"
+    file.parent.mkdir(parents=True)
+    old = '# mine\ndecider = "openai"\n\n[base_urls]\ngoogle = "https://a.example"\n\n[voice]\non = true\n'
+    file.write_text(old)
+    connect(find("freefall", home), AWAY, home)
+    connect(find("freefall", home), AWAY, home)
+    assert tomllib.loads(file.read_text()) == {
+        "decider": "local",
+        "live_provider": "openai-realtime:qwen3.5-9b",
+        "base_urls": {"google": "https://a.example", "openai": "https://live.example.com/v1"},
+        "voice": {"on": True},
+    }
+    assert file.read_text().startswith("# mine\n")
+    assert file.with_name("config.toml.before-openpersist").read_text() == old
+
+
+def test_settings_written_in_another_way_are_left_alone(home):
+    file = home / ".config/freefall/config.toml"
+    file.parent.mkdir(parents=True)
+    old = 'base_urls = { google = "https://a.example" }\n'
+    file.write_text(old)
+    with pytest.raises(Problem, match="Set these in it yourself"):
+        connect(find("freefall", home), AWAY, home)
+    assert file.read_text() == old
+
+
+def test_a_new_settings_file_is_whole(home):
+    connect(find("deskdive", home), HERE, home)
+    settings = tomllib.loads((home / ".config/deskdive/deskdive.toml").read_text())
+    assert settings["routing"] == {"brain": "openpersist", "speech": "passthrough"}
+    assert settings["providers"]["openpersist"]["endpoint"] == "ws://127.0.0.1:8080/v1"
+
+
+def test_a_setting_goes_into_its_table():
+    assert setting("a = 1\n\n[t]\nb = 1\n", "", "c", "x") == 'a = 1\nc = "x"\n\n[t]\nb = 1\n'
+    assert setting("[t] # here\nb = 1", "t", "b", "x") == '[t] # here\nb = "x"\n'
+
+
+def test_the_key_is_named_and_never_shown(opensky, monkeypatch):
+    monkeypatch.setenv("OPENPERSIST_KEY", "op_secret")
+    agent = find("opensky", opensky)
+    assert "op_secret" not in connect(agent, AWAY, opensky)
+    assert starting(agent, True, windows=False) == 'OPENAI_API_KEY="$OPENPERSIST_KEY" npm start'
+    assert starting(agent, True, windows=True) == "$env:OPENAI_API_KEY = $env:OPENPERSIST_KEY; npm start"
+    assert starting(agent, False, windows=True) == '$env:OPENAI_API_KEY = "none"; npm start'
+
+
+@pytest.fixture
+def server():
+    class Answers(BaseHTTPRequestHandler):
+        def do_GET(self):
+            allowed = self.headers["Authorization"] == "Bearer good"
+            self.send_response(200 if allowed else 401)
+            self.end_headers()
+            models = [
+                {"id": "sees", "input_modalities": ["text", "image"], "tools": True},
+                {"id": "all", "input_modalities": ["text", "image", "audio"], "tools": True},
+            ]
+            self.wfile.write(json.dumps({"data": models}).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"ws://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_server_says_which_model(server):
+    assert ask(server, "good", "") == Server(server, "all")
+    assert ask(f"{server}/v1/", "good", "sees").model == "sees"
+    with pytest.raises(Problem, match="It has sees, all"):
+        ask(server, "good", "none")
+    with pytest.raises(Problem, match="did not take the key"):
+        ask(server, "bad", "")
+
+
+def test_a_wrong_address_is_explained():
+    with pytest.raises(Problem, match="openpersist up"):
+        ask("ws://127.0.0.1:9", "", "")
+    with pytest.raises(Problem, match="wss://"):
+        ask("ws://live.example.com", "key", "")
+    with pytest.raises(Problem, match="is not an address"):
+        ask("live.example.com", "", "")
+
+
+def test_the_guide_has_every_agent_as_it_is_connected():
+    parts = (DOCS / "agents.md").read_text(encoding="utf-8").split("\n## ")
+    for agent in agents.AGENTS:
+        [part] = [p for p in parts if f"github.com/{agent.repository}" in p and "openpersist connect" in p]
+        assert f"openpersist connect {agent.name}\n" in part
+        for command in agent.build:
+            assert command in part, (agent.repository, command)
+
+
+def test_freefall_on_a_mac_gets_its_own_setting(home, monkeypatch):
+    ran = []
+    monkeypatch.setattr(agents.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", lambda command, **_: ran.append(command))
+    connect(find("freefall", home), AWAY, home)
+    assert ran == [["defaults", "write", "ai.freefall.app", "liveProvider", "openai-realtime:qwen3.5-9b"]]

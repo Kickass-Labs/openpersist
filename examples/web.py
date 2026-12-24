@@ -49,9 +49,10 @@ class Page(BaseHTTPRequestHandler):
         super().__init__(*args)
 
     def do_GET(self) -> None:
-        if self.path not in FILES:
+        address = self.path.partition("?")[0]
+        if address not in FILES:
             return self.send_error(404)
-        path, kind = FILES[self.path]
+        path, kind = FILES[address]
         self.answer(200, kind, path.read_bytes())
 
     def do_POST(self) -> None:

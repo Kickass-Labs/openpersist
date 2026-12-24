@@ -15,7 +15,7 @@ FILES = Path(os.environ["FILES"])
 PICTURE = (FILES / "frame.jpg").read_bytes()
 SETTINGS = LLMConfig(
     dialect="openai_realtime",
-    base_url=os.environ["ADDRESS"].removesuffix("/v1"),
+    base_url=os.environ["OPENPERSIST_SERVER"],
     model="test",
     api_key_value="key",
 )

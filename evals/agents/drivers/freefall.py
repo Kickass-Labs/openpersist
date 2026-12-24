@@ -6,6 +6,7 @@ Unchanged, they insist on https, so the stand has a certificate of its own, and 
 import asyncio
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 import certifi
@@ -19,9 +20,10 @@ from freefall.types import Frame
 
 
 async def main():
-    # What `base_urls.openai` sets in their settings.
-    address = os.environ["ADDRESS"].replace("ws", "http", 1)
-    live = OpenAIRealtimeBackend("test", api_key="key", base_url=address)
+    [file] = Path(os.environ["SETTINGS"]).glob("*/config.toml")
+    settings = tomllib.loads(file.read_text())
+    model = settings["live_provider"].removeprefix("openai-realtime:")
+    live = OpenAIRealtimeBackend(model, api_key="key", base_url=settings["base_urls"]["openai"])
     await live.connect(LIVE_PROMPT, TOOLS)
     picture, answered, said = (FILES / "frame.jpg").read_bytes(), asyncio.Event(), []
 

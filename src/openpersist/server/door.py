@@ -20,11 +20,20 @@ class Guest:
 
 
 class Door:
+    ice_servers = (
+        ""  # what helps clients reach this service over WebRTC, as JSON in the form that browsers take
+    )
+
     paths: ClassVar[Mapping[str, str]] = {}  # addresses that the door answers itself, and the method of each
     watches = False  # whether to call `still` and `used` while a session is open
 
     async def open(self) -> None:
         """Called once, when the store is open."""
+
+    async def ice(self) -> str | None:
+        """`ice_servers`, for one more client, or None if none can get here over WebRTC. A service whose relay wants a
+        fresh password now and then asks for it here."""
+        return self.ice_servers
 
     async def who(self, key: str) -> Guest | None:
         """None refuses them. The key is empty if they sent none."""

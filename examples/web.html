@@ -66,6 +66,7 @@
       const live = await connect({
         server,
         model,
+        transport: new URLSearchParams(location.search).get("transport") ?? "websocket", // or "webrtc"
         key: async () => (await access()).key,
         instructions: "You see the user through their camera. Answer in one or two short sentences.",
         tools: [setLamp],

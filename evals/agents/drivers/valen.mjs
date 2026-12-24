@@ -15,7 +15,6 @@ let turns = 0;
 const live = new OpenAiRealtimeSession(
   {
     apiKey: "sk-proj-" + "0".repeat(32), // only its shape is checked
-    endpoint: `${process.env.ADDRESS}/realtime?model=test`,
     Socket: WebSocket,
     // The model has to name the picture it acts on.
     tagFrame: (image, id) => (fs.writeFileSync(path.join(files, "frame-id"), id), { image, scaleY: 1 }),

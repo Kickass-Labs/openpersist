@@ -12,6 +12,7 @@ import pytest
 from playwright.async_api import async_playwright
 from service import serving
 from test_conversation import FOREVER, RATE, WAIT, Talker, kinds, press, sound
+from test_rtc import shade
 
 sys.path.append(str(Path(__file__).parent.parent / "examples"))
 import web
@@ -22,7 +23,7 @@ CONNECT = """async (options) => {
     window.go = Promise.resolve();
     const run = async ({ button }) => { pressed.push(button); await go; return `${button} is pressed`; };
     const parameters = { type: "object", properties: { button: { type: "string" } }, required: ["button"] };
-    window.live = await connect({ tools: [{ name: "press", parameters, run }], ...options });
+    window.live = await connect({ tools: [window.next ?? { name: "press", parameters, run }], ...options });
     return live.id;
 }"""
 
@@ -55,11 +56,16 @@ class Anyone:
         return origin.startswith("http://localhost:")
 
 
+@pytest.fixture(params=["websocket", "webrtc"])
+def transport(request):
+    return request.param
+
+
 def options(url, **more):
     return {"server": url.split("/v1/")[0], "model": "test", **more}
 
 
-async def test_the_example_sees_hears_and_acts(store, entry, tmp_path):
+async def test_the_example_sees_hears_and_acts(store, entry, tmp_path, transport):
     recording = str(tmp_path / "speech.wav")
     with wave.open(recording, "wb") as file:
         file.setnchannels(1)
@@ -73,6 +79,7 @@ async def test_the_example_sees_hears_and_acts(store, entry, tmp_path):
         serving(engine, store=store, door=door, origins=() if key else Anyone(), app="") as url,
         page_for(url, key, recording) as page,
     ):
+        await page.goto(f"{page.url}?transport={transport}")
         await page.click("#start")
         await page.get_by_text("Model: It is red now.").wait_for()
         await page.get_by_text("You: Words 1").wait_for()
@@ -93,14 +100,14 @@ async def test_a_page_that_is_not_allowed_is_refused(store):
 
 
 @pytest.mark.parametrize("when", ["while the function runs", "while the model writes"])
-async def test_it_goes_on_after_the_server_was_gone(store, when):
+async def test_it_goes_on_after_the_server_was_gone(store, when, transport):
     running = when == "while the function runs"
     engine = Talker([press("Export")] if running else [FOREVER], ["Done."])
     async with serving(engine, store=store, app="", origins=Anyone()) as url:
         port = int(url.split("/v1/")[0].rsplit(":")[-1])
         opened = page_for(url)
         page = await opened.__aenter__()
-        await page.evaluate(CONNECT, options(url))
+        await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("window.go = new Promise((resolve) => (window.finish = resolve)); 0")
         await page.evaluate("window.asked = live.ask('Export it'); 0")
         if running:
@@ -115,14 +122,14 @@ async def test_it_goes_on_after_the_server_was_gone(store, when):
     assert json.dumps(engine.prompts[-1]).count("Export it") == 1 and len(engine.prompts) == 2
 
 
-async def test_a_new_page_does_not_repeat_a_call_it_knows_nothing_about(store):
+async def test_a_new_page_does_not_repeat_a_call_it_knows_nothing_about(store, transport):
     engine = Talker([press("Buy")], ["I will check first."])
     async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
-        id = await page.evaluate(CONNECT, options(url))
+        id = await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("window.go = new Promise(() => {}); live.say('Buy it')")
         await page.wait_for_function("pressed.length")
         await page.reload()
-        assert await page.evaluate(CONNECT, options(url, session=id)) == id
+        assert await page.evaluate(CONNECT, options(url, session=id, transport=transport)) == id
         while len(engine.prompts) < 2:
             await asyncio.sleep(0.01)
         assert await page.evaluate("pressed") == []
@@ -136,10 +143,10 @@ async def test_a_model_that_says_nothing_does_not_keep_the_page_waiting(store):
         assert await page.evaluate("live.ask('Hello')") == ""
 
 
-async def test_losing_the_network_and_leaving(store):
+async def test_losing_the_network_and_leaving(store, transport):
     engine = Talker([WAIT], ["Back."])
     async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
-        await page.evaluate(CONNECT, options(url))
+        await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("live.on('closed', ({ error }) => (window.why = error.message)); 0")
         await page.evaluate("live.see('data:image/jpeg;base64,b25l')")  # so that there is something to watch
         await page.evaluate("dispatchEvent(new Event('offline'))")
@@ -150,12 +157,31 @@ async def test_losing_the_network_and_leaving(store):
         await page.evaluate("live.close()")
         assert "closed by this page" in await page.evaluate("why")
         assert "closed by this page" in await page.evaluate("live.say('x').catch((e) => e.message)")
+        assert await page.evaluate("live.transport") == transport
 
 
 async def test_a_page_needs_no_model_name_if_the_server_has_one(store):
     async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, model=None))
         assert await page.evaluate("live.model") == "test"
+
+
+async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
+    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url))
+        between = await page.evaluate(
+            """async () => {
+              const taken = [];
+              live.watch(async () => {
+                taken.push(performance.now());
+                await new Promise((done) => setTimeout(done, 100));
+                return `data:image/jpeg;base64,${btoa(String(taken.length))}`;
+              }, { every: 0.15 });
+              await new Promise((done) => setTimeout(done, 1500));
+              return taken.slice(1).map((at, i) => at - taken[i]).sort((a, b) => a - b);
+            }"""
+        )
+        assert between[len(between) // 2] < 200
 
 
 async def test_frames_wait_for_each_other_on_a_slow_line(store):
@@ -182,3 +208,81 @@ async def test_frames_wait_for_each_other_on_a_slow_line(store):
         assert await page.evaluate("sent") == 1
         await page.evaluate("confirm()")
         await page.wait_for_function("sent === 2")
+
+
+async def test_what_a_function_changed_is_in_the_video_before_the_model_goes_on(store):
+    """The video and the results travel separately, so the server has to wait for the right frame."""
+    engine = Talker(*[[press("Next")] for _ in range(5)], ["Done."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(
+            """() => {
+              const wall = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+              window.paintWall = (shade) => {
+                const context = wall.getContext("2d");
+                context.fillStyle = `rgb(${shade}, ${shade}, ${shade})`;
+                context.fillRect(0, 0, 1280, 720);
+                context.fillStyle = "white"; // as there is on most screens
+                context.fillRect(0, 0, 200, 200);
+              };
+              window.wall = wall;
+              paintWall(20);
+              const run = ({ button }) => { pressed.push(button); paintWall(20 + 40 * pressed.length); };
+              window.next = { name: "press", parameters: { type: "object" }, run };
+            }"""
+        )
+        await page.evaluate(CONNECT, options(url, transport="webrtc"))
+        await page.evaluate("live.watch(wall); 0")
+        assert await page.evaluate("live.ask('Press it five times')") == "Done."
+        assert await page.evaluate("live.transport") == "webrtc"
+    shades = [
+        shade([p for m in prompt for p in m["content"] if p["type"] == "image_url"][-1])
+        for prompt in map(shown, engine.prompts)
+    ]
+    assert all(abs(seen - (20 + 40 * i)) < 5 for i, seen in enumerate(shades)), shades
+
+
+def shown(prompt):
+    return [message for message in prompt if isinstance(message["content"], list)]
+
+
+@pytest.mark.parametrize("why", ["not installed", "no way through"])
+async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monkeypatch):
+    engine = Talker(["Hello."])
+    if why == "not installed":
+        monkeypatch.setattr("openpersist.server.app.rtc", None)
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        if why == "no way through":  # the page never learns where the server is
+            await page.evaluate(
+                """() => {
+                  const { setRemoteDescription } = RTCPeerConnection.prototype;
+                  RTCPeerConnection.prototype.setRemoteDescription = function ({ type, sdp }) {
+                    return setRemoteDescription.call(this, { type, sdp: sdp.replace(/a=candidate.*\\r\\n/g, "").replace(/a=ice-pwd:./g, "a=ice-pwd:_") });
+                  };
+                }"""
+            )
+        await page.evaluate(CONNECT, options(url, transport="webrtc"))
+        assert await page.evaluate("live.transport") == "websocket"
+        assert await page.evaluate("live.ask('Hi')") == "Hello."
+
+
+async def test_a_page_is_told_why_webrtc_was_refused(store):
+    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        with pytest.raises(Exception, match="unknown model"):
+            await page.evaluate(CONNECT, options(url, model="other", transport="webrtc"))
+
+
+async def test_a_large_picture_is_made_to_fit(store):
+    engine = Talker(["Noise."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url, transport="webrtc"))
+        await page.evaluate(
+            """() => {
+              window.noise = Object.assign(document.createElement("canvas"), { width: 1280, height: 1280 });
+              const context = noise.getContext("2d");
+              const image = context.createImageData(1280, 1280);
+              for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+              context.putImageData(image, 0, 0);
+            }"""
+        )
+        assert await page.evaluate("live.ask('What is this?', { pictures: [noise] })") == "Noise."
+    assert "image_url" in kinds(engine.prompts[0][-1])

@@ -11,6 +11,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -89,7 +90,14 @@ async def stand(answers, port: int, log, frame: Path, certificate: Path | None =
                     async with connect(address, max_size=None) as session:
                         await asyncio.gather(pump(agent, session, ">>"), pump(session, agent, "<<"))
 
-                async with serve(tap, "127.0.0.1", port, ssl=tls, max_size=None):
+                async def models(connection, request):
+                    """`openpersist connect` asks for these. Everything else is a live connection."""
+                    if request.path == "/v1/models":
+                        address = f"http://127.0.0.1:{inside}/v1/models"
+                        async with httpx.AsyncClient(trust_env=False) as client:
+                            return connection.respond(200, (await client.get(address)).text)
+
+                async with serve(tap, "127.0.0.1", port, ssl=tls, max_size=None, process_request=models):
                     yield model
         finally:
             await store.close()

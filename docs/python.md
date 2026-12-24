@@ -17,7 +17,7 @@ async with openpersist.connect(
     print(await live.ask("Who is there?"))
 ```
 
-New here? Start with the [quick start](start.md), which has a program you can run.
+It needs Python 3.11 or newer. New here? Start with the [quick start](start.md), which has a program you can run.
 
 ## Connect
 

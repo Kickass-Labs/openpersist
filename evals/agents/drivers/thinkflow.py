@@ -13,7 +13,7 @@ FILES = Path(os.environ["FILES"])
 
 
 async def main():
-    live = OpenAIRealtime({"OPENAI_API_KEY": "key"}, f"{os.environ['ADDRESS']}/realtime?model=test")
+    live = OpenAIRealtime({"OPENAI_API_KEY": "key"})
     done = asyncio.Event()
 
     async def on(event):

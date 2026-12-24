@@ -170,7 +170,9 @@ class LiveSession:
             await self._send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
 
     def watch(self, picture: Callable[[], bytes | Awaitable[bytes]], every: float = 0.5) -> None:
-        """Keeps showing the JPEG or PNG that `picture` returns, and always a fresh one after your functions ran."""
+        """Keeps showing the JPEG or PNG that `picture` returns, and always a fresh one after your functions ran.
+
+        `every` is in seconds. On a slow line it is less often, because each picture waits until the last has arrived."""
         if self._picture:
             raise SessionError("this session is already watching something")
         self._picture = picture
@@ -383,9 +385,10 @@ class LiveSession:
 
     async def _watch(self, every: float) -> None:
         while True:
+            began = time.monotonic()
             if self._socket and not any(result is None for result in self._results.values()):
                 await self._try(self._show_and_wait)
-            await asyncio.sleep(every)
+            await asyncio.sleep(max(0, began + every - time.monotonic()))
 
     async def _show_and_wait(self, socket) -> None:
         """Until the server has it. On a slow line, frames would otherwise queue up, with everything else behind them."""

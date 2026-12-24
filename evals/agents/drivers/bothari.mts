@@ -9,7 +9,7 @@ const speech = fs.readFileSync(path.join(files, "speech24.pcm"));
 const lines = { type: "array", items: { type: "string" } };
 const act = { name: "act", description: "Run lines", parameters: { type: "object", properties: { lines }, required: ["lines"] } };
 
-const live = new OpenAiStyleLiveBackend("openai", { apiKey: "key", model: "test", prompt: "You are Opendive.", tools: [act] });
+const live = new OpenAiStyleLiveBackend("openai", { apiKey: "key", model: "gpt-realtime", prompt: "You are Opendive.", tools: [act] });
 let turns = 0;
 live.onEvent((event: any) => {
   console.log(event.kind, JSON.stringify(event).slice(0, 220));

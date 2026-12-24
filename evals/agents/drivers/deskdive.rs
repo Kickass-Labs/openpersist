@@ -27,22 +27,10 @@ fn picture(id: u64) -> BrainInput {
 
 #[tokio::test]
 async fn openpersist() {
-    let address = std::env::var("ADDRESS").unwrap();
-    let app = AppConfig::from_toml_str(&format!(
-        r#"
-        version = 1
-        [routing]
-        brain = "openpersist"
-        speech = "passthrough"
-        [providers.openpersist]
-        kind = "openai"
-        protocol = "openai-realtime"
-        endpoint = "{address}"
-        model = "test"
-        api_key_env = "CARGO_PKG_NAME" # any variable that is set; the stand checks no key
-        "#
-    ))
-    .unwrap();
+    let settings = Path::new(&std::env::var("SETTINGS").unwrap()).join("deskdive/deskdive.toml");
+    // Any variable that is set will do as the key; the stand checks none.
+    let settings = std::fs::read_to_string(settings).unwrap().replace("OPENAI_API_KEY", "CARGO_PKG_NAME");
+    let app = AppConfig::from_toml_str(&settings).unwrap();
     let home = tempfile::tempdir().unwrap();
     let models = RoutePlan::resolve(&app, &Catalog::builtin())
         .unwrap()

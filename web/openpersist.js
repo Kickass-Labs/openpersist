@@ -15,6 +15,10 @@ const KEEP_TRYING = 120_000; // milliseconds to go on connecting again after the
 const OPEN_TIMEOUT = 10_000;
 const FRAME_TIMEOUT = 20_000; // milliseconds for a frame to arrive
 const RATE = 24_000;
+const TO_CALL = 6_000; // milliseconds for a WebRTC connection to come about, before a WebSocket is used instead
+const TRIES = 3; // how often WebRTC may fail in a row once it has worked
+const LOST = 2_000; // milliseconds that a WebRTC connection may be silent before it is made again
+const MOST = 180_000; // letters of pictures in one event over WebRTC, which takes 256 KB at once
 const UNKNOWN =
   "unknown: the app was restarted, so this may or may not have happened. Check before doing it again";
 
@@ -25,7 +29,8 @@ export class SessionError extends Error {}
  *
  * `key` is a function that gets a fresh short-lived key from your own server, because each connection needs one.
  * Leave it out for a server without keys. A tool is `{name, description, parameters, run}`, where `parameters` is
- * a JSON Schema and `run` takes the arguments as one object. A `pause` in speech of this many seconds starts an
+ * a JSON Schema and `run` takes the arguments as one object. With `transport: "webrtc"`, video and sound take less of
+ * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in speech of this many seconds starts an
  * answer; with null, only `answer` does.
  */
 export async function connect(options) {
@@ -41,7 +46,7 @@ class LiveSession {
   #listeners = new Map();
   #cleanups = new Set();
 
-  #socket = null; // only while the session is ready to be used
+  #line = null; // the connection, over WebRTC or a WebSocket; only while the session is ready to be used
   #end = null; // ends the connection there is, or the one being made
   #waiting = []; // those who wait for the connection
   #began = false;
@@ -57,12 +62,19 @@ class LiveSession {
   #queued = 0;
   #source = null;
   #lastShown = "";
+  #shownAt = 0;
   #seen = ""; // the newest frame given to `see`, because the server doesn't save it
   #frames = 0;
+  #failedCalls = 0; // in a row, over WebRTC
+  #calledOnce = false;
+  #film = null; // what is watched, as a video track for WebRTC
+  #microphone = null;
   #onItsWay = ""; // the frame that the server has not confirmed yet
   #arrival;
 
-  constructor({ server = "ws://127.0.0.1:8080", model = "", key, instructions, tools = [], session = "", pause = 0.5 }) {
+  constructor({ server = "ws://127.0.0.1:8080", model = "", key, instructions, tools = [], session = "", pause = 0.5, transport = "websocket" }) {
+    if (!["websocket", "webrtc"].includes(transport)) throw new SessionError('transport must be "websocket" or "webrtc"');
+    this.transport = transport; // the one in use: "webrtc" becomes "websocket" where it can't connect
     this.id = session;
     this.model = model;
     this.#options = { server: server.replace(/\/$/, ""), key };
@@ -96,7 +108,7 @@ class LiveSession {
 
   /** Says something in writing, with pictures if you like, and asks for an answer unless told not to. */
   async say(text, { pictures = [], answer = true } = {}) {
-    await this.#say(await message(text, pictures));
+    await this.#say(await message(text, pictures, this.#most));
     if (answer) await this.answer();
   }
 
@@ -108,7 +120,7 @@ class LiveSession {
 
   /** Says something and waits for the model to answer in words, once it has made all its calls. */
   async ask(text, { pictures = [] } = {}) {
-    const item = await message(text, pictures);
+    const item = await message(text, pictures, this.#most);
     return new Promise((resolve, reject) => {
       const ask = { id: item.id, resolve, reject, heard: false };
       this.#asks.add(ask);
@@ -123,15 +135,16 @@ class LiveSession {
 
   /** Shows one new frame: a video, canvas or image element, or a data URL. The model looks at the newest one. */
   async see(picture) {
-    const image = await draw(picture);
+    const image = await draw(picture, this.#most);
     if (!image) return;
     this.#seen = image;
     await this.#send("input_image_buffer.append", { image });
   }
 
   /** Keeps showing a video or canvas element, a MediaStream (a camera or a shared screen), or what a function
-   * returns, every so many seconds. It always shows a fresh frame after your functions ran. Returns a function that stops it. */
-  watch(source, { every = 0.5 } = {}) {
+   * returns, every so many seconds, or less often on a slow line: 0.5 for pictures and 0.1 for video over WebRTC. It
+   * always shows a fresh frame after your functions ran. Returns a function that stops it. */
+  watch(source, { every } = {}) {
     if (this.#source) throw new SessionError("this session is already watching something");
     if (this.#failure) throw this.#failure;
     if (source instanceof MediaStream) {
@@ -142,13 +155,26 @@ class LiveSession {
     this.#source = source;
     let timer;
     const look = async () => {
-      if (this.#socket && this.#queued === 0 && !this.#onItsWay) await this.#show();
-      if (this.#source === source) timer = setTimeout(look, every * 1000);
+      const filming = this.transport === "webrtc";
+      const wait = (every ?? (filming ? 0.1 : 0.5)) * 1000;
+      const next = performance.now() + wait;
+      if (filming) await this.#shoot();
+      let pause = 10; // until the frame before has arrived
+      if (!this.#onItsWay || filming) {
+        const due = !filming || Date.now() - this.#shownAt >= 500;
+        if (this.#line && this.#queued === 0 && !this.#onItsWay && !this.#line.filmed && due) await this.#show();
+        pause = Math.max(0, next - performance.now());
+      }
+      if (this.#source === source) timer = setTimeout(look, pause);
     };
     look();
     return this.#keep(() => {
       clearTimeout(timer);
-      if (this.#source === source) this.#source = null;
+      if (this.#source !== source) return;
+      this.#source = null;
+      this.#film?.track.stop();
+      this.#film = null;
+      this.#line?.show?.(null);
     });
   }
 
@@ -159,7 +185,12 @@ class LiveSession {
     const own = !stream;
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: true });
     const context = new AudioContext();
+    const [track] = stream.getAudioTracks();
     const stop = this.#keep(() => {
+      if (this.#microphone === track) {
+        this.#microphone = null;
+        this.#line?.hear?.(null);
+      }
       context.close();
       if (own) stream.getTracks().forEach((track) => track.stop());
     });
@@ -168,10 +199,12 @@ class LiveSession {
       await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       const recorder = new AudioWorkletNode(context, "recorder", { numberOfOutputs: 0 });
       recorder.port.onmessage = ({ data }) => {
-        if (this.#socket) this.#sendNow("input_audio_buffer.append", { audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+        if (this.#line && !this.#line.hear) this.#sendNow("input_audio_buffer.append", { audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
       };
       context.createMediaStreamSource(stream).connect(recorder);
       await context.resume();
+      this.#microphone = track; // which WebRTC takes as it is
+      this.#line?.hear?.(track);
     } catch (error) {
       stop();
       throw error;
@@ -211,15 +244,18 @@ class LiveSession {
     while (!this.#failure) {
       let error;
       const { code, reason } = await this.#connection().catch((e) => ({ code: 0, reason: String((error = e)?.message ?? e) }));
-      const wasReady = this.#socket !== null;
-      this.#socket = null;
+      const wasReady = this.#line !== null;
+      this.#line = null;
       if (wasReady && !this.#failure) this.#tell("disconnected", { type: "disconnected" });
       this.#arrived();
       if (this.#failure) return;
+      // Once it has worked, a server that can't be reached is just away.
+      if ((error instanceof NoCall || (error instanceof Away && !this.#calledOnce)) && this.#giveUpCalling()) continue;
       if (error instanceof SessionError) throw error;
       if (wasReady) [giveUpAt, wait] = [Date.now() + KEEP_TRYING, 250];
       if (code >= 4000) throw new SessionError(reason || `the server ended the session (${code})`);
       if (!this.#began || Date.now() >= giveUpAt) {
+        if (error instanceof Refused) throw new SessionError(reason);
         // Browsers don't tell a page why a WebSocket was refused.
         throw new SessionError(reason || `no connection to ${this.#options.server}. Check the address, the model's name, the key, and whether this page may connect`);
       }
@@ -228,35 +264,46 @@ class LiveSession {
     }
   }
 
+  /** Whether to go on over a WebSocket. Some networks let nothing else through. */
+  #giveUpCalling() {
+    if (++this.#failedCalls < (this.#calledOnce ? TRIES : 1)) return false;
+    this.transport = "websocket";
+    this.#film?.track.stop();
+    this.#film = null;
+    console.warn("WebRTC can't connect here, so this session uses a WebSocket");
+    return true;
+  }
+
   /** One connection, from beginning to end. Returns why it ended. */
   async #connection() {
     const { server, key } = this.#options;
     const secret = typeof key === "function" ? await key() : key;
     if (this.#failure) return {};
     const query = new URLSearchParams({ ...(this.model && { model: this.model }), ...(this.id && { session: this.id }) });
-    // A page can't set headers here, so the key goes along as a protocol, as in OpenAI's API.
-    const socket = new WebSocket(`${server}/v1/realtime?${query}`, ["realtime", ...(secret ? [`openai-insecure-api-key.${secret}`] : [])]);
+    let line;
     let calls;
     let timeout;
     try {
       return await new Promise((resolve, reject) => {
         this.#end = resolve;
         timeout = setTimeout(() => resolve({ code: 1006 }), OPEN_TIMEOUT);
-        socket.onclose = resolve;
-        socket.onmessage = ({ data }) => {
+        const take = (data) => {
           const event = JSON.parse(data);
           try {
-            if (this.#socket) return this.#take(event);
+            if (this.#line) return this.#take(event);
             if (event.type === "session.created") {
               this.id = event.session.id;
               this.model = event.session.model;
               calls = event.session.unconfirmed_calls;
-              socket.send(JSON.stringify({ type: "session.update", session: this.#settings }));
+              line.send(JSON.stringify({ type: "session.update", session: this.#settings }));
             } else if (event.type === "error") {
               reject(new SessionError(event.error.message));
             } else if (event.type === "session.updated") {
               clearTimeout(timeout);
-              this.#socket = socket;
+              this.#line = line;
+              if (line.show) [this.#calledOnce, this.#failedCalls] = [true, 0];
+              line.show?.(this.#film?.track);
+              line.hear?.(this.#microphone);
               this.#catchUp(calls);
               this.#began = true;
               this.#waiting.splice(0).forEach(({ resolve }) => resolve());
@@ -266,11 +313,12 @@ class LiveSession {
             reject(error);
           }
         };
+        line = (this.transport === "webrtc" ? call : dial)(server, query, secret, take, resolve, reject);
       });
     } finally {
       clearTimeout(timeout);
-      this.#end = socket.onclose = socket.onmessage = null;
-      socket.close();
+      this.#end = null;
+      line?.close();
     }
   }
 
@@ -295,12 +343,12 @@ class LiveSession {
 
   async #ready() {
     if (this.#failure) throw this.#failure;
-    if (!this.#socket) await new Promise((resolve, reject) => this.#waiting.push({ resolve, reject }));
+    if (!this.#line) await new Promise((resolve, reject) => this.#waiting.push({ resolve, reject }));
   }
 
   /** Waits while the connection is being made again. */
   async #send(type, fields) {
-    if (!this.#socket && this.#began && ["conversation.item.create", "response.create"].includes(type)) {
+    if (!this.#line && this.#began && ["conversation.item.create", "response.create"].includes(type)) {
       if (this.#failure) throw this.#failure;
       return; // `#catchUp` sees to it
     }
@@ -309,7 +357,7 @@ class LiveSession {
   }
 
   #sendNow(type, fields) {
-    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify({ type, ...fields }));
+    this.#line?.send(JSON.stringify({ type, ...fields }));
   }
 
   async #say(item) {
@@ -322,7 +370,7 @@ class LiveSession {
     this.#failure = error;
     this.#arrived();
     this.#end?.({ code: 1000 });
-    this.#socket = null;
+    this.#line = null;
     for (const cleanup of [...this.#cleanups]) cleanup();
     for (const { reject } of [...this.#waiting.splice(0), ...this.#asks]) reject(error);
     this.#asks.clear();
@@ -410,7 +458,7 @@ class LiveSession {
   }
 
   #report(id) {
-    if (!this.#socket || this.#reported.has(id) || this.#results.get(id) == null) return;
+    if (!this.#line || this.#reported.has(id) || this.#results.get(id) == null) return;
     this.#reported.add(id);
     this.#sendNow("conversation.item.create", {
       item: { type: "function_call_output", call_id: id, output: this.#results.get(id) },
@@ -418,19 +466,41 @@ class LiveSession {
   }
 
   async #goOn() {
-    if (!this.#mustGoOn || !this.#socket) return; // without a connection, `#catchUp` does it
+    if (!this.#mustGoOn || !this.#line) return; // without a connection, `#catchUp` does it
     this.#mustGoOn = false;
-    const socket = this.#socket;
-    await this.#show();
-    if (this.#socket === socket) this.#sendNow("response.create");
+    const line = this.#line;
+    if (!line.filmed) await this.#show(); // over WebRTC the server waits for a frame of the video, once that has begun
+    if (this.#line === line) this.#sendNow("response.create");
+  }
+
+  get #most() {
+    return this.transport === "webrtc" ? MOST : Infinity;
+  }
+
+  /** The next frame of the video for WebRTC. */
+  async #shoot() {
+    try {
+      const picture = await paint(typeof this.#source === "function" ? await this.#source() : this.#source, this.#film?.canvas);
+      if (!picture || !this.#source) return;
+      if (!this.#film) {
+        const [track] = picture.captureStream(0).getVideoTracks();
+        track.contentHint = "detail"; // words must stay readable, even if there are fewer frames then
+        this.#film = { canvas: picture, track };
+        this.#line?.show?.(track);
+      }
+      this.#film.track.requestFrame();
+    } catch (error) {
+      console.warn("no picture this time:", error);
+    }
   }
 
   async #show() {
     if (!this.#source) return;
     try {
-      const image = await draw(typeof this.#source === "function" ? await this.#source() : this.#source);
-      if (!image || image === this.#lastShown || !this.#socket) return;
+      const image = await draw(typeof this.#source === "function" ? await this.#source() : this.#source, this.#most);
+      if (!image || image === this.#lastShown || !this.#line) return;
       this.#lastShown = image;
+      this.#shownAt = Date.now();
       this.#onItsWay = `frame_${++this.#frames}`;
       clearTimeout(this.#arrival);
       // The browser may take minutes to notice that a connection is dead.
@@ -442,22 +512,124 @@ class LiveSession {
   }
 }
 
-/** A JPEG as a data URL, at most 1280 pixels wide or high, or null if there is nothing to see yet. */
-async function draw(picture) {
-  if (!picture || typeof picture === "string") return picture;
-  if (picture instanceof HTMLVideoElement && picture.readyState < 2) return null;
+/** WebRTC could not connect, though a WebSocket still may. */
+class NoCall extends Error {}
+
+/** Nothing answers at the server's address. */
+class Away extends Error {}
+
+/** The server said why not. */
+class Refused extends Error {}
+
+/** A WebSocket. `take` gets what comes in, and `end` a code and a reason. */
+function dial(server, query, key, take, end) {
+  // A page can't set headers here, so the key goes along as a protocol, as in OpenAI's API.
+  const socket = new WebSocket(`${server}/v1/realtime?${query}`, ["realtime", ...(key ? [`openai-insecure-api-key.${key}`] : [])]);
+  socket.onclose = end;
+  socket.onmessage = ({ data }) => take(data);
+  return {
+    send: (text) => socket.readyState === WebSocket.OPEN && socket.send(text),
+    close() {
+      socket.onclose = socket.onmessage = null;
+      socket.close();
+    },
+  };
+}
+
+/** The same over WebRTC, in the way of OpenAI's API. `show` and `hear` take a track, or null for none. */
+function call(server, query, key, take, end, fail) {
+  const peer = new RTCPeerConnection();
+  const channel = peer.createDataChannel("oai-events");
+  // Both are there from the start, so that nothing needs to be agreed again once there is something to send.
+  const [sound, video] = ["audio", "video"].map((kind) => peer.addTransceiver(kind, { direction: "sendonly" }).sender);
+  let timeout;
+  let open = true;
+  const lost = () => (channel.readyState === "connecting" ? fail(new NoCall("WebRTC could not connect")) : end({ code: 1006 }));
+  channel.onclose = lost;
+  channel.onopen = () => clearTimeout(timeout);
+  channel.onmessage = ({ data }) => {
+    const { type, code, reason } = JSON.parse(data);
+    if (type === "session.closed") return end({ code, reason });
+    if (type === "input_image_buffer.video_started") line.filmed = true; // until then, pictures are sent
+    take(data);
+  };
+  peer.onconnectionstatechange = () => {
+    clearTimeout(timeout);
+    if (["failed", "closed"].includes(peer.connectionState)) lost();
+    else if (peer.connectionState !== "connected") timeout = setTimeout(lost, channel.readyState === "open" ? LOST : TO_CALL);
+  };
+  const connect = async () => {
+    await peer.setLocalDescription();
+    const headers = { "Content-Type": "application/sdp", ...(key && { Authorization: `Bearer ${key}` }) };
+    const address = `${server.replace(/^ws/, "http")}/v1/realtime/calls?${query}`;
+    const answer = await fetch(address, { method: "POST", headers, body: peer.localDescription.sdp }).catch((error) => {
+      throw new Away(String(error));
+    });
+    const text = await answer.text();
+    if (!open) return;
+    if (answer.status === 501 || text === "not found\n") throw new NoCall(text);
+    if (!answer.ok) throw new Refused(text.trim());
+    timeout = setTimeout(lost, TO_CALL);
+    await peer.setRemoteDescription({ type: "answer", sdp: text });
+  };
+  connect().catch(fail);
+  const line = {
+    filmed: false,
+    send(text) {
+      if (channel.readyState !== "open") return;
+      if (text.length > peer.sctp.maxMessageSize) throw new SessionError("this is too large for WebRTC; use a WebSocket");
+      channel.send(text);
+    },
+    show: (track) => video.replaceTrack(track ?? null).catch(() => {}),
+    hear: (track) => sound.replaceTrack(track ?? null).catch(() => {}),
+    close() {
+      open = false;
+      clearTimeout(timeout);
+      channel.onclose = channel.onmessage = peer.onconnectionstatechange = null;
+      peer.close();
+    },
+  };
+  return line;
+}
+
+/** Draws a picture, at most 1280 pixels wide or high. Null if there is nothing to see yet. */
+async function paint(picture, canvas = document.createElement("canvas"), most = 1280) {
+  if (typeof picture === "string") {
+    const image = new Image();
+    image.src = picture;
+    await image.decode();
+    picture = image;
+  }
+  if (!picture || (picture instanceof HTMLVideoElement && picture.readyState < 2)) return null;
   const width = picture.videoWidth || picture.naturalWidth || picture.width;
   const height = picture.videoHeight || picture.naturalHeight || picture.height;
   if (!width || !height) return null;
-  const scale = Math.min(1, 1280 / Math.max(width, height));
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [Math.round(width * scale), Math.round(height * scale)];
-  canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.8);
+  const scale = Math.min(1, most / Math.max(width, height));
+  const size = [Math.round(width * scale), Math.round(height * scale)];
+  if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size;
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 
-async function message(text, pictures) {
-  const images = (await Promise.all(pictures.map(draw))).filter(Boolean);
+/** A JPEG as a data URL of at most so many letters, or null if there is nothing to see yet. */
+async function draw(picture, most = Infinity) {
+  if (typeof picture === "string" && picture.length <= most) return picture;
+  let canvas = await paint(picture);
+  if (!canvas) return null;
+  let image;
+  for (let size = 1280; ; size *= 0.75) {
+    for (const quality of [0.8, 0.6, 0.4]) {
+      image = canvas.toDataURL("image/jpeg", quality);
+      if (image.length <= most) return image;
+    }
+    canvas = await paint(canvas, undefined, size * 0.75);
+  }
+}
+
+async function message(text, pictures, most) {
+  const images = (await Promise.all(pictures.map((picture) => draw(picture, most / pictures.length)))).filter(Boolean);
   const content = [{ type: "input_text", text }, ...images.map((image_url) => ({ type: "input_image", image_url }))];
   const id = `item_${Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
   return { id, type: "message", role: "user", content };

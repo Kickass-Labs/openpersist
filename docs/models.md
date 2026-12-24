@@ -63,7 +63,7 @@ The first start downloads about 20 GB. To run another model, copy `.env.example`
 Do you have vLLM or llama.cpp running, on this computer or on a rented GPU? Then start only the session server and point it there. That part needs no GPU.
 
 ```
-pip install "openpersist[server] @ git+https://github.com/Kickass-Labs/openpersist"
+uv tool install git+https://github.com/Kickass-Labs/openpersist
 export ENGINE=vllm                          # or llama.cpp
 export ENGINE_URL=https://gpu.example.com   # without /v1
 export ENGINE_KEY=its-key                   # if it asks for one

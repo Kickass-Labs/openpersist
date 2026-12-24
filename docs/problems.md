@@ -18,6 +18,16 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | Close code `4001` | The same session was opened somewhere else. Only the newest connection counts |
 | Close code `4004` | The model had nothing to do for some minutes, and the service ends such sessions. Nothing is lost: connect again with the session's id |
 
+## Installing, and connecting an agent
+
+| What you see | What to do |
+| --- | --- |
+| `uv` or `openpersist` is not found | Open a new window. If that doesn't help, run `uv tool update-shell` and open another |
+| `Run this in ...'s folder` | `openpersist connect` changes the agent's code, so go to its folder first. The message says how to get it |
+| `... has changed since we tested it` | The agent moved the place where its address is. Nothing was changed. [Connect it by hand](agents.md#any-other-agent), and please [tell us](https://github.com/Kickass-Labs/openpersist/issues) |
+| `The server part is missing` | There is no ready-made speech detection for a Mac with an Intel chip or Windows on ARM. Use a server somewhere else |
+| The agent says that the key is wrong | Start it in the window where `OPENPERSIST_KEY` is set, with the line that `connect` printed |
+
 ## In a session
 
 | What you see | What to do |
@@ -36,11 +46,9 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | --- | --- |
 | `Answers will start later than they could` | Other programs use the graphics memory. Close them and start again, or take a smaller model |
 | `Port 8080 is in use` | Perhaps another `openpersist up` runs in another window. Use or stop that one, or add `--port 8081` and set `OPENPERSIST_SERVER` to `ws://127.0.0.1:8081` |
-| The installation goes on for minutes, trying older and older versions | Your Python is older than 3.11. Get a newer one, delete the folder `.venv` and make it again |
 | `No NVIDIA card found` | It also uses cards from AMD and Intel. Without any, answers take very long |
 | `The model could not be started` | The lines below it say why. Most often there is too little memory: try `--model gemma-4-e2b` |
 | `Macs with an Intel chip are too slow` | Use a server somewhere else |
-| `running scripts is disabled`, in PowerShell | Run `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window and try again |
 
 ## Still stuck?
 

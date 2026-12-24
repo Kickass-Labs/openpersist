@@ -3,6 +3,7 @@ going wrong: a bad network, crashes, and a model server that goes away.
 
     python evals/pipes.py --minutes 10
     python evals/pipes.py --minutes 10 --web     # the app is a web page in Chromium, with web/openpersist.js
+    python evals/pipes.py --minutes 10 --webrtc  # the same page over WebRTC, with its pictures still as JPEG
 
 Needs no GPU. The model is a stand-in that calls `count` with the next number and always knows what it should have been
 sent, so nothing here depends on how clever a model is.
@@ -149,7 +150,7 @@ class Network:
 
     def __init__(self, port: int, delay: float, bandwidth: float):
         self.port, self.delay, self.bandwidth = port, delay, bandwidth
-        self.flows, self.open = set(), asyncio.Event()
+        self.flows, self.calls, self.open = set(), [], asyncio.Event()
         self.open.set()
 
     async def serve(self) -> int:
@@ -179,8 +180,8 @@ class Network:
         line: asyncio.Queue = asyncio.Queue(maxsize=64)
 
         async def arrive() -> None:
-            while True:
-                due, data = await line.get()
+            while (item := await line.get()) is not None:
+                due, data = item
                 await asyncio.sleep(max(0, due - time.perf_counter()))
                 await self.open.wait()
                 writer.write(data)
@@ -193,10 +194,35 @@ class Network:
                     if bandwidth:
                         await asyncio.sleep(len(data) / bandwidth)
                     await line.put((time.perf_counter() + self.delay, data))
+                await line.put(None)
+                await arriving
         finally:
             arriving.cancel()
 
+    async def udp(self, host: str, port: int) -> int:
+        """The same for WebRTC, between the page and the port of one call. A cut one stays silent for good."""
+        loop, network, page = asyncio.get_running_loop(), self, []
+        broken = asyncio.Event()
+        self.calls.append(broken)
+
+        class Way(asyncio.DatagramProtocol):
+            def __init__(self, to_page: bool):
+                self.to_page = to_page
+
+            def datagram_received(self, data, address):
+                if not self.to_page:
+                    page[:] = [address]
+                if network.open.is_set() and not broken.is_set():
+                    end, to = (front, page[0]) if self.to_page else (back, None)
+                    loop.call_later(network.delay, lambda: end.is_closing() or end.sendto(data, to))
+
+        front, _ = await loop.create_datagram_endpoint(lambda: Way(False), (host, 0))
+        back, _ = await loop.create_datagram_endpoint(lambda: Way(True), remote_addr=(host, port))
+        return front.get_extra_info("sockname")[1]
+
     def cut(self) -> None:
+        for call in self.calls:
+            call.set()
         for flow in list(self.flows):
             for end in flow:
                 end.transport.abort()
@@ -224,12 +250,20 @@ class Service:
         return 0
 
 
-PAGE = """async ([server, offset, frame, clip]) => {
+PAGE = """async ([server, offset, frame, clip, transport]) => {
+    const { fetch } = window; // so that a call goes through our bad network too
+    window.fetch = async (...asked) => {
+        const answer = await fetch(...asked);
+        const text = await answer.text();
+        const [, host, port] = text.match(/a=candidate:\\S+ 1 udp \\d+ (\\S+) (\\d+)/) ?? [];
+        const other = port && (await udp(host, Number(port)));
+        return new Response(text.replaceAll(`${host} ${port} `, `${host} ${other} `), { status: answer.status });
+    };
     const { connect } = await import("/openpersist.js");
     const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
     const parameters = { type: "object", properties: { number: { type: "integer" } }, required: ["number"] };
     const run = ({ number }) => counted(number);
-    window.live = await connect({ server, model: "stand-in", tools: [{ name: "count", parameters, run }] });
+    window.live = await connect({ server, transport, model: "stand-in", tools: [{ name: "count", parameters, run }] });
     live.on("closed", ({ error }) => ended(error.message));
     live.watch(() => {
         const taken = (Date.now() / 1000 + offset).toFixed(6).padStart(20, "0");
@@ -246,14 +280,16 @@ PAGE = """async ([server, offset, frame, clip]) => {
         source.start();
     };
     await live.listen(microphone.stream);
+    if (live.transport !== transport) throw new Error("it uses another transport");
 }"""
 
 
 class WebPage:
     """The same app as a page in Chromium, as far as this file needs it."""
 
-    def __init__(self, count: Callable[[int], Awaitable[int]]):
-        self._count, self._failure = count, None
+    def __init__(self, count: Callable[[int], Awaitable[int]], transport: str):
+        self._count, self._transport, self._failure = count, transport, None
+        self.udp = None  # the way through the network for a call
 
     async def serve(self) -> str:
         """The page's origin."""
@@ -286,11 +322,13 @@ class WebPage:
             self._page = await browser.new_page()
             await self._page.expose_function("counted", self._count)
             await self._page.expose_function("ended", ended)
+            await self._page.expose_function("udp", self.udp)
             await self._page.goto(self._origin)
             offset = time.perf_counter() - time.time()
             frame, clip = (base64.b64encode(data).decode() for data in (FRAME, CLIP))
-            await self._page.evaluate(PAGE, [address, offset, frame, clip])
+            await self._page.evaluate(PAGE, [address, offset, frame, clip, self._transport])
             yield self
+            print("connected at the end over", await self._page.evaluate("live.transport"))
             await browser.close()
 
     async def answer(self) -> None:
@@ -333,6 +371,7 @@ def options() -> argparse.ArgumentParser:
         "--gpu-bandwidth", type=float, default=0, help="MB per second to the model; 0 for no limit"
     )
     p.add_argument("--web", action="store_true", help="the app is a web page; needs Playwright with Chromium")
+    p.add_argument("--webrtc", action="store_true", help="the same page over WebRTC")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--log", default="/tmp/pipes.log", help="where the service's own log goes")
     return p
@@ -361,7 +400,7 @@ async def main(
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:  # Windows frees a killed one late
         model = model or Model()
-        page = WebPage(count) if a.web else None
+        page = WebPage(count, "webrtc" if a.webrtc else "websocket") if a.web or a.webrtc else None
         way = Network(await model.serve(), a.gpu_delay, a.gpu_bandwidth * 1e6)
         at = f"http://127.0.0.1:{await way.serve()}"
         port = random.randrange(20_000, 30_000)
@@ -380,6 +419,8 @@ async def main(
         )
         network = Network(port, a.delay, a.bandwidth * 1e6)
         address = f"ws://127.0.0.1:{await network.serve()}"
+        if page:
+            page.udp = network.udp
 
         async def crash():
             await service.crash()

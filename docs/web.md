@@ -37,6 +37,33 @@ console.log(await live.ask("Who is there?"));
 
 `watch` and `listen` return a function that stops them. The page connects again by itself after a break.
 
+## Over WebRTC
+
+`connect({ transport: "webrtc", ... })` opens the same session over WebRTC. The screen or camera then goes out as real video and the microphone as compressed sound. All else stays as it is.
+
+| | WebSocket, the default | WebRTC |
+| --- | --- | --- |
+| Good for | Most apps | Weak Wi-Fi and slow uploads |
+| Picture | A sharp JPEG every 0.5 s | Video, 10 frames a second; softer for a moment when the whole screen changes |
+| Works | Wherever `https` does | Where the network lets UDP through |
+
+From our own test on a made-up line, with a 1280x720 screen full of text. It is the time from the moment a function is done until the model is asked with the new screen:
+
+| Upload | What changed | WebSocket | WebRTC |
+| --- | --- | --- | --- |
+| 5 Mbit/s | One line | 0.24 s | 0.16 s |
+| | The whole screen | 0.24 s | 0.26 s |
+| 2 Mbit/s, 1% lost | One line | 0.56 s | 0.24 s |
+| | The whole screen | 0.55 s | 0.35 s |
+| 1 Mbit/s, 3% lost | One line | 1.05 s | 0.23 s |
+| | The whole screen | 1.05 s | 0.69 s, once 2.4 s |
+
+`evals/lines.py` repeats it.
+
+Where WebRTC can't connect, the page goes on over a WebSocket by itself, after about 6 seconds, or at once if the server has no WebRTC. `live.transport` says which one is in use. When a connection breaks without a word, it takes 8 to 10 seconds until the page notices and connects again.
+
+The server needs [one more package and a way in for UDP](server.md#webrtc). OpenAI's own packages for web pages work too: give them `https://YOUR-SERVER/v1/realtime/calls?model=NAME` as their address.
+
 ## Keys
 
 Anyone can read what a page holds, so it must not hold your lasting key. Your backend asks for a short-lived one each time the page connects:
@@ -64,4 +91,4 @@ python examples/web.py
 
 Then open http://localhost:8000. The page shows the model your camera, and the model can change the colour of a lamp. With a model that hears, such as Gemma 4 12B, you can also speak to it. `examples/web.py` shows the backend's part.
 
-Only Chromium is tested so far.
+Only Chromium is tested so far, also for WebRTC.

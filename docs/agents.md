@@ -1,151 +1,204 @@
 # Open source agents
 
-Keep the agent you like, and let it run on an open model over a live connection. Most agents with a live mode speak OpenAI's Realtime format, and so does openpersist. So you change where the agent connects, and nothing else.
+Let an agent that you already like run on an open model, over a live connection. One command connects it.
 
-## What you need
+For Opensky, in its folder:
 
-Every setup below uses the same three values:
+```
+openpersist connect opensky
+```
 
-| | On your own computer | On a server somewhere else |
-| --- | --- | --- |
-| Address | `ws://127.0.0.1:8080` | `wss://live.example.com` |
-| Model | what `openpersist up` printed, such as `gemma-4-12b` | one of those in `GET /v1/models` |
-| Key | any text, such as `none` | your key |
+The command asks your server which model it has, points the agent there, and prints how to start it.
 
-Take a model that sees, hears and calls functions. All Gemma 4 models in [the list](models.md#which-one-to-take) do. The [quick start](start.md) shows how to get a server.
+## Before you connect
 
-Answers come as text and actions, so an agent that would speak stays silent.
+Do this once. The [quick start](start.md) shows each part.
 
-## All agents that connect
+1. Install openpersist: `uv tool install git+https://github.com/Kickass-Labs/openpersist`
+2. Have a server. Either leave `openpersist up` running, or set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` in the window you work in.
 
-The live connection of each one was run against openpersist at the version given here, with typed and spoken requests, except the two marked as voice only. A newer version may have moved the setting.
+## Choose your agent
 
-| Agent | Tested version | How you set it up |
-| --- | --- | --- |
-| [Freefall](#freefall) | `9c4912d`, `88520b2` | Our adapter, or a setting |
-| [StarDive](#stardive) | `ca1b0dd` | A setting |
-| [DeskDive](#deskdive) | `0baa3fe` | A setting |
-| [MiniSkydive](#miniskydive) | `71742ef` | A setting |
-| [Opensky](#opensky-and-jiwa) | `20b21ac` | One line of code |
-| [Jiwa](#opensky-and-jiwa) | `517a619` | One line of code |
-| [Opendive, by elreco](#opendive) | `5ba041b` | One line of code |
-| [Opendive, by BOT-HARI-01](#opendive) | `83a6d0b` | One line of code |
-| [OpenSkyDrive](#openskydrive) | `f1d18ba` | One line of code |
-| [openSkydive, by ThinkFlowLab](#openskydive) | `438f848` | Two lines of code, voice only |
-| [Open Skydive, by Valen-Team](#open-skydive) | `52e78fe` | One line of code, voice only |
+| Agent | Runs on |
+| --- | --- |
+| [Freefall](#freefall) | Mac |
+| [StarDive](#stardive) | Mac |
+| [DeskDive](#deskdive) | Windows, Mac, Linux |
+| [MiniSkydive](#miniskydive) | Windows, Mac, Linux |
+| [Opensky](#opensky) | Windows, Mac, Linux |
+| [Jiwa](#jiwa) | Windows, Mac |
+| [Opendive, by elreco](#opendive-by-elreco) | Windows, Mac, Linux |
+| [Opendive, by BOT-HARI-01](#opendive-by-bot-hari-01) | Linux |
+| [OpenSkyDrive](#openskydrive) | Mac |
+| [openSkydive, by ThinkFlowLab](#openskydive-by-thinkflowlab) | Windows, Mac, Linux |
+| [Open Skydive, by Valen-Team](#open-skydive-by-valen-team) | Windows, Mac, Linux |
+
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent.
 
 ## Freefall
 
-[Freefall](https://github.com/walidboulanouar/freefall) controls your Mac. There are two ways.
-
-### With our adapter
-
-This is the better way for a server somewhere else. Freefall gets openpersist as a provider of its own, picks a session up after a break, and its other OpenAI calls stay where they are.
+With a server somewhere else, use the [app you download](https://github.com/walidboulanouar/freefall/releases):
 
 ```
-git clone https://github.com/Kickass-Labs/openpersist
+openpersist connect freefall
+```
+
+1. Quit Freefall, and open it again.
+2. Paste your key under Settings > Models > API keys > `OPENAI_API_KEY`.
+3. Turn on Live.
+
+With `openpersist up`, build it yourself, because the app only takes encrypted addresses:
+
+```
 git clone https://github.com/walidboulanouar/freefall
 cd freefall
-git checkout 9c4912d
-git am ../openpersist/evals/freefall/freefall-openpersist-adapter.patch
-export FREEFALL_OPENPERSIST_BASE_URL=https://live.example.com/v1
-export OPENPERSIST_KEY=your-key
+openpersist connect freefall
+make app
+open app/build/Freefall.app
 ```
 
-Then choose the live provider `openpersist:gemma-4-12b`.
+The rest is the same, and any text will do as the key.
 
-### With a setting
-
-In `~/.config/freefall/config.toml`:
-
-```toml
-live_provider = "openai-realtime:gemma-4-12b"
-
-[base_urls]
-openai = "https://live.example.com/v1"
-```
-
-The key goes in `OPENAI_API_KEY`. This moves all of Freefall's OpenAI calls, also its default safety check, so choose another provider for that one.
-
-For a server on your own computer, set `openai = "http://127.0.0.1:8080/v1"` and change two lines in `src/freefall/live/openai.py`, because Freefall expects an encrypted address:
-
-```diff
--        return self.base_url.replace("https://", "wss://", 1) + ...
-+        return self.base_url.replace("http", "ws", 1) + ...
--            ssl=ssl.create_default_context(cafile=certifi.where()),
-+            ssl=ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss") else None,
-```
+Its live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
 
 ## StarDive
 
-[StarDive](https://github.com/starixs/StarDive) has its connection from Freefall. Set it up in the same way, [with a setting](#with-a-setting), but in `~/.config/stardive/config.toml`.
+The app you download only talks to its maker's service, so build it yourself:
+
+```
+git clone https://github.com/starixs/StarDive
+cd StarDive
+openpersist connect stardive
+make app-adhoc
+make open
+```
+
+Choose to use your own API key, paste it as `OPENAI_API_KEY`, and start Live voice.
 
 ## DeskDive
 
-[DeskDive](https://github.com/lymvista/DeskDive) reads `~/.config/deskdive/deskdive.toml`:
+[Install DeskDive](https://github.com/lymvista/DeskDive#readme), then:
 
-```toml
-[routing]
-brain = "openpersist"
-speech = "passthrough"
-
-[providers.openpersist]
-kind = "openai"
-protocol = "openai-realtime"
-endpoint = "ws://127.0.0.1:8080/v1"
-model = "gemma-4-12b"
-api_key_env = "OPENPERSIST_KEY"
+```
+openpersist connect deskdive
 ```
 
-`speech = "passthrough"` lets the model hear you directly. Set `OPENPERSIST_KEY` too: any text will do for a server without keys. Start it with `deskdive ui`.
+It prints the line that starts DeskDive.
 
 ## MiniSkydive
 
-[MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) reads `config.toml`:
+[Download MiniSkydive](https://github.com/MiG-NJU/MiniSkydive/releases) and open it. This prints what to enter:
 
-```toml
-[llm]
-dialect = "openai_realtime"
-base_url = "ws://127.0.0.1:8080"
-model = "gemma-4-12b"
+```
+openpersist connect miniskydive
 ```
 
-The key goes in `SKYDIVE_API_TOKEN`. In its settings window, the same values are under OpenAI Realtime. It says that a few of its settings were ignored, which does no harm.
+Enter it under Settings > API & Model > OpenAI Realtime, and choose Save & Apply.
 
-## Opensky and Jiwa
+## Opensky
 
-[Opensky](https://github.com/saadkamal/opensky) and [Jiwa](https://github.com/AryaBandhu/jiwa) are set up in the same way:
+```
+git clone https://github.com/saadkamal/opensky
+cd opensky
+openpersist connect opensky
+npm ci
+```
 
-1. In `app/realtime.js`, change `wss://api.openai.com` to `ws://127.0.0.1:8080`, or to the address of your server.
-2. Start it with `OPENSKY_MODEL=gemma-4-12b` in the environment.
-3. In its setup, enter your key where it asks for the one from OpenAI, and turn on the live conversation.
+Then run the line that `connect` printed. It starts Opensky with your key.
 
-## Opendive
+## Jiwa
 
-Two projects have this name.
+```
+git clone https://github.com/AryaBandhu/jiwa
+cd jiwa
+openpersist connect jiwa
+npm ci
+```
 
-- [elreco/opendive](https://github.com/elreco/opendive): as [Opensky](#opensky-and-jiwa), but the model goes in `OPENDIVE_MODEL`.
-- [BOT-HARI-01/opendive](https://github.com/BOT-HARI-01/opendive): change the same address in `src/live.ts`. The model goes in `OPENDIVE_OPENAI_REALTIME_MODEL`, and the key where it takes the one from OpenAI.
+Then run the line that `connect` printed. It starts Jiwa with your key.
+
+## Opendive, by elreco
+
+```
+git clone https://github.com/elreco/opendive
+cd opendive
+openpersist connect opendive
+npm ci
+npm run driver
+```
+
+Then run the line that `connect` printed. It starts Opendive with your key.
+
+## Opendive, by BOT-HARI-01
+
+```
+git clone https://github.com/BOT-HARI-01/opendive
+cd opendive
+openpersist connect opendive
+npm install
+```
+
+Then run the line that `connect` printed. It starts Opendive with your key.
 
 ## OpenSkyDrive
 
-[OpenSkyDrive](https://github.com/OpenSkyDrive/openskydrive): change the address in `ENDPOINT`, in `crates/osd-engine/src/realtime.rs`. Give the model with `start --model gemma-4-12b`, and the key in `OPENAI_API_KEY`.
+It needs [Rust](https://rustup.rs).
 
-## openSkydive
+```
+git clone https://github.com/OpenSkyDrive/openskydrive
+cd openskydrive
+openpersist connect openskydrive
+scripts/bundle.sh release
+open target/OpenSkyDrive.app
+```
 
-[openSkydive](https://github.com/ThinkFlowLab/openSkydive), by ThinkFlowLab, is voice only. In `bridge/openskydive_bridge/live_openai_realtime.py`, change the address in `URL` and the name in `MODEL`. Start it with `OPENSKYDIVE_LIVE_BACKEND=openai`, and the key in `OPENAI_API_KEY`.
+Paste your key where it asks for one.
 
-## Open Skydive
+## openSkydive, by ThinkFlowLab
 
-[Open Skydive](https://github.com/Valen-Team/open-skydive), by Valen-Team, is voice only. Change the address in `OPENAI_REALTIME_ENDPOINT`, in `desktop/openai-realtime.mjs`. The model goes in `OPENAI_REALTIME_MODEL`. It checks that the key looks like one of OpenAI's, and that the address is OpenAI's or your own computer's. For a server somewhere else, also change `validateOpenAiRealtimeEndpoint` in the same file.
+It uses openpersist to listen and talk with you. For the work on the screen it needs a model of its own. It also needs [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22.
+
+```
+git clone https://github.com/ThinkFlowLab/openSkydive
+cd openSkydive
+openpersist connect openskydive
+scripts/start.sh
+```
+
+On Windows, the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
+
+## Open Skydive, by Valen-Team
+
+You talk to it. It has no typed requests over the live connection.
+
+```
+git clone https://github.com/Valen-Team/open-skydive
+cd open-skydive
+openpersist connect openskydive
+npm ci
+npx install-electron
+```
+
+Then run the line that `connect` printed, and start the live voice with OpenAI Realtime.
+
+## Change or undo it
+
+- **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
+- **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
+
+It changes only the address, the model and what checks the key. It never writes your key down.
 
 ## Any other agent
 
-An agent can connect if it has a live mode in OpenAI's Realtime format. Look in its code for `api.openai.com/v1/realtime`, `gpt-realtime` or `client.realtime.connect`. Then change three things:
+An agent can connect if it has a live mode in OpenAI's Realtime format. Look in its code for `api.openai.com/v1/realtime`, and change three things:
 
-1. **The address:** `wss://api.openai.com` becomes your server's.
-2. **The model:** `gpt-realtime` becomes `gemma-4-12b`, or another that your server has.
-3. **The key:** yours, or any text for a server without keys.
+| | With `openpersist up` | With a server somewhere else |
+| --- | --- | --- |
+| Address, in place of `wss://api.openai.com` | `ws://127.0.0.1:8080` | `wss://live.example.com` |
+| Model, in place of `gpt-realtime` | what it printed, such as `gemma-4-12b` | one of those in `GET /v1/models` |
+| Key | any text | your key |
+
+If it checks the key first, change `https://api.openai.com/v1/models` there too.
 
 Or let your coding agent do it. Paste this into Claude Code or Codex, in the agent's folder:
 
@@ -155,14 +208,4 @@ Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and do
 Change only the address, the model and the key. Show me what you will change before you change it.
 ```
 
-Some agents can't connect this way:
-
-| Why | Agents |
-| --- | --- |
-| They send screenshots over ordinary requests, and have no live connection | localdive, Wingsuit, airglide, Benson, Glide, Kalino, roomkit-oskv, NanoSkydive, OpenSkydive (nafisfaysal), Open Skydive (Steelman Labs), OpenSky (Abhishek764) |
-| They only take models on the same computer, over ordinary requests | Skyfall |
-| Their live connection has another format, or a fixed address | iCode Dive, Dive Makeup, Oxidive |
-| They use OpenAI's own Skydive through a ChatGPT account | skyphone, Joyride |
-| It runs a model of its own, and is not an app that connects | FlashCUA |
-
-An agent of the first kind can still use openpersist if you give it a live mode. With our [Python client](python.md), that means one function that takes the screenshot, and one for each thing the agent can do.
+Agents that send screenshots over ordinary requests have no live connection to point here. Among them are localdive, Wingsuit, airglide, Glide, NanoSkydive and Skyfall. With our [Python client](python.md) you can give one a live mode: one function that takes the screenshot, and one for each thing the agent can do.

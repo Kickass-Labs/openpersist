@@ -1,5 +1,8 @@
 import asyncio
+import itertools
 import json
+import statistics
+import time
 from typing import Annotated, Literal
 
 import pytest
@@ -44,6 +47,23 @@ async def test_functions_are_called_and_their_results_answered(store):
     assert engine.tools[0] == ["press", "keep_watching"]
     assert engine.prompts[1][-2]["content"] == "Export is pressed"
     assert engine.prompts[1][-1]["content"][0]["type"] == "image_url"  # a fresh look after the press
+
+
+async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
+    taken = []
+
+    async def picture():
+        taken.append(time.monotonic())
+        await asyncio.sleep(0.1)
+        return b"screen %d" % len(taken)
+
+    async with (
+        serving(Talker(), store=store, app="") as url,
+        openpersist.connect("test", server=place(url)) as live,
+    ):
+        live.watch(picture, every=0.15)
+        await asyncio.sleep(1.5)
+    assert statistics.median(b - a for a, b in itertools.pairwise(taken)) < 0.2
 
 
 def _calls(*buttons):

@@ -1,4 +1,6 @@
-"""The session service: one WebSocket per live session, at /v1/realtime?model=NAME.
+"""The session service: one connection per live session, a WebSocket at /v1/realtime?model=NAME.
+
+`POST /v1/realtime/calls?model=NAME` opens the same session over WebRTC, if that is installed; see rtc.py.
 
 Adding `&session=ID` picks a saved session up again after a crash or a dropped connection. `&app=browser` opens
 the ready-made session that controls a browser window. `GET /v1/models` lists the models.
@@ -16,9 +18,10 @@ from collections import Counter
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from urllib.parse import parse_qs, urlsplit
 
-from websockets.asyncio.server import serve
+from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from openpersist.server import models
@@ -29,7 +32,18 @@ from openpersist.server.metrics import metrics
 from openpersist.server.session import MAX_IMAGE_CHARS, Session
 from openpersist.server.store import FileStore, Store, TakenOver
 
+try:
+    from openpersist.server import rtc
+except ModuleNotFoundError as e:
+    if e.name not in ("av", "aiortc"):
+        raise
+    rtc = None  # everything else works without it
+
 log = logging.getLogger(__name__)
+
+CALLS = "/v1/realtime/calls"
+MAX_OFFER = 200_000  # bytes
+TO_CONNECT = 20  # seconds that a client has to connect after its offer was answered
 
 COUNT_EVERY = 15  # seconds between telling the door what a guest used and asking if they may go on
 FULL = "all sessions are in use; try again later"
@@ -78,12 +92,18 @@ class Service:
         self.store, self.door = store, door or Door()
         self.origins = origins  # web pages that may connect without a key made for them
         self.max_sessions, self.max_frames, self.keep_frames = max_sessions, max_frames, keep_frames
+        self._calls: set[asyncio.Task] = set()  # over WebRTC, those that are still connecting included
         self._open: dict[object, Open] = {}  # by session id, or by connection until a new session has an id
 
     async def check(self, connection, request):
         answer = await self._check(connection, request)
         if answer is not None and answer.status_code >= 400:
             metrics.add("openpersist_refused_total", status=str(answer.status_code))
+        origin = request.headers.get("Origin")
+        if answer is not None and origin and urlsplit(request.path).path == CALLS:
+            # A page may read any answer here, also why it was refused. Whether it may connect is decided above.
+            answer.headers["Access-Control-Allow-Origin"] = origin
+            answer.headers["Vary"] = "Origin"
         return answer
 
     async def _check(self, connection, request):
@@ -91,9 +111,15 @@ class Service:
         url = urlsplit(request.path)
         if url.path == "/health":
             return connection.respond(200, "ok\n")
-        paths = {"/v1/realtime": "GET", "/v1/models": "GET", **self.door.paths}
+        paths = {"/v1/realtime": "GET", "/v1/models": "GET", CALLS: "POST", **self.door.paths}
         if url.path not in paths:
             return connection.respond(404, "not found\n")
+        if url.path == CALLS and request.method == "OPTIONS":  # browsers ask this before they send a key
+            answer = connection.respond(204, "")
+            answer.headers["Access-Control-Allow-Methods"] = "POST"
+            asked = request.headers.get("Access-Control-Request-Headers", "")
+            answer.headers["Access-Control-Allow-Headers"] = asked
+            return answer
         if request.method != paths[url.path]:
             return connection.respond(405, f"use {paths[url.path]}\n")
         query = {name: values[0] for name, values in parse_qs(url.query).items()}
@@ -135,7 +161,45 @@ class Service:
                 return connection.respond(409, f"this session belongs to the model {saved_model}\n")
         if full := self._full(asked):
             return connection.respond(503 if full == FULL else 429, f"{full}\n")
+        if url.path == CALLS:
+            return await self._take_call(connection, request, asked)
         connection.asked = asked
+
+    async def _take_call(self, connection, request, asked: Asked):
+        """Answers an offer to connect over WebRTC. The session begins once the connection is there."""
+        servers = await self.door.ice() if rtc else None
+        if servers is None:
+            return connection.respond(501, "WebRTC is not set up here; use a WebSocket\n")
+        if asked.app:
+            return connection.respond(404, "the browser agent needs a WebSocket\n")
+        if len(self._calls) >= 2 * self.max_sessions:  # those that are open, and as many that connect
+            return connection.respond(503, f"{FULL}\n")
+        hears = bool(asked.engine.hears or asked.engine.ears)
+        call = rtc.Call(hears, rtc.ice_servers(servers))
+        call.asked = asked
+        try:
+            description = await call.answer(connection.body.decode(), _address(connection, request))
+        except Exception:  # whatever is wrong with it, the client wrote it
+            log.warning("an offer could not be answered", exc_info=True)
+            await call.finish()
+            return connection.respond(400, "the body must be the SDP offer of a WebRTC connection\n")
+        task = asyncio.create_task(self._hold(call))
+        self._calls.add(task)
+        task.add_done_callback(self._calls.discard)
+        answer = connection.respond(201, description)
+        del answer.headers["Content-Type"]
+        answer.headers["Content-Type"] = "application/sdp"
+        return answer
+
+    async def _hold(self, call) -> None:
+        try:
+            if await call.ready(TO_CONNECT):
+                await self.handle(call)
+        except asyncio.CancelledError:
+            await call.close(1001, "the server is going away")
+            raise
+        finally:
+            await call.finish()
 
     def _models(self) -> dict:
         data = []
@@ -239,17 +303,69 @@ class Service:
         count = Counter(place.model for place in self._open.values())
         return {name: count[name] for name in self.engines}
 
-    def serve(self, host: str, port: int):
+    @asynccontextmanager
+    async def serve(self, host: str, port: int):
+        async with self._listen(host, port) as server:
+            try:
+                yield server
+            finally:
+                for task in self._calls:
+                    task.cancel()
+                await asyncio.gather(*self._calls, return_exceptions=True)
+
+    def _listen(self, host: str, port: int):
         return serve(
             self.handle,
             host,
             port,
             process_request=self.check,
+            create_connection=Connection,
             select_subprotocol=lambda _, offered: PROTOCOL if PROTOCOL in offered else None,
             max_size=MAX_IMAGE_CHARS + 10_000,
             ping_interval=5,
             ping_timeout=10,  # frees the place of a client that vanished without a word
         )
+
+
+class Connection(ServerConnection):
+    """A WebSocket, or a plain request to open a session over WebRTC. That one has a body, which `websockets` refuses."""
+
+    body = b""
+    _start: bytes | None = b""  # what came so far of the first request; None once it was passed on
+
+    def data_received(self, data: bytes) -> None:
+        if self._start is None:
+            return super().data_received(data)
+        self._start += data
+        wanted = f"POST {CALLS}".encode()
+        if not self._start.startswith(wanted[: len(self._start)]):
+            return self._pass_on(self._start)
+        head, end, body = self._start.partition(b"\r\n\r\n")
+        if not end:
+            if len(head) > MAX_OFFER:
+                self._pass_on(head)
+            return
+        lines = head.split(b"\r\n")
+        lengths = [line for line in lines if line.lower().startswith(b"content-length:")]
+        length = lengths[0].partition(b":")[2].strip() if len(lengths) == 1 else b""
+        if not length.isdigit() or int(length) > MAX_OFFER:
+            return self._pass_on(self._start)  # which refuses it
+        if len(body) >= int(length):
+            self.body = body[: int(length)]
+            self._pass_on(b"\r\n".join(line for line in lines if line not in lengths) + end)
+
+    def _pass_on(self, data: bytes) -> None:
+        self._start = None
+        super().data_received(data)
+
+
+def _address(connection, request) -> str:
+    """Where a client is, as the proxy in front of us says, if there is one. Only good for finding a way to it."""
+    first = request.headers.get("X-Forwarded-For", "").partition(",")[0].strip()
+    try:
+        return str(ip_address(first or connection.remote_address[0]))
+    except ValueError:
+        return ""
 
 
 def _key(request) -> str:
@@ -285,6 +401,7 @@ async def running(
         keep_frames=int(env.get("KEEP_FRAMES", 2)),
         origins=env.get("ORIGINS", "").split(),
     )
+    service.door.ice_servers = env.get("ICE_SERVERS", "")
     await store.open()
     try:
         await service.door.open()

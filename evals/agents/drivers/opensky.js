@@ -12,7 +12,7 @@ const say = (what, more = "") => console.log(what, JSON.stringify(more));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const live = new Live("key", {
-  model: "test",
+  model: "gpt-realtime", // the one in the address counts
   preferences: "",
   tr: (text) => text,
   status() {},

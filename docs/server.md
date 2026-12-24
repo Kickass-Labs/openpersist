@@ -46,6 +46,7 @@ It listens only to programs on this computer.
 | `MAX_SESSIONS` | Sessions at once | `4` |
 | `ORIGINS` | Web pages that may connect, with spaces between them | none |
 | `SESSIONS_FILE` | Where sessions are saved | `sessions.db` |
+| `ICE_SERVERS` | For [WebRTC](#webrtc): STUN and TURN servers, as JSON in the form that browsers take | none |
 | `HOST`, `PORT` | Where it listens | `127.0.0.1`, `8080` |
 | `MAX_FRAMES`, `KEEP_FRAMES` | For [the browser agent](browser.md) only: frames in the prompt before old ones become notes, and how many stay | `6`, `2` |
 
@@ -54,8 +55,29 @@ It listens only to programs on this computer.
 | | |
 | --- | --- |
 | `ws://.../v1/realtime?model=NAME` | [The live connection](protocol.md) |
+| `POST /v1/realtime/calls?model=NAME` | The same [over WebRTC](protocol.md#over-webrtc) |
 | `GET /v1/models` | The models, and what each takes |
 | `GET /health` | `ok` while the server runs |
+
+## WebRTC
+
+This is optional, and adds about 120 MB of packages:
+
+```
+uv tool install "openpersist[webrtc] @ git+https://github.com/Kickass-Labs/openpersist"
+```
+
+Each session then listens on a UDP port of its own, which the system picks, on all of the computer's addresses. Only the page that opened the session can use it.
+
+- **On your own computer or network:** nothing to set up.
+- **On a server with a public address:** let UDP in on the ports that the system hands out, on Linux 32768 to 60999.
+- **Behind a host or a container that lets no UDP in:** name a TURN server, which passes everything on. Clients need no setting for it.
+
+  ```
+  ICE_SERVERS=[{"urls": ["turns:turn.example.com:443?transport=tcp"], "username": "...", "credential": "..."}]
+  ```
+
+Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures. The image that the `Dockerfile` builds leaves WebRTC out.
 
 ## Keep it private
 

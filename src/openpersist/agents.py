@@ -1,0 +1,443 @@
+"""`openpersist connect AGENT`: makes an open source agent use openpersist for its live connection.
+
+Each agent keeps the address of its model somewhere else: in its settings, or in its code. This knows where, for the
+agents that evals/agents tests. It asks the server which models it has first, so a wrong address or key shows up here
+and not in the agent. It never writes down a key.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+from openpersist.client.session import HERE, LOCAL
+
+ADDRESS = r"wss?://[^/\"'`?]+"
+SITE = r"https?://[^/\"'`?]+"
+
+
+class Problem(Exception):
+    """Something the person has to know, in words for them."""
+
+
+@dataclass(frozen=True)
+class Server:
+    ws: str  # such as wss://live.example.com
+    model: str
+    key: bool = True  # whether the agent has to send one
+
+    @property
+    def http(self) -> str:
+        return self.ws.replace("ws", "http", 1)
+
+    @property
+    def here(self) -> bool:
+        return urlsplit(self.ws).hostname in LOCAL
+
+    def fill(self, text: str) -> str:
+        host = urlsplit(self.ws).hostname
+        for name, value in (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host)):
+            text = text.replace(f"<{name}>", value)
+        return text
+
+
+@dataclass(frozen=True)
+class Change:
+    """One place in an agent's code. `old` also matches what `new` makes, so that connecting again works."""
+
+    file: str
+    old: str  # a regular expression that is there exactly once
+    new: str
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str  # as in the command
+    title: str
+    repository: str
+    changes: tuple[Change, ...] = ()
+    here_only: tuple[Change, ...] = ()  # changes that only a server without encryption needs
+    settings: str = ""  # its settings file, in the home folder
+    values: tuple[tuple[str, str, str], ...] = ()  # table, setting, value
+    app: str = ""  # its name for `defaults`, on a Mac
+    start: str = ""  # run with the key in OPENAI_API_KEY
+    env: tuple[tuple[str, str], ...] = ()  # what else it is started with
+    build: tuple[str, ...] = ()  # commands in its folder, after connecting
+    download: bool = False  # its ready-made app can be connected too, if the server has encryption
+    then: str = ""  # what is left to do in the agent
+
+
+# Opensky, and what grew out of it. The model is written into the address, because their settings know only OpenAI's.
+OPENSKY = Change(
+    "app/realtime.js",
+    rf'"{ADDRESS}/v1/realtime\?model=" \+ encodeURIComponent\([^()]+\)',
+    '"<WS>/v1/realtime?model=" + encodeURIComponent("<MODEL>")',
+)
+AGAIN = "If you used it before, choose OpenAI's Realtime connection in its settings."
+# They ask here if a key is good before they take it.
+OPENSKY_KEY = Change(
+    "app/connections.js",
+    rf'openai: \(model\) => \["{SITE}/v1/models"?[^\]]*\]',
+    'openai: (model) => ["<HTTP>/v1/models"]',
+)
+NPM = ("npm ci",)
+FREEFALL = (
+    Change(
+        "src/freefall/live/openai.py",
+        r'self\.base_url\.replace\("http(s://", "wss://|", "ws)", 1\)',
+        'self.base_url.replace("http", "ws", 1)',
+    ),
+    Change(
+        "src/freefall/live/openai.py",
+        r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
+        'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
+    ),
+)
+FREEFALL_SETTINGS = (
+    ("", "live_provider", "openai-realtime:<MODEL>"),
+    ("", "decider", "local"),  # its safety check, which would otherwise ask an OpenAI model at our address
+    ("base_urls", "openai", "<HTTP>/v1"),
+)
+
+AGENTS = (
+    Agent(
+        "freefall",
+        "Freefall",
+        "walidboulanouar/freefall",
+        here_only=FREEFALL,
+        settings=".config/freefall/config.toml",
+        values=FREEFALL_SETTINGS,
+        app="ai.freefall.app",
+        build=("make app", "open app/build/Freefall.app"),
+        download=True,
+        then="Quit Freefall if it is open, and open it again. Paste your key under Settings > Models > API keys > OPENAI_API_KEY, and turn on Live.",
+    ),
+    Agent(
+        "stardive",
+        "StarDive",
+        "starixs/StarDive",
+        here_only=FREEFALL,
+        settings=".config/stardive/config.toml",
+        values=FREEFALL_SETTINGS,
+        app="com.starixs.StarDive",
+        build=("make app-adhoc", "make open"),
+        then="Paste your key as OPENAI_API_KEY in its settings for models, and start Live voice.",
+    ),
+    Agent(
+        "deskdive",
+        "DeskDive",
+        "lymvista/DeskDive",
+        settings=".config/deskdive/deskdive.toml",
+        values=(
+            ("routing", "brain", "openpersist"),
+            ("routing", "speech", "passthrough"),
+            ("providers.openpersist", "kind", "openai"),
+            ("providers.openpersist", "protocol", "openai-realtime"),
+            ("providers.openpersist", "endpoint", "<WS>/v1"),
+            ("providers.openpersist", "model", "<MODEL>"),
+            ("providers.openpersist", "api_key_env", "OPENAI_API_KEY"),
+        ),
+        start="deskdive ui",
+    ),
+    Agent(
+        "miniskydive",
+        "MiniSkydive",
+        "MiG-NJU/MiniSkydive",
+        then="In MiniSkydive's settings, under API & Model, choose OpenAI Realtime and enter:\n"
+        "  URL    <WS>\n  Model  <MODEL>\n  Key    your key",
+    ),
+    Agent(
+        "opensky",
+        "Opensky",
+        "saadkamal/opensky",
+        (OPENSKY, OPENSKY_KEY),
+        build=NPM,
+        start="npm start",
+        then=AGAIN,
+    ),
+    Agent(
+        "jiwa", "Jiwa", "AryaBandhu/jiwa", (OPENSKY, OPENSKY_KEY), build=NPM, start="npm start", then=AGAIN
+    ),
+    Agent(
+        "opendive",
+        "Opendive",
+        "elreco/opendive",
+        (OPENSKY,),
+        build=(*NPM, "npm run driver"),
+        start="npm start",
+        then=AGAIN,
+    ),
+    Agent(
+        "opendive",
+        "Opendive",
+        "BOT-HARI-01/opendive",
+        (
+            Change(
+                "src/live.ts",
+                rf"`(?!wss://openrouter){ADDRESS}/v1/realtime\?model=(\$\{{encodeURIComponent\(opts\.model\)\}}|[^`$]+)`",
+                "`<WS>/v1/realtime?model=<MODEL>`",
+            ),
+        ),
+        build=("npm install",),
+        start="npm start",
+        env=(("OPENDIVE_LIVE_PROVIDER", "openai"),),
+    ),
+    Agent(
+        "openskydrive",
+        "OpenSkyDrive",
+        "OpenSkyDrive/openskydrive",
+        (
+            Change("crates/osd-engine/src/realtime.rs", rf'"{ADDRESS}/v1/realtime"', '"<WS>/v1/realtime"'),
+            Change("crates/osd-engine/src/key_check.rs", rf'"{SITE}/v1/models"', '"<HTTP>/v1/models"'),
+            # Finding small things on the screen asks another OpenAI model. This keeps your key away from OpenAI.
+            Change("crates/osd-engine/src/locate.rs", rf'"{SITE}/v1/responses"', '"<HTTP>/v1/responses"'),
+            Change(
+                "crates/openskydrive/src/main.rs",
+                r'(?<=\[arg\(long, default_value = ")[^"]+(?="\)\]\n    model: String)',
+                "<MODEL>",
+            ),
+        ),
+        build=("scripts/bundle.sh release", "open target/OpenSkyDrive.app"),
+        then="Paste your key where it asks for one.",
+    ),
+    Agent(
+        "openskydive",
+        "openSkydive",
+        "ThinkFlowLab/openSkydive",
+        (
+            Change(
+                "bridge/openskydive_bridge/live_openai_realtime.py",
+                rf'(?m)^URL = f?"{ADDRESS}/v1/realtime\?model=[^"]+"',
+                'URL = "<WS>/v1/realtime?model=<MODEL>"',
+            ),
+        ),
+        then="Start it with scripts/start.sh, or scripts\\build-exe.ps1 -Install on Windows. In Settings > Voice, choose "
+        "GPT Realtime and paste your key.",
+    ),
+    Agent(
+        "openskydive",
+        "Open Skydive",
+        "Valen-Team/open-skydive",
+        (
+            Change(
+                "desktop/openai-realtime.mjs",
+                rf"OPENAI_REALTIME_ENDPOINT = '{ADDRESS}/v1/realtime[^']*'",
+                "OPENAI_REALTIME_ENDPOINT = '<WS>/v1/realtime?model=<MODEL>'",
+            ),
+            Change(
+                "desktop/openai-realtime.mjs",
+                r"url\.protocol === 'wss:' && url\.hostname === '[^']+'",
+                "url.protocol === 'wss:' && url.hostname === '<HOST>'",
+            ),
+        ),
+        build=(*NPM, "npx install-electron"),
+        start="npm start",
+        then="Then start the live voice, with OpenAI Realtime as its provider.",
+    ),
+)
+
+
+def plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def find(name: str, folder: Path) -> Agent:
+    """Two projects are called Opendive, and two Open Skydive. The folder tells which one it is."""
+    found = [a for a in AGENTS if plain(name) in (plain(a.name), plain(a.repository))]
+    if not found:
+        names = ", ".join(dict.fromkeys(a.name for a in AGENTS))
+        raise Problem(
+            f"I don't know {name}. I can connect {names}.\nAny other agent that speaks OpenAI's Realtime format "
+            "works too, by hand: docs/agents.md says how."
+        )
+    return next((a for a in found if a.changes and _is_in(a, folder)), found[0])
+
+
+def _is_in(agent: Agent, folder: Path) -> bool:
+    return all((folder / c.file).is_file() for c in agent.changes + agent.here_only)
+
+
+# What a server says about itself
+
+
+def ask(address: str, key: str, model: str) -> Server:
+    address = address.rstrip("/").removesuffix("/v1")
+    if not re.fullmatch(r"wss?://[\w.\-]+(:\d+)?|wss?://\[[\da-f:]+\](:\d+)?", address):
+        raise Problem(f"{address} is not an address such as {HERE} or wss://live.example.com")
+    server = Server(address, "")
+    if not server.here and address.startswith("ws://"):
+        raise Problem("Your key, voice and screen must not go over an open connection. Use a wss:// address.")
+    request = Request(f"{server.http}/v1/models", headers={"Authorization": f"Bearer {key}"} if key else {})
+    opener = build_opener(*[ProxyHandler({})] * server.here)  # a proxy can't reach this computer
+    try:
+        with opener.open(request, timeout=30) as answer:
+            models = json.load(answer)["data"]
+    except HTTPError as e:
+        if e.code == 401:
+            raise Problem(f"{address} did not take the key. Set OPENPERSIST_KEY to a working one.") from None
+        raise Problem(f"{address} answered {e.code}.") from None
+    except (OSError, ValueError, KeyError):
+        start = "Start it with `openpersist up`" if server.here else "Check OPENPERSIST_SERVER"
+        raise Problem(f"There is no openpersist at {address}. {start}, and try again.") from None
+    names = [m["id"] for m in models]
+    if model and model not in names:
+        raise Problem(f"{address} has no model {model}. It has {', '.join(names)}.")
+    # These agents watch, listen and act. The first model that can do all of it is the one.
+    able = [
+        m["id"] for m in models if {"image", "audio"} <= set(m.get("input_modalities", ())) and m.get("tools")
+    ]
+    chosen = model or next(iter(able or names), "")
+    if not re.fullmatch(r"[\w.:/@-]+", chosen):
+        raise Problem(f"{address} has no model that can be used here.")
+    return Server(address, chosen, bool(key))
+
+
+# Changing files
+
+
+def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
+    """Changes all of the agent's files, or none if one is not as expected. Returns those that are different now."""
+    texts: dict[Path, str] = {}
+    before: dict[Path, str] = {}
+    for c in agent.changes + (agent.here_only if server.ws.startswith("ws://") else ()):
+        file = folder / c.file
+        if not file.is_file():
+            raise Problem(
+                f"Run this in {agent.title}'s folder, which has {c.file} in it. To get it:\n\n"
+                f"git clone https://github.com/{agent.repository}"
+            )
+        if file not in texts:
+            texts[file] = before[file] = file.read_bytes().decode("utf-8")
+        new = server.fill(c.new).replace("\\", r"\\")
+        texts[file], times = re.subn(c.old, new, texts[file])
+        if times != 1:
+            raise Problem(
+                f"{agent.title} has changed since we tested it: {c.file} looks different. Nothing was changed. "
+                "docs/agents.md says how to connect it by hand."
+            )
+    if agent.settings:
+        file = Path.home() / agent.settings
+        before[file] = file.read_bytes().decode("utf-8-sig") if file.exists() else ""
+        texts[file] = before[file]
+        for table, name, value in agent.values:
+            texts[file] = setting(texts[file], table, name, server.fill(value))
+        _check(file, before[file], texts[file], agent, server)
+    different = [file for file in texts if texts[file] != before[file]]
+    for file in different:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        copy = file.with_name(f"{file.name}.before-openpersist")
+        if (
+            file.name == Path(agent.settings).name and before[file] and not copy.exists()
+        ):  # git has the others
+            copy.write_bytes(before[file].encode("utf-8"))
+        file.write_bytes(texts[file].encode("utf-8"))
+    return different
+
+
+def setting(text: str, table: str, name: str, value: str) -> str:
+    """Sets one value in a TOML file, and leaves everything else as it is, comments too."""
+    line = f"{name} = {json.dumps(value)}"
+    lines = text.splitlines()
+    start = 0
+    if table:
+        head = re.compile(rf"\s*\[\s*{re.escape(table)}\s*\]\s*(#.*)?")
+        start = next((i + 1 for i, old in enumerate(lines) if head.fullmatch(old)), -1)
+        if start < 0:
+            return "\n".join([*lines, *([""] if lines else []), f"[{table}]", line]) + "\n"
+    end = next((i for i in range(start, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    at = next((i for i in range(start, end) if re.match(rf"\s*{re.escape(name)}\s*=", lines[i])), None)
+    if at is None:
+        while end > start and not lines[end - 1].strip():
+            end -= 1
+        lines.insert(end, line)
+    else:
+        lines[at] = line
+    return "\n".join(lines) + "\n"
+
+
+def _check(file: Path, before: str, after: str, agent: Agent, server: Server) -> None:
+    """A settings file can be written in ways that `setting` doesn't know. Then it is better left alone."""
+    try:
+        wanted, got = tomllib.loads(before), tomllib.loads(after)
+        for table, name, value in agent.values:
+            place = wanted
+            for part in filter(None, table.split(".")):
+                place = place.setdefault(part, {})
+            place[name] = server.fill(value)
+        if wanted == got:
+            return
+    except (tomllib.TOMLDecodeError, AttributeError, TypeError):
+        pass
+    lines = "\n".join(
+        f"{f'[{table}] ' if table else ''}{name} = {json.dumps(server.fill(value))}"
+        for table, name, value in agent.values
+    )
+    raise Problem(
+        f"I can't change {file} safely, so nothing was changed. Set these in it yourself:\n\n{lines}"
+    )
+
+
+# The command
+
+
+def connect(agent: Agent, server: Server, folder: Path) -> str:
+    """Does it, and says what is left to do."""
+    changed = change(agent, server, folder)
+    if agent.app and sys.platform == "darwin":  # its app does not read this one from the settings file
+        subprocess.run(
+            ["defaults", "write", agent.app, "liveProvider", f"openai-realtime:{server.model}"], check=True
+        )
+    said = [f"{agent.title} now uses {server.model} at {server.ws}." if agent.values or agent.changes else ""]
+    for file in changed:
+        said.append(f"  changed {file.relative_to(folder) if file.is_relative_to(folder) else file}")
+    commands = [] if agent.download and server.ws.startswith("wss://") else list(agent.build)
+    if agent.start:
+        commands.append(starting(agent, server.key))
+    if commands:
+        said += ["", "Now run:", "", *(f"  {command}" for command in commands)]
+    if agent.then:
+        said += ["", server.fill(agent.then)]
+        if not server.key and "key" in agent.then:
+            said += ["This server has no keys, so any text will do as the key."]
+    return "\n".join(said).strip()
+
+
+def starting(agent: Agent, key: bool, windows: bool = os.name == "nt") -> str:
+    if windows:
+        value = "$env:OPENPERSIST_KEY" if key else '"none"'
+        more = "".join(f'$env:{name} = "{setting}"; ' for name, setting in agent.env)
+        return f"$env:OPENAI_API_KEY = {value}; {more}{agent.start}"
+    value = '"$OPENPERSIST_KEY"' if key else "none"
+    more = "".join(f"{name}={setting} " for name, setting in agent.env)
+    return f"OPENAI_API_KEY={value} {more}{agent.start}"
+
+
+def main(arguments: list[str]) -> None:
+    names = ", ".join(dict.fromkeys(a.name for a in AGENTS))
+    p = argparse.ArgumentParser(
+        prog="openpersist connect",
+        description="Make an open source agent use openpersist. Run it in the agent's folder. The server and the key "
+        f"come from OPENPERSIST_SERVER and OPENPERSIST_KEY; without them it is the one on this computer, {HERE}.",
+    )
+    p.add_argument("agent", help=names)
+    p.add_argument("--model", default="", help="instead of the server's first model that sees and hears")
+    a = p.parse_args(arguments)
+    folder = Path.cwd()
+    try:
+        agent = find(a.agent, folder)
+        server = ask(
+            os.environ.get("OPENPERSIST_SERVER") or HERE, os.environ.get("OPENPERSIST_KEY", ""), a.model
+        )
+        print(connect(agent, server, folder))
+    except Problem as e:
+        sys.exit(str(e))
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"That did not work: {e}")

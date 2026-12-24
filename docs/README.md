@@ -4,12 +4,12 @@ openpersist keeps a live session open between your app and an open model. Video,
 
 ## Start here
 
-- [Quick start](start.md): Your first live session, on your own computer or on a server that already runs.
+- [Quick start](start.md): Your first live session in three steps, on your own computer or on a server that already runs.
 - [How it works](how-it-works.md): The whole system in one picture, and what happens between a frame and an action.
 
 ## Connect
 
-- [Open source agents](agents.md): Set up Freefall and other agents that you can download.
+- [Open source agents](agents.md): Connect Freefall, Opensky and nine more with one command.
 - [Python](python.md): Your functions, pictures, sound and events, with our Python client.
 - [Web pages](web.md): Camera, microphone and shared screen, straight from the browser.
 - [The connection](protocol.md): Every event, for any language. It is OpenAI's Realtime format.

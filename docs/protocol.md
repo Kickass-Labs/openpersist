@@ -10,6 +10,8 @@ async with client.realtime.connect(model="gemma-4-12b") as live:
 
 Our additions are `input_image_buffer.append`, for video, and `&session=ID`, which picks up a saved session. A server with only one model takes connections without `model`. If the server needs a key, send it as `Authorization: Bearer KEY`. Web pages [do it differently](web.md). `GET /v1/models` lists the models, what each takes, and under `sent_to` the other companies that get what a session on it contains.
 
+Web pages can also use [WebRTC](#over-webrtc), with the same events.
+
 | You send | Meaning |
 | --- | --- |
 | `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`. Also `tool_choice` (`auto`, `none`, `required` or one function) and `max_output_tokens` |
@@ -38,6 +40,24 @@ Our additions are `input_image_buffer.append`, for video, and `&session=ID`, whi
 
 The server closes with code 4001 when the session was opened on another connection, 4003 when the key was revoked or its hours ran out, and 4004 when the model had nothing to do for some minutes, if the service has such a limit. The session is saved, so you can open it again when you need it. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
 
+## Over WebRTC
+
+The same session, for pages and phones on poor lines. It works as at OpenAI:
+
+1. Make a data channel, and add a track for sound and one for video if you have them.
+2. Send your offer to `POST /v1/realtime/calls?model=NAME`, with `Content-Type: application/sdp` and the key as `Authorization: Bearer KEY`. `&session=ID` picks up a saved session, whichever way it was opened.
+3. The answer comes back with status 201. All events then go over the data channel.
+
+What is different from a WebSocket:
+
+- Sound and video arrive on their tracks, so you don't send `input_audio_buffer.append`, and `format` is ignored. The model still looks at single pictures: the server takes the newest frame of the video.
+- `input_image_buffer.video_started` says that the video has arrived. Until then, send pictures with `input_image_buffer.append` if the model must see something.
+- After a call's result, the answer waits for a frame taken later, for 4 seconds at most. So send the result and `response.create`, and no picture.
+- One event holds at most 256 KB, so make large pictures smaller.
+- `session.closed` with `code` and `reason` comes before the server closes, because a data channel can't say why. The codes are those above.
+- Status 501 means that this server has no WebRTC. Use a WebSocket then.
+- The browser agent needs a WebSocket.
+
 ## A whole session
 
 This is all it takes in any language: a WebSocket and JSON. `>` is what you send, `<` is what comes back. Long parts are cut to `...`, and events that you can ignore are left out.
@@ -60,6 +80,63 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 > {"type": "response.create"}
 < {"type": "response.output_text.delta", "delta": "The kitchen light is on.", ...}
 < {"type": "response.done", ...}
+```
+
+## With OpenAI's package
+
+A whole program. It needs `pip install "openai[realtime]"`. In an app that you already have, only the address, the key and the model's name change.
+
+```python
+import asyncio
+import json
+import os
+
+import openai
+
+MODEL = "gemma-4-12b"  # the name that your server printed
+SWITCH_LIGHT = {
+    "type": "function",
+    "name": "switch_light",
+    "description": "Turns the light in a room on or off.",
+    "parameters": {
+        "type": "object",
+        "properties": {"room": {"type": "string"}, "on": {"type": "boolean"}},
+        "required": ["room", "on"],
+    },
+}
+lights = {"kitchen": False}
+client = openai.AsyncOpenAI(
+    base_url=os.environ.get("OPENPERSIST_SERVER", "ws://127.0.0.1:8080").replace("ws", "http", 1) + "/v1",
+    api_key=os.environ.get("OPENPERSIST_KEY", "none"),
+)
+
+
+async def main() -> None:
+    async with client.realtime.connect(model=MODEL) as live:
+        job = "You look after a house. Always say what you did."
+        await live.session.update(session={"type": "realtime", "instructions": job, "tools": [SWITCH_LIGHT]})
+        text = {"type": "input_text", "text": "Please turn on the light in the kitchen."}
+        await live.conversation.item.create(item={"type": "message", "role": "user", "content": [text]})
+        await live.response.create()  # nothing is answered before you ask for it
+        called = False
+        async for event in live:
+            if event.type == "response.function_call_arguments.done":
+                wanted = json.loads(event.arguments)
+                lights[wanted["room"]] = wanted["on"]
+                result = {"type": "function_call_output", "call_id": event.call_id, "output": "done"}
+                await live.conversation.item.create(item=result)
+                called = True
+            elif event.type == "response.output_text.done":
+                print(event.text)
+            elif event.type == "response.done":
+                if not called:
+                    break
+                called = False
+                await live.response.create()  # and again once every call has its result
+    print(lights)
+
+
+asyncio.run(main())
 ```
 
 ## Where we differ from OpenAI
