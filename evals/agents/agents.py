@@ -5,10 +5,12 @@ from dataclasses import dataclass
 
 @dataclass
 class Agent:
-    repository: str
+    repository: str  # empty for a framework, which comes as a package
     commit: str
     run: tuple[str, ...]  # {repo} is the agent's folder
     answers: list
+    needs: tuple[str, ...] = ()  # packages, for a framework or for an agent that we install nothing else of
+    connect: bool = True  # with `openpersist connect`. The others have a setting for the address
     copy_to: str = ""  # where a driver that is compiled with the agent goes
     tls: bool = False
 
@@ -19,6 +21,14 @@ def call(name, **arguments):
 
 def typed_then_spoken(does) -> list:
     return [[does], ["Exported."], [does], ["Exported by voice."]]
+
+
+PRESS = typed_then_spoken(call("press", button="export"))
+
+
+def framework(driver: str, *needs: str) -> Agent:
+    command = ("npx", "tsx", driver, "{packages}") if driver.endswith(".mts") else ("python", driver)
+    return Agent("", "", command, PRESS, needs=needs, connect=False)
 
 
 OPENSKY = [
@@ -133,4 +143,31 @@ AGENTS = {
         typed_then_spoken(call("act", commands="click 530 506\n")),
         copy_to="crates/osd-engine/examples/openpersist.rs",
     ),
+    "open-skydive-anil": Agent(
+        "Anil-matcha/open-skydive",
+        "c8b7d2a",
+        ("python", "freefall.py", "{repo}"),
+        typed_then_spoken(call("act", lines=['click @"Export"'])),
+    ),
+    "hermes-talk": Agent(
+        "TheSmokeDev/hermes-talk",
+        "6772e9b",
+        ("python", "hermes_talk.py", "{repo}"),
+        PRESS,
+        needs=("aiohttp==3.14.*", "httpx==0.28.*"),
+        connect=False,
+    ),
+    "langchain-voice": Agent(
+        "langchain-ai/react-voice-agent",
+        "da2fd6b",
+        ("python", "langchain_voice.py", "{repo}"),
+        PRESS,
+        needs=("langchain-core==1.*", "websockets==13.*"),
+        connect=False,
+    ),
+    "openai-agents": framework("openai_agents.py", "openai-agents[voice]==0.30.0"),
+    "openai-agents-js": framework("openai_agents.mts", "@openai/agents-realtime@0.25.0", "zod@4"),
+    "livekit": framework("livekit_agents.py", "livekit-agents==1.9.7", "livekit-plugins-openai==1.9.7"),
+    "pipecat": framework("pipecat_agent.py", "pipecat-ai[openai]==1.19.0"),
+    "strands": framework("strands_agent.py", "strands-agents[bidi,bidi-openai]==1.71.0"),
 }

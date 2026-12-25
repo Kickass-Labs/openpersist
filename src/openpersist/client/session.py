@@ -173,6 +173,7 @@ class LiveSession:
         self._heard = False  # whether there was sound since the last `answer`
         self._must_go_on = False  # whether the model still has to be told that our functions are done
         self._results: dict[str, str | None] = {}  # by call id; None while the function runs
+        self._aside: set[str] = set()  # calls that only report something, so it keeps looking while they run
         self._reported: set[str] = set()  # call ids whose results went out on this connection
         self._calls: asyncio.Queue[list[dict]] = asyncio.Queue()
         self._picture: Callable[[], bytes | Awaitable[bytes]] | None = None
@@ -199,6 +200,8 @@ class LiveSession:
         if self._heard and self._settings["audio"]["input"]["turn_detection"] is None:
             await self._send("input_audio_buffer.commit")  # nothing else says that this was all
         self._heard = False
+        if self._picture and not self._last_shown:  # else the model would answer without having seen anything
+            await self._try(self._show_first)
         await self._send("response.create")
 
     async def ask(self, text: str, *pictures: bytes) -> str:
@@ -436,6 +439,7 @@ class LiveSession:
     def _queue(self, calls: list[dict]) -> None:
         new = [call for call in calls if call["call_id"] not in self._results]
         self._results |= {call["call_id"]: None for call in new}
+        self._aside |= {c["call_id"] for c in new if c["name"] in self._tools and self._tools[c["name"]].once}
         self._owed = self._must_go_on = True
         if new:
             self._calls.put_nowait(new)
@@ -486,7 +490,9 @@ class LiveSession:
         while True:
             began = time.monotonic()
             pause = every if every is not None else 0.1 if self.transport == "webrtc" else 0.5
-            if self._socket and not any(result is None for result in self._results.values()):
+            if self._socket and not any(
+                result is None and id not in self._aside for id, result in self._results.items()
+            ):
                 await self._try(self._show_and_wait)
             await asyncio.sleep(max(0, began + pause - time.monotonic()))
 
@@ -495,9 +501,16 @@ class LiveSession:
         await self._show(socket)
         await (await socket.ping())
 
-    async def _show(self, socket, must: bool = False) -> dict:
+    async def _show_first(self, socket) -> None:
+        """A camera can take longer than the first question."""
+        if not (self.transport == "webrtc" and socket.filmed):
+            await self._show(socket, first=True)
+
+    async def _show(self, socket, must: bool = False, first: bool = False) -> dict:
         """Returns what the server has to know to wait for this picture, or that there is nothing to wait for."""
         async with self._showing:
+            if first and self._last_shown:  # by `_watch`, in the meantime
+                return LOOKED
             taken = time.perf_counter()
             try:
                 picture = await run(self._picture)

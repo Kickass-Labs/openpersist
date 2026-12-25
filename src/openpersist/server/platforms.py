@@ -26,6 +26,7 @@ from openpersist.server.engine import (
     ENGINES,
     LOADING,
     EngineError,
+    InTurns,
     ModelServer,
     Starting,
     TooLong,
@@ -54,6 +55,7 @@ class Found:
     company: str = ""  # who runs it, if it doesn't run here
     platform: str = ""
     url: str = ""
+    engine: str = ""  # which of ENGINES asks it, if not the platform's usual one
 
     @property
     def lacks(self) -> str:
@@ -157,7 +159,14 @@ async def _vllm(http: httpx.AsyncClient) -> list[Found] | None:
     models = (await _get(http, "/v1/models")).get("data", [])
     if not any(model.get("owned_by") == "vllm" for model in models):
         return None
-    return [Found(model["id"], context=model.get("max_model_len")) for model in models]
+    return [
+        Found(model["id"], context=model.get("max_model_len"), engine=_for_inkling(model)) for model in models
+    ]
+
+
+def _for_inkling(model: dict) -> str:
+    """Inkling 2 has to be asked in its own way. `root` is its place on Hugging Face, whatever name it was given."""
+    return "vllm-inkling" if "inkling-2" in f"{model['id']} {model.get('root')}".lower() else ""
 
 
 async def _other(http: httpx.AsyncClient) -> list[Found] | None:
@@ -268,7 +277,7 @@ async def here() -> tuple[list[Found], list[str]]:
 
 
 def connect(model: Found, key: str = "") -> ModelServer:
-    engine = ENGINES[PLATFORMS[model.platform].engine](model.url, model.name, key)
+    engine = ENGINES[model.engine or PLATFORMS[model.platform].engine](model.url, model.name, key)
     engine.hears, engine.context = bool(model.hears), model.context
     if not is_here(model.url):
         engine.company = urlsplit(model.url).hostname  # apps are told who gets the pictures and words
@@ -327,6 +336,8 @@ async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
             engine.hears = await _takes_sound(engine)
     except Starting:
         raise
+    except InTurns:  # it is asked in another way now, and only once
+        return await try_out(engine, hears)
     except TooLong as e:
         raise Problem("It did not come to an end, perhaps because it always thinks first.") from e
     except EngineError as e:

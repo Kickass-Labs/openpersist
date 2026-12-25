@@ -3,9 +3,11 @@
 import asyncio
 import json
 
+import pytest
 from service import IMAGE, answer, receive, send, serving, show
 from test_conversation import PRESS, Talker, begin, kinds, press, sound, speak, the_call, type_text, until
 from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
 
 from openpersist.server.engine import TooLong
 
@@ -183,13 +185,85 @@ async def test_what_is_not_supported_is_named_and_the_rest_applies(store):
         assert session["instructions"] == "Help."
         turns = session["audio"]["input"]["turn_detection"]
         assert (turns["type"], turns["create_response"]) == ("server_vad", False)
-        message = (await receive(socket))["error"]["message"]
-        for name in ("tracing", "semantic_vad", "eagerness", "noise_reduction"):
-            assert name in message
-        assert "prompt" not in message
-        await send(socket, "response.create", response={"reasoning": {"effort": "low"}})
+        turned = "audio.input.turn_detection"
+        expected = {"tracing", "audio.input.noise_reduction", f"{turned}.type", f"{turned}.eagerness"}
+        assert set(session["not_supported"]) == expected
+        await send(socket, "session.update", session={"instrutions": "Help.", "voice": "marin"})
+        assert (await receive(socket))["type"] == "session.updated"
+        message = (await receive(socket))["error"]["message"]  # nobody knows this one, so it's a mistake
+        assert "instrutions" in message and "voice" not in message
+        await send(socket, "response.create", response={"reasoning": {"effort": "low"}, "colour": "red"})
         events = await until(socket, "response.done")
-        assert "reasoning" in next(e for e in events if e["type"] == "error")["error"]["message"]
+        message = next(e for e in events if e["type"] == "error")["error"]["message"]
+        assert "colour" in message and "reasoning" not in message
+
+
+async def test_settings_of_the_first_version_are_understood(store):
+    engine = Talker([press("b")], ["Done."])
+    nested = {"type": "function", "function": {k: v for k, v in PRESS.items() if k != "type"}}
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await receive(socket)
+        asked = {"modalities": ["text"], "tools": [nested], "max_response_output_tokens": 50}
+        asked |= {"input_audio_format": "pcm16", "turn_detection": None, "temperature": 0.8, "voice": "alloy"}
+        await send(
+            socket, "session.update", session=asked | {"input_audio_transcription": {"model": "whisper-1"}}
+        )
+        session = (await receive(socket))["session"]
+        assert session["tools"] == [PRESS] and session["max_output_tokens"] == 50
+        assert session["audio"]["input"]["turn_detection"] is None  # it says itself when someone is done
+        assert session["not_supported"] == ["temperature"]
+        await send(socket, "response.create", response={"modalities": ["text"]})
+        events = await until(socket, "response.done")
+        assert "error" not in [e["type"] for e in events]
+
+
+async def test_a_client_of_the_first_version_gets_its_names(store):
+    engine = Talker(["Hi."])
+    headers = {"OpenAI-Beta": "realtime=v1"}
+    async with (
+        serving(engine, store=store, app="") as url,
+        connect(url, additional_headers=headers) as socket,
+    ):
+        assert (await receive(socket))["session"]["modalities"] == ["text"]
+        await send(socket, "response.create")
+        types = [e["type"] for e in await until(socket, "response.done")]
+        assert "response.text.delta" in types and "conversation.item.created" in types
+        assert not {"response.output_text.delta", "conversation.item.added", "conversation.item.done"} & {
+            *types
+        }
+
+
+async def test_a_picture_may_come_without_its_kind(store):
+    engine = Talker(["A picture."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "input_image_buffer.append", image="/9j/4AAQ")
+        await ask(socket)
+    parts = [part for m in engine.prompts[-1] if isinstance(m["content"], list) for part in m["content"]]
+    assert "data:image/jpeg;base64,/9j/4AAQ" in [
+        p["image_url"]["url"] for p in parts if p["type"] == "image_url"
+    ]
+
+
+async def test_the_name_of_an_openai_model_means_the_first_one_here(store):
+    async with serving(Talker(["Hi."]), store=store, app="") as url:
+        for name in ("gpt-realtime", "gpt-realtime-2.1", "gpt-4o-realtime-preview"):
+            async with connect(url.replace("model=test", f"model={name}")) as socket:
+                assert (await receive(socket))["session"]["model"] == "test"
+        with pytest.raises(InvalidStatus):
+            await connect(url.replace("model=test", "model=gpt-5"))
+
+
+async def test_a_call_is_an_item_before_it_is_to_be_carried_out(store):
+    async with (
+        serving(Talker([press("b")]), store=store, app="") as url,
+        connect(url) as socket,
+    ):
+        await begin(socket, tools=[PRESS])
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        types = [e["type"] for e in events if e.get("item", {}).get("type") != "message"]
+        assert types.index("conversation.item.added") < types.index("response.function_call_arguments.done")
 
 
 async def test_the_app_can_say_which_tools_to_use_and_how_much_to_write(store):

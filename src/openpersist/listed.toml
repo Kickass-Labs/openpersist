@@ -1,0 +1,78 @@
+# The models that `openpersist up` can download. The website, `openpersist models` and a test of the docs read this
+# list too, so a new model is a table here and a row in docs/models.md. Add one only after it ran in our engine.
+#
+#   weights     on Hugging Face, as llama.cpp takes it
+#   download    GB, with the file that lets it see
+#   memory      GB of it that belong on the graphics card, if that is less
+#   hears       whether it takes sound
+#   flags       what llama.cpp needs for this model alone
+#   thoughts    tokens that it may think before each answer; without any, some don't do what they say
+
+["gemma-4-12b"]
+name = "Gemma 4 12B"
+maker = "Google"
+weights = "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL"
+download = 8
+hears = true
+
+["gemma-4-e4b"]
+name = "Gemma 4 E4B"
+maker = "Google"
+weights = "unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL"
+download = 6
+hears = true
+
+["gemma-4-e2b"]
+name = "Gemma 4 E2B"
+maker = "Google"
+weights = "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"
+download = 4
+hears = true
+
+["gemma-4-26b"]
+name = "Gemma 4 26B"
+maker = "Google"
+weights = "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL"
+download = 18
+hears = false
+
+["qwen4-35b-a3b"]
+name = "Qwen4 35B A3B"
+maker = "Alibaba"
+weights = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+download = 33
+memory = 21
+hears = false
+# A third of it is a table that is looked up word by word. It stays on the disk.
+# Don't say where to put it: llama.cpp then no longer works out what fits on the card, and a call takes 20 seconds.
+flags = ["--load-mode", "mmap", "--lazy-mode", "on", "--reasoning-budget", "60"]
+thoughts = 60
+
+["qwen3.8-27b"]
+name = "Qwen3.8 27B"
+maker = "Alibaba"
+weights = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL"
+download = 19
+hears = false
+
+["qwen3.5-9b"]
+name = "Qwen3.5 9B"
+maker = "Alibaba"
+weights = "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
+download = 7
+hears = false
+
+["ministral-3-8b"]
+name = "Ministral 3 8B"
+maker = "Mistral"
+weights = "unsloth/Ministral-3-8B-Instruct-2512-GGUF:UD-Q4_K_XL"
+download = 6
+hears = false
+
+["inkling-2-mini"]
+name = "Inkling 2 Mini"
+maker = "Thinking Machines"
+weights = "unsloth/Inkling-2-Mini-GGUF:UD-IQ3_XXS"
+download = 13
+hears = false
+thoughts = 1000

@@ -24,6 +24,7 @@ from openpersist.server.early import Early
 
 log = logging.getLogger(__name__)
 
+WAKING = 300  # seconds that a GPU that stopped may take until it answers
 LOADING = 600  # seconds that a large model may take to be loaded from a slow disk
 SILENCE = 10  # seconds that a model server may say nothing while it answers, before it is asked again
 # Kept open between answers, because a new connection to a server far away costs several trips there and back.
@@ -86,6 +87,10 @@ class Unavailable(EngineError):
 
 class Starting(Unavailable):
     """The model server says that the model isn't there yet."""
+
+
+class InTurns(Unavailable):
+    """The model takes only a conversation in turns, and from now on it is given one."""
 
 
 class Thoughts:
@@ -159,6 +164,10 @@ class ModelServer:
     ahead = False  # whether it is given frames to read before anyone asks for an answer; see ahead.py
     keeps_prompts = False  # whether it can do that, and it costs nobody money
     fewest = 1  # tokens that an answer must at least be allowed to have
+    thoughts = 0  # tokens that it may think, on top of an answer; some models can't be kept from it
+    in_turns = False  # whether the user and the model have to take turns, which is noticed by itself
+    sleeps = False  # whether its GPU stops while nobody uses it, so that it has to be woken
+    _waking: asyncio.Task | None = None
     early: Early | None = None  # sends pictures and sound ahead of the request, to a server that keeps them
     company = ""  # who else gets what is sent to this server; empty if it is ours
     marks_data = "data:"  # what each line of a streamed answer begins with
@@ -182,7 +191,7 @@ class ModelServer:
     def _request(self, messages: list[dict], pattern: str | None, customer: str, session: str) -> dict:
         return {
             "model": self.model,
-            "messages": messages,
+            "messages": _in_turns(messages) if self.in_turns else messages,
             "temperature": 0,
             **self._options(pattern, customer),
         }
@@ -197,6 +206,24 @@ class ModelServer:
 
     async def prepare(self) -> None:
         """Gets the model ready, where that takes more than asking it something."""
+
+    def wake(self) -> None:
+        """Starts a GPU that stopped, before anyone asks it something. Returns at once."""
+        if self.sleeps and (self._waking is None or self._waking.done()):
+            self._waking = asyncio.create_task(self._wake(), name="wake")
+
+    async def _wake(self) -> None:
+        started = time.monotonic()
+        while time.monotonic() - started < WAKING:
+            try:
+                r = await self._http.get("/health", timeout=self.silence)
+                if r.is_success:
+                    log.info("%s: awake after %.1f s", self.model, time.monotonic() - started)
+                    return
+            except httpx.HTTPError:
+                pass  # some hosts let requests wait, others refuse them until the model is there
+            await asyncio.sleep(0.5)
+        log.warning("%s: still not awake after %d s", self.model, WAKING)
 
     def _headers(self, session: str) -> dict:
         return {self._session_header: session} if self._session_header and session else {}
@@ -221,7 +248,7 @@ class ModelServer:
     ) -> Reply:
         started = time.monotonic()
         named = self.early.named(messages, session) if self.early else messages
-        body = self._request(named, pattern, customer, session) | {"max_tokens": max_tokens}
+        body = self._request(named, pattern, customer, session) | {"max_tokens": max_tokens + self.thoughts}
         try:
             r = await self._http.post(self.path, json=self.written(body), headers=self._headers(session))
         except httpx.HTTPError as e:
@@ -241,9 +268,20 @@ class ModelServer:
         return reply
 
     def _tools(self, tools: list[dict]) -> list[dict]:
-        # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does.
-        strict = {"strict": True} if self.strict_tools else {}
-        return [{"type": "function", "function": {**tool, **strict}} for tool in tools]
+        # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does. Without any arguments,
+        # it made Qwen3.5-9B write tabs until it was cut off, because the call never came to its end.
+        return [
+            {"type": "function", "function": tool | ({"strict": True} if self._is_strict(tool) else {})}
+            for tool in tools
+        ]
+
+    def _is_strict(self, tool: dict) -> bool:
+        return self.strict_tools and bool(tool["parameters"].get("properties"))
+
+    def _with_tools(self, body: dict, tools: list[dict], must_call: bool) -> dict:
+        """The request of an answer that may call these, or has to."""
+        required = {"tool_choice": "required"} if must_call else {}
+        return body | {"tools": self._tools(tools)} | required
 
     async def read_ahead(
         self, messages: list[dict], tools: list[dict], customer: str = "", session: str = ""
@@ -283,14 +321,12 @@ class ModelServer:
         if self.early:
             messages = self.early.named(messages, session)
         body = self._request(messages, None, customer, session) | {
-            "max_tokens": max_tokens or MAX_REPLY,
+            "max_tokens": (max_tokens or MAX_REPLY) + self.thoughts,
             "stream": True,
             "stream_options": {"include_usage": True},
         }
         if tools:
-            body["tools"] = self._tools(tools)
-            if must_call:
-                body["tool_choice"] = "required"
+            body = self._with_tools(body, tools, must_call)
         calls: dict[int, dict] = {}
         thoughts = Thoughts()
         used, too_long, complete = None, False, False
@@ -350,6 +386,8 @@ class ModelServer:
             raise Unavailable("model server broke off in the middle of an answer")
         if text := thoughts.rest():
             yield text
+        if calls and all(_is_whole(call) for call in calls.values()):
+            too_long = False  # some models go on, unseen, until they may write no more
         if calls and not too_long:
             yield list(calls.values())
         if used:
@@ -361,6 +399,11 @@ class ModelServer:
         """What a developer can put right is passed on. The rest may be about our own account, so it is only logged."""
         if status in (0, 400, 413, 422) and re.search(TOO_MUCH, text):
             return TooMuch("the session is too long for the model")
+        if "roles must alternate" in text:
+            if self.in_turns:  # asking the same once more would not help
+                return EngineError(f"the model does not take this conversation: {text[:300]}")
+            self.in_turns = True
+            return InTurns("the model wants a conversation in turns")
         kind = Unavailable if status in (408, 429) or status >= 500 else EngineError
         if status in (400, 413, 422):
             return kind(f"model server answered {status}: {text[:300]}")
@@ -372,7 +415,38 @@ class ModelServer:
         return kind(f"model server answered {status}" if status else "model server failed")
 
     async def close(self) -> None:
+        if self._waking:
+            self._waking.cancel()
         await self._http.aclose()
+
+
+def _in_turns(messages: list[dict]) -> list[dict]:
+    """The same conversation for a chat template, such as Mistral's, that refuses two turns of the user in a row.
+
+    An answer with calls and their results don't count as a turn there, so an empty answer goes behind them.
+    """
+    turns, waiting = [], False  # whether the last turn that counts was the user's
+    for message in messages:
+        role = message["role"]
+        if turns and role == turns[-1]["role"] and role in ("user", "assistant"):
+            message = _joined(turns.pop(), message)
+        elif role == "user" and waiting:
+            turns.append({"role": "assistant", "content": ""})
+        if role == "user" or (role == "assistant" and not message.get("tool_calls")):
+            waiting = role == "user"
+        turns.append(message)
+    return turns
+
+
+def _joined(one: dict, other: dict) -> dict:
+    contents = [message.get("content") or "" for message in (one, other)]
+    if all(isinstance(content, str) for content in contents):
+        content = "\n\n".join(filter(None, contents))
+    else:
+        parts = ([{"type": "text", "text": c}] * bool(c) if isinstance(c, str) else c for c in contents)
+        content = [part for some in parts for part in some]
+    calls = [*(one.get("tool_calls") or ()), *(other.get("tool_calls") or ())]
+    return {"role": one["role"], "content": content} | ({"tool_calls": calls} if calls else {})
 
 
 class VLLM(ModelServer):
@@ -381,6 +455,13 @@ class VLLM(ModelServer):
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         options = {"chat_template_kwargs": {"enable_thinking": False}}
+        if (
+            self.thoughts and not pattern
+        ):  # vLLM ends the thought there, if it runs with a `--reasoning-parser`
+            options = {
+                "chat_template_kwargs": {"enable_thinking": True},
+                "thinking_token_budget": self.thoughts,
+            }
         if pattern:
             options["structured_outputs"] = {"regex": pattern}
         if customer:
@@ -395,7 +476,17 @@ class LlamaCpp(ModelServer):
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
-        return {"chat_template_kwargs": {"enable_thinking": False}, **held}
+        return {"chat_template_kwargs": {"enable_thinking": bool(self.thoughts and not pattern)}, **held}
+
+    def _request(self, messages: list[dict], pattern: str | None, customer: str, session: str) -> dict:
+        """Inkling 2 thinks before every answer. After a function's result it would think of the request once more, and
+        often repeat the call, so there it gets a thought to go on from. "I have the result." was not enough."""
+        body = super()._request(messages, pattern, customer, session)
+        if "inkling-2" in self.model.lower() and messages and messages[-1]["role"] == "tool":
+            words = "The call has ended. Now I say what came of it, or take the next step that was asked for."
+            thought = {"role": "assistant", "reasoning_content": words, "content": ""}
+            body["messages"] = [*body["messages"], thought]
+        return body
 
     async def read_ahead(
         self, messages: list[dict], tools: list[dict], customer: str = "", session: str = ""
@@ -586,39 +677,86 @@ def _for_ollama(message: dict, names: dict[str, str]) -> dict:
     return told
 
 
-# Inkling's own markers and their token numbers: a model's turn, an answer in it, a thought in it, and the end
-# of either. vLLM checks a request without the model's vocabulary, so it refuses markers given by name.
-TURN, ANSWER, THOUGHT, END = 200001, 200004, 200008, 200010
+# Inkling's own markers and their token numbers: a model's turn, an answer in it, a thought in it, a call in it, and
+# the end of each. vLLM checks a request without the model's vocabulary, so it refuses markers given by name.
+TURN, ANSWER, THOUGHT, CALL, END = 200001, 200004, 200008, 200049, 200010
 MARKERS = {
     TURN: "<|message_model|>",
     ANSWER: "<|content_text|>",
     THOUGHT: "<|content_thinking|>",
+    CALL: "<|content_invoke_tool_json|>",
     END: "<|end_message|>",
 }
+ANY_WORDS = {"type": "any_text", "excludes": list(MARKERS.values())}
 
 
 class InklingOnVLLM(VLLM):
     """Inkling 2, which has no switch for its reasoning: the lowest effort still thinks before it answers.
 
-    So the whole reply is held to a single answer block, in the model's own markers. vLLM must run without
-    `--reasoning-parser`, or it lets the model think first and only then holds it to anything.
+    Where it may call functions, it gets to think, for about 40 tokens. Without that, it often says that it will do
+    something and doesn't, or repeats a call. What follows is held to answers and calls, in the model's own markers.
+    An answer without functions has no thought, and neither has one to a function's result: there it often thought of
+    the request again and repeated the call. vLLM must run with `--tool-call-parser=inkling`, and without
+    `--reasoning-parser`, or it holds the model to nothing until it has thought.
     """
 
-    calls_tools = False
+    thoughts = 500
 
     def _options(self, pattern: str | None, customer: str) -> dict:
-        answer = (
-            {"type": "regex", "pattern": pattern}
-            if pattern
-            else {"type": "any_text", "excludes": list(MARKERS.values())}
-        )
-        start, text, end = ({"type": "token", "token": token} for token in (TURN, ANSWER, END))
-        reply = {"type": "sequence", "elements": [start, text, answer, end]}
-        return {
-            **super()._options(None, customer),
-            "chat_template_kwargs": {"reasoning_effort": "none"},
-            "structured_outputs": {"structural_tag": json.dumps({"type": "structural_tag", "format": reply})},
-        }
+        kept_apart = {"cache_salt": customer} if customer else {}
+        effort = {"chat_template_kwargs": {"reasoning_effort": "none"}}
+        return kept_apart | effort | _held_to(_says(pattern))
+
+    def _with_tools(self, body: dict, tools: list[dict], must_call: bool) -> dict:
+        calls = {"type": "plus", "content": {"type": "or", "elements": [_calls(tool) for tool in tools]}}
+        reply = {"type": "sequence", "elements": [{"type": "optional", "content": _says(None)}, calls]}
+        if not must_call:
+            reply = {"type": "or", "elements": [_says(None), reply]}
+        if body["messages"][-1]["role"] != "tool":
+            reply = {"type": "sequence", "elements": [_thinks(), reply]}
+        # Asked for a call with `tool_choice`, vLLM would write that into the prompt, and read all of it again.
+        return body | {"tools": self._tools(tools)} | _held_to(reply)
+
+
+def _held_to(reply: dict) -> dict:
+    tag = {"type": "structural_tag", "format": reply}
+    return {"structured_outputs": {"structural_tag": json.dumps(tag)}}
+
+
+def _says(pattern: str | None) -> dict:
+    """An answer of Inkling in words."""
+    words = {"type": "regex", "pattern": pattern} if pattern else ANY_WORDS
+    return _block({"type": "token", "token": ANSWER}, words)
+
+
+def _thinks() -> dict:
+    """A thought of Inkling, which vLLM's parser for its calls leaves out of the text."""
+    return _block({"type": "token", "token": THOUGHT}, ANY_WORDS)
+
+
+def _calls(tool: dict) -> dict:
+    """A call of Inkling, which writes the name of the tool before the marker and again behind it."""
+    name = {"type": "const_string", "value": tool["name"]}
+    begin = {
+        "type": "const_string",
+        "value": f'{{"name":{json.dumps(tool["name"], ensure_ascii=False)},"args":',
+    }
+    schema = {"type": "json_schema", "json_schema": tool.get("parameters") or {"type": "object"}}
+    end = {"type": "const_string", "value": "}"}
+    return _block(name, {"type": "token", "token": CALL}, begin, schema, end)
+
+
+def _block(*parts: dict) -> dict:
+    start, end = ({"type": "token", "token": token} for token in (TURN, END))
+    return {"type": "sequence", "elements": [start, *parts, end]}
+
+
+def _is_whole(call: dict) -> bool:
+    """Whether nothing is missing from a call in an answer that was cut off."""
+    try:
+        return isinstance(json.loads(call["arguments"]), dict)
+    except ValueError:
+        return False
 
 
 def _usage(said: dict | None) -> Usage:

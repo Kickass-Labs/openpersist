@@ -132,6 +132,16 @@ AGENTS = (
         then="Paste your key as OPENAI_API_KEY in its settings for models, and start Live voice.",
     ),
     Agent(
+        "anil-open-skydive",
+        "Open Skydive",
+        "Anil-matcha/open-skydive",
+        settings=".config/openskydive/config.toml",
+        values=FREEFALL_SETTINGS,
+        app="ai.openskydive.app",
+        then="Quit Open Skydive if it is open, and open it again. Paste your key under Settings > Models > API keys > "
+        "OPENAI_API_KEY, and turn on Live.",
+    ),
+    Agent(
         "deskdive",
         "DeskDive",
         "lymvista/DeskDive",

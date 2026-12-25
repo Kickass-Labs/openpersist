@@ -282,6 +282,15 @@ def test_a_model_is_known_to_be_here_once_it_was_downloaded(tmp_path):
     assert local._is_here(model, tmp_path)
 
 
+def test_a_model_in_several_files_is_here_once_all_of_them_are(tmp_path):
+    model = local.MODELS["qwen4-35b-a3b"]
+    place = tmp_path / "models--unsloth--Qwen4-35B-A3B-GGUF" / "snapshots" / "abc" / "UD-IQ4_XS"
+    place.mkdir(parents=True)
+    for part, here in ((1, False), (2, True)):
+        (place / f"Qwen4-35B-A3B-UD-IQ4_XS-0000{part}-of-00002.gguf").touch()
+        assert local._is_here(model, tmp_path) is here
+
+
 async def test_a_model_that_stops_is_started_again_and_the_answer_still_comes(program, tmp_path):
     port = local._free_port()
     async with (
@@ -383,3 +392,13 @@ async def test_with_ears_the_model_gets_no_sound(program, tmp_path):
         [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
         assert "audio" in listed["input_modalities"]
     assert words._pool._shutdown
+
+
+def test_a_model_that_stays_partly_on_the_disk_is_measured_by_the_rest():
+    qwen = local.MODELS["qwen4-35b-a3b"]
+    assert qwen.size < qwen.download
+    assert Computer("Linux", False, "RTX 4090", 24).fits(qwen.size)
+    assert not Computer("Linux", False, "RTX 4080", 16).fits(qwen.size)
+    command = local.command("llama-server", qwen, 1, free=0)
+    assert command[command.index("--lazy-mode") + 1] == "on"
+    assert "--lazy-mode" not in local.command("llama-server", local.MODELS["gemma-4-12b"], 1, free=0)

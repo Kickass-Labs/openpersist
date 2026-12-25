@@ -14,7 +14,7 @@ Clients can also use [WebRTC](#over-webrtc), with the same events.
 
 | You send | Meaning |
 | --- | --- |
-| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` (without it, the server finds out which one is spoken). Also `tool_choice` (`auto`, `none`, `required` or one function) and `max_output_tokens` |
+| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function) and `max_output_tokens` |
 | `input_image_buffer.append` with `image`, a JPEG or PNG data URL | A new frame. The model is shown the newest one. While it works through several steps for one request, it also sees the last two it acted on. Of older frames it knows what was said and done about them. With an `event_id`, you get `input_image_buffer.appended` once it has arrived: wait for that before you send the next one, or frames pile up on a slow line and hold up everything behind them |
 | `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says otherwise. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself. For calls before the pause, see [acting while someone speaks](#acting-while-someone-speaks) |
 | `conversation.item.create` | A `message` with `input_text` and `input_image` parts, or the `function_call_output` of a call. A message with an `id` you sent before is not added twice. To load an earlier conversation, send its `user` and `assistant` messages in order. A `system` message reaches the model as a note from the app |
@@ -175,7 +175,10 @@ An app written for OpenAI keeps working. What we don't have is left out, and eve
 
 - Answers come as text. An app that asks for speech gets text, and `session.updated` says `["text"]`.
 - Speech is found by `server_vad`, with [Silero](https://github.com/snakers4/silero-vad), which also works in noise and far from the microphone. `threshold`, `prefix_padding_ms` and `silence_duration_ms` work as at OpenAI. An app that asks for `semantic_vad` gets that instead.
-- Settings we don't know, such as `temperature` or `noise_reduction`, are named in one `error` event after the rest was applied.
+- Settings of OpenAI's that have no effect here, such as `temperature` or `noise_reduction`, are listed as `not_supported` in `session.updated`. Settings nobody knows, such as a misspelled one, are named in one `error` event after the rest was applied.
+- The names of OpenAI's first version, such as `modalities` and `input_audio_format`, are understood too. An app that sends the header `OpenAI-Beta: realtime=v1` gets the events under their old names.
+- An app that asks for one of OpenAI's models, such as `gpt-realtime`, gets the first model of your server.
+- `input_image_buffer.append` also takes a JPEG or PNG in base64 without the `data:` part in front.
 - New items go at the end, whatever `previous_item_id` says.
 - `usage` counts all tokens as text, because the model server does not split them.
 - Answers outside the conversation (`"conversation": "none"`) are refused.
