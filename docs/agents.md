@@ -15,7 +15,7 @@ It prints how to start the agent.
 The [quick start](start.md) shows both parts.
 
 1. Install openpersist: `uv tool install openpersist`
-2. Have a server. Either leave `openpersist up` running, or set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` in the window you work in.
+2. Leave `openpersist up` running in another window. For [a server somewhere else](server.md#put-it-on-the-internet), set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` instead.
 
 ## Choose your agent
 
@@ -217,7 +217,7 @@ For a server somewhere else, use its `wss://` address, and put your key in `TALK
 - **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
 - **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
 
-It changes only the address, the model and what checks the key. It never writes your key down.
+It changes the address, the model and what checks the key. In Freefall, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. It never writes your key down.
 
 ## Any other agent
 

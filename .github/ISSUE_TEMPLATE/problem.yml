@@ -1,5 +1,6 @@
 name: Something doesn't work
 description: Tell us what happened, so that we can see it too
+labels: [bug]
 body:
   - type: textarea
     id: what

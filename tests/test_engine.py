@@ -1,5 +1,5 @@
 import json
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 
 import httpx
 import pytest
@@ -8,10 +8,13 @@ from openpersist import actions
 from openpersist.server import engine as engines
 from openpersist.server.engine import (
     VLLM,
+    AskAgain,
     EngineError,
     InklingOnVLLM,
     InTurns,
     LlamaCpp,
+    Ollama,
+    OpenAIFormat,
     Piece,
     Starting,
     TooLong,
@@ -129,6 +132,8 @@ def test_a_key_is_never_sent_unencrypted():
         ("<|channel>thought\n<channel|>Done.", "Done."),
         ("<|channel>thought\nThe button is blue.<channel|>\nDone.", "Done."),
         ("Yes. <|channel>thought\n<channel|>Done.", "Yes. Done."),
+        ("<think>\n\n</think>\n\nDone.", "Done."),
+        ("[THINK]The button is blue.[/THINK]Done.", "Done."),
         ("<|channel>thought\n<channel|>", ""),
         ("<|channel>thought\nIt never ends", ""),
         ("a < b, a <| b and <|chan", "a < b, a <| b and <|chan"),
@@ -351,3 +356,97 @@ async def test_a_model_that_sleeps_is_woken_once_for_everyone(monkeypatch):
     engine.wake()  # the next one who connects, perhaps hours later
     await engine._waking
     assert len(asked) == 5
+
+
+def thinks_unless(kind):
+    """Answers like a server with one of these chat templates, which were read on 2026-12-25."""
+
+    def answer(request):
+        body = json.loads(request.content)
+        said = body.get("chat_template_kwargs", body)
+        effort = said.get("reasoning_effort")
+        known, quiet = {
+            "qwen": (("xhigh", "medium", "low"), said.get("enable_thinking") is False),
+            "minimax": ((effort,), said.get("thinking_mode") == "disabled"),
+            "hy4": (("no_think", "high"), effort == "no_think"),
+            "muse": (("low", "medium", "high", "xhigh"), False),
+            "glm-5.3": ((effort,), False),
+            "ollama": ((), said.get("think") is False),
+            "ollama, always": ((), False),
+            "openai's format": (("low", "high"), False),
+        }[kind]
+        if (effort and effort not in known) or said.get("think") == "low":
+            return httpx.Response(400, text=f"Unsupported reasoning_effort: {effort}")
+        if "ollama" in kind:
+            thought = {"message": {"content": "", "thinking": "Hm."}, "done": False}
+            end = {"message": {"content": "ok"}, "done": True, "done_reason": "stop"}
+            return httpx.Response(200, text="\n".join(map(json.dumps, [thought] * (not quiet) + [end])))
+        thought = [] if quiet else [delta(reasoning_content="Hm.")]
+        return httpx.Response(200, text=lines(*thought, delta("stop", content="ok")))
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("server", "kind", "in_the_end", "always"),
+    [
+        (VLLM, "qwen", {}, False),
+        (LlamaCpp, "minimax", {"thinking": False, "thinking_mode": "disabled"}, False),
+        (VLLM, "hy4", {"reasoning_effort": "no_think"}, False),
+        (VLLM, "muse", {"reasoning_effort": "low"}, True),
+        (VLLM, "glm-5.3", {"reasoning_effort": "low"}, True),
+        (Ollama, "ollama", {"think": False}, False),
+        (Ollama, "ollama, always", {"think": False}, True),
+        (OpenAIFormat, "openai's format", {"reasoning_effort": "low"}, True),
+    ],
+)
+async def test_the_way_to_the_least_thinking_is_found(server, kind, in_the_end, always):
+    engine = answered_by(server("http://127.0.0.1:1", "m"), thinks_unless(kind))
+    for _ in range(10):
+        with suppress(AskAgain):
+            assert [part async for part in engine.stream([], []) if isinstance(part, str)] == ["ok"]
+    expected = in_the_end if server in (Ollama, OpenAIFormat) else {"enable_thinking": False} | in_the_end
+    assert engine.manner[0] == expected
+    assert engine.always_thinks == always
+    assert engine.thoughts == (engines.A_THOUGHT if always else 0)  # it needs room for it
+
+
+async def test_a_model_that_was_given_thoughts_is_asked_no_differently_when_it_has_them():
+    engine = answered_by(VLLM("http://127.0.0.1:1", "m"), thinks_unless("glm-5.3"))
+    engine.thoughts = 60
+    before = engine.manner
+    [part async for part in engine.stream([], [])]
+    assert engine.manner == before
+
+
+async def test_a_server_that_takes_no_way_at_all_is_asked_without_one():
+    def refuses(request):
+        if "reasoning_effort" in json.loads(request.content):
+            return httpx.Response(400, text="Unknown parameter: 'reasoning_effort'")
+        return httpx.Response(200, text=lines(delta("stop", content="ok")))
+
+    engine = answered_by(OpenAIFormat("http://127.0.0.1:1", "m"), refuses)
+    for _ in range(3):
+        with pytest.raises(AskAgain):
+            [part async for part in engine.stream([], [])]
+    assert [part async for part in engine.stream([], [])] == ["ok"]
+
+
+async def test_two_sessions_that_notice_a_thought_at_once_change_the_way_once():
+    engine = VLLM("http://127.0.0.1:1", "m")
+    way = engine.manner[0]
+    engine._it_thought(way)
+    engine._it_thought(way)
+    assert engine.manner[0] is VLLM.ways[1]
+
+
+@pytest.mark.parametrize("cut", [1, 5, 100])
+async def test_a_thought_that_the_server_shows_is_noticed(cut):
+    """vLLM without a --reasoning-parser. The start of the thought is in the prompt, so only its end comes."""
+    written = "The button is blue.</think>\nDone."
+    parts = [delta(content=written[i : i + cut]) for i in range(0, len(written), cut)]
+    engine = answered_by(VLLM("http://127.0.0.1:1", "m"), lambda _: httpx.Response(200, text=lines(*parts)))
+    text = "".join([part async for part in engine.stream([], [])])
+    assert "</think>" not in text
+    assert engine.shows_thoughts
+    assert engine.manner[0] is VLLM.ways[1]

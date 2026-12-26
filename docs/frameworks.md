@@ -2,7 +2,7 @@
 
 A framework that speaks OpenAI's Realtime format works with openpersist. Give it our address, and keep your agent as it is.
 
-These examples use `openpersist up`. For a server somewhere else, take `wss://live.example.com` and your key.
+These examples use `openpersist up`. For [a server somewhere else](server.md#put-it-on-the-internet), use its address and key.
 
 | Framework | Tested with |
 | --- | --- |
@@ -64,7 +64,7 @@ session = AgentSession(
 )
 ```
 
-The address starts with `http` here, or `https`. For speech, give the session a `tts`. LiveKit sends few pictures while nobody speaks. For an agent that watches, add `video_sampler=VoiceActivityVideoSampler(silent_fps=2)`.
+The address starts with `http` here, or `https`. For speech, give the session a `tts`. LiveKit sends few pictures while nobody speaks. For an agent that watches, add `video_sampler=VoiceActivityVideoSampler(silent_fps=2)`, from `livekit.agents.voice`.
 
 ## Strands Agents
 
@@ -74,7 +74,9 @@ It has no setting for the address, so change it before you make the model:
 from strands.bidi.models.openai import realtime
 
 realtime.OPENAI_REALTIME_URL = "ws://127.0.0.1:8080/v1/realtime"
-model = realtime.OpenAIRealtimeModel(model_id="gemma-4-12b", api_key="none")
+model = realtime.OpenAIRealtimeModel(
+    model_id="gemma-4-12b", transcription_model_id="whisper-1", api_key="none"
+)
 ```
 
 ## LangChain's voice agent

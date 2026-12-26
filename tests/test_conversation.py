@@ -1008,6 +1008,22 @@ async def test_a_wrong_call_is_asked_for_once_more_and_never_passed_on(store):
     assert "was not carried out" not in json.dumps(engine.prompts[2])
 
 
+@pytest.mark.parametrize("extra", ['{"room": "hall", "on": false}', "{\t\t", ""])
+async def test_a_function_that_takes_nothing_is_called_whatever_the_model_gives_it(store, extra):
+    """Nemotron 3.5 did this when it called two functions at once, and both calls were lost."""
+    close = {"type": "function", "name": "close", "description": "Closes the garage."}
+    close["parameters"] = {"type": "object", "properties": {}, "additionalProperties": False}
+    engine = Talker(written("close", extra))
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, tools=[PRESS, close])
+        await type_text(socket, "Close it.")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+        assert the_call(events)["arguments"] == "{}"
+        written_so = [e["delta"] for e in events if e["type"] == "response.function_call_arguments.delta"]
+        assert "".join(written_so) in ("", "{}")
+
+
 async def test_a_model_that_is_done_and_says_nothing_is_not_asked_over_and_over(store):
     """After a press there is no new frame, and that must not count as a change of the screen."""
     engine = Talker([press("Export")], *[[] for _ in range(50)])

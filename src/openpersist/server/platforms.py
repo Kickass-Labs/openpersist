@@ -25,8 +25,8 @@ from openpersist.server.audio import wav
 from openpersist.server.engine import (
     ENGINES,
     LOADING,
+    AskAgain,
     EngineError,
-    InTurns,
     ModelServer,
     Starting,
     TooLong,
@@ -56,6 +56,7 @@ class Found:
     platform: str = ""
     url: str = ""
     engine: str = ""  # which of ENGINES asks it, if not the platform's usual one
+    start_with: str = ""  # the options that vLLM needs for it
 
     @property
     def lacks(self) -> str:
@@ -159,14 +160,49 @@ async def _vllm(http: httpx.AsyncClient) -> list[Found] | None:
     models = (await _get(http, "/v1/models")).get("data", [])
     if not any(model.get("owned_by") == "vllm" for model in models):
         return None
-    return [
-        Found(model["id"], context=model.get("max_model_len"), engine=_for_inkling(model)) for model in models
-    ]
+    found = []
+    for model in models:
+        # `root` is its place on Hugging Face, whatever name it was given.
+        known_as = f"{model['id']} {model.get('root')}".lower()
+        found.append(
+            Found(
+                model["id"],
+                context=model.get("max_model_len"),
+                engine="vllm-inkling" if "inkling-2" in known_as else "",  # it has to be asked in its own way
+                start_with=next((flags for part, flags in VLLM_FLAGS.items() if part in known_as), ""),
+            )
+        )
+    return found
 
 
-def _for_inkling(model: dict) -> str:
-    """Inkling 2 has to be asked in its own way. `root` is its place on Hugging Face, whatever name it was given."""
-    return "vllm-inkling" if "inkling-2" in f"{model['id']} {model.get('root')}".lower() else ""
+def _parsers(calls: str, thoughts: str = "") -> str:
+    return f"--tool-call-parser={calls}" + (f" --reasoning-parser={thoughts}" if thoughts else "")
+
+
+# How vLLM finds the calls and thoughts in what a model writes, by a part of the model's name. From vLLM's
+# documentation and the models' own pages, 2026-12-25. The first that fits is taken.
+VLLM_FLAGS = {
+    "inkling-2": _parsers("inkling"),
+    "gemma-4": _parsers("gemma4"),
+    "qwen4": _parsers("qwen4", "qwen4"),
+    "qwen3.8": _parsers("qwen3_coder"),
+    "qwen3.5": _parsers("qwen3_xml"),
+    "qwen3-vl": _parsers("hermes"),
+    "muse-glimmer": _parsers("muse_glimmer", "muse_glimmer"),
+    "nemotron-3": _parsers("qwen3_coder", "nemotron_v3"),
+    "deepseek-v4.1": _parsers("deepseek_v41", "deepseek_v41"),
+    "kimi-k3": _parsers("kimi_k3", "kimi_k3"),
+    "glm-5": _parsers("glm47", "glm47"),
+    "glm-4.6v": _parsers("glm45", "glm45"),
+    "hy4": _parsers("hy_v4", "hy_v4"),
+    "minimax-m3": _parsers("minimax_m3", "minimax_m3"),
+    "nemochonk": _parsers("mistral", "mistral") + " --tokenizer-mode=mistral",
+    "ministral-3": _parsers("mistral"),
+    "ling-3.3": _parsers("ling3", "ling3"),
+    "lfm3": _parsers("qwen3_coder", "qwen3"),
+    "minicpm-v": _parsers("qwen3_coder"),
+    "step3-vl": _parsers("hermes", "deepseek_r1"),
+}
 
 
 async def _other(http: httpx.AsyncClient) -> list[Found] | None:
@@ -218,7 +254,7 @@ PLATFORMS = {
         "Get one with `ollama pull gemma4:e4b`, for example",
     ),
     "vLLM": Platform(
-        _vllm, "vllm", 8000, "vllm", "docs/models.md has the command that starts it with a model"
+        _vllm, "vllm", 8000, "vllm", "docs/server.md has the command that starts it with a model"
     ),
     "Another server": Platform(_other, "openai"),
 }
@@ -278,7 +314,7 @@ async def here() -> tuple[list[Found], list[str]]:
 
 def connect(model: Found, key: str = "") -> ModelServer:
     engine = ENGINES[model.engine or PLATFORMS[model.platform].engine](model.url, model.name, key)
-    engine.hears, engine.context = bool(model.hears), model.context
+    engine.hears, engine.context, engine.start_with = bool(model.hears), model.context, model.start_with
     if not is_here(model.url):
         engine.company = urlsplit(model.url).hostname  # apps are told who gets the pictures and words
     return engine
@@ -325,7 +361,10 @@ async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
             ],
         },
     ]
-    calls, usual = [], engine.silence
+    calls, usual, manner = [], engine.silence, engine.manner
+    with_what = (
+        f"Start it with {engine.start_with}." if engine.start_with else "docs/server.md says with which."
+    )
     engine.silence = LOADING  # some load the model only now
     try:
         await engine.prepare()
@@ -336,9 +375,11 @@ async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
             engine.hears = await _takes_sound(engine)
     except Starting:
         raise
-    except InTurns:  # it is asked in another way now, and only once
+    except AskAgain:  # in another way now, of which there are only a few
         return await try_out(engine, hears)
     except TooLong as e:
+        if engine.manner != manner:
+            return await try_out(engine, hears)
         raise Problem("It did not come to an end, perhaps because it always thinks first.") from e
     except EngineError as e:
         if "--enable-auto-tool-choice" in str(
@@ -346,11 +387,17 @@ async def try_out(engine: ModelServer, hears: bool | None = False) -> None:
         ):  # what vLLM says, and the most likely thing to be missing there
             raise Problem(
                 "vLLM was started without --enable-auto-tool-choice and --tool-call-parser, so the model can't call"
-                " functions. docs/models.md has the whole command."
+                f" functions. {with_what}"
             ) from e
         raise Problem(f"It gave an error: {e}") from e
     finally:
         engine.silence = usual
+    if engine.manner != manner:  # it thought first, so perhaps the next way keeps it from that
+        return await try_out(engine, hears)
+    if engine.shows_thoughts:
+        raise Problem(
+            f"Its thoughts come as if they were the answer, without a --reasoning-parser. {with_what}"
+        )
     if not calls:
         raise Problem("It answered in words where it should have called a function.")
     try:

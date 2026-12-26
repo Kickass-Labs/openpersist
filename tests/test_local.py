@@ -95,7 +95,7 @@ def test_a_damaged_download_is_refused_and_not_kept(release, tmp_path):
     ("computer", "model"),
     [
         (Computer("Windows", False, "RTX 4080", 15.99), "gemma-4-12b"),
-        (Computer("Windows", False, "RTX 4060", 8), "gemma-4-e4b"),
+        (Computer("Windows", False, "RTX 4060", 8188 / 1024), "gemma-4-e4b"),
         (Computer("Windows", False), "gemma-4-e2b"),
         (Computer("Darwin", True, "Apple M2 Pro", 16), "gemma-4-e4b"),
         (Computer("Darwin", True, "Apple M4 Max", 64), "gemma-4-12b"),

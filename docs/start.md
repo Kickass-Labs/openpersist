@@ -2,6 +2,8 @@
 
 Get a model to call your function over a live connection, and then let it see your screen and hear you.
 
+You need a Windows or Linux computer with a graphics card, or a Mac with an Apple chip. Without one, [use a model that runs elsewhere](#with-a-model-that-runs-elsewhere).
+
 ## 1. Install uv
 
 uv brings Python and openpersist.
@@ -20,13 +22,11 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 
 Then open a new window.
 
-## 2. Get a server
-
-Take one of these three. Your program is the same with each.
+## 2. Start it
 
 ### On your own computer
 
-It is free, needs no key, and nothing leaves your computer. It takes a Windows or Linux computer with a graphics card, or a Mac with an Apple chip.
+It is free, needs no account, and nothing leaves your computer.
 
 ```
 uv tool install openpersist
@@ -43,36 +43,21 @@ Leave that window open, and go on in a second one.
 
 Already have models in Ollama or LM Studio? `openpersist models` shows which ones work.
 
-### On your own computer, with the model somewhere else
+### With a model that runs elsewhere
 
-Your computer needs no graphics card for this. Give the address of the server that has the model, such as vLLM on a rented GPU:
+Does your model already run in vLLM or another model server? Give its address. Your computer then needs no graphics card:
 
 ```
 uv tool install openpersist
 openpersist up --at https://gpu.example.com
 ```
 
-If that server wants a key, set it as `ENGINE_KEY` first. openpersist finds out what kind of server it is and what the model can do, and tries it before it says `Ready`. [More about it](models.md#a-model-server-that-already-runs).
+If that server wants a key, set it as `ENGINE_KEY` first. [More about it](models.md#a-model-server-that-already-runs).
 
-### On a server that already runs
+### On another computer
 
-Nothing is installed or downloaded. You need the server's address and a key. Set both in the window you work in.
-
-On a Mac or Linux:
-
-```
-export OPENPERSIST_SERVER=wss://live.example.com
-export OPENPERSIST_KEY=your-key
-```
-
-On Windows, in PowerShell:
-
-```
-$env:OPENPERSIST_SERVER = "wss://live.example.com"
-$env:OPENPERSIST_KEY = "your-key"
-```
-
-They last until you close the window. Never put the key in your code.
+- **You have a GPU at home or rented:** install and start openpersist there, and [reach it over SSH](server.md#your-gpu-is-on-another-computer).
+- **openpersist already runs on a server of yours:** set [its address and key](server.md#put-it-on-the-internet), and install nothing.
 
 ## 3. Run your first session
 

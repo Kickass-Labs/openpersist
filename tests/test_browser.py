@@ -1,11 +1,13 @@
 """The whole path with a real browser and a scripted model."""
 
+import asyncio
+import functools
 from pathlib import Path
 
 from answers import DONE, click
 from service import ScriptedEngine, serving
 
-from openpersist.client import live
+from openpersist.client import cli, live
 from openpersist.client.browser import Browser
 
 DEMO = (Path(__file__).parent.parent / "examples" / "demo.html").as_uri()
@@ -23,6 +25,16 @@ async def middle_of(browser, selector):
     size = browser.page.viewport_size
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     return round(x * 1000 / size["width"]), round(y * 1000 / size["height"])
+
+
+async def test_the_command_takes_the_server_and_model_there_are(store, monkeypatch, capsys):
+    async with serving(ScriptedEngine(DONE), store=store) as url:
+        monkeypatch.setenv("OPENPERSIST_SERVER", url.split("/v1")[0] + "/")
+        monkeypatch.setattr(cli, "Browser", functools.partial(Browser, headless=True))
+        monkeypatch.setattr("sys.argv", ["openpersist", DEMO, "goal"])
+        async with asyncio.timeout(30):
+            await asyncio.to_thread(cli.main)
+    assert "Done. Session" in capsys.readouterr().out
 
 
 async def never(*_):

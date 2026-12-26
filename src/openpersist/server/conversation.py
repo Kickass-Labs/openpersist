@@ -1414,6 +1414,7 @@ class Conversation:
     async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
         tools, must_call = self._tools(answer)
         reporting = self._reporting(answer.options)
+        plain = [tool["name"] for tool in tools if _takes_nothing(tool)]
         most, calls, unsaid = answer.options.most, [], 0
         started, first = time.monotonic(), True
         async for part in self.engine.stream(
@@ -1446,6 +1447,8 @@ class Conversation:
                     )
                 case Piece() if part.name in (LOOK, *reporting):
                     pass  # it may be nothing new
+                case Piece() if part.name in plain:
+                    pass  # `_checked` may leave out what it writes
                 case Piece() if any(part.name == tool["name"] != WAIT for tool in tools):
                     await self._add_to_call(answer, answer.call_id(part.call), part.name, part.arguments)
                 case Piece():
@@ -1637,6 +1640,8 @@ def _checked(call: dict, tools: list[dict]) -> dict:
     tool = next((tool for tool in tools if tool["name"] == name), None)
     if tool is None:
         raise WrongCall(f"the model called a tool that it was not given: {name[:80]!r}")
+    if _takes_nothing(tool):  # Nemotron 3.5 gives it what the call beside it takes, and others empty lines
+        return {"name": name, "arguments": "{}"}
     try:
         arguments = json.loads(call["arguments"] or "{}")
     except ValueError as e:
@@ -1648,6 +1653,12 @@ def _checked(call: dict, tools: list[dict]) -> dict:
 
 def _takes(tool: dict) -> bool:
     return bool(tool["parameters"].get("properties"))
+
+
+def _takes_nothing(tool: dict) -> bool:
+    """Whether a function has no arguments at all, so that it is clear what a call of it means."""
+    about = {name for name, value in tool["parameters"].items() if value}
+    return about <= {"type", "title", "description", "$schema"}
 
 
 def _told(call: dict) -> list[dict]:

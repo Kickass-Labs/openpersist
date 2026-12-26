@@ -32,7 +32,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `key` | Without it, `OPENPERSIST_KEY`. A server on your own computer needs none |
 | `session` | The id of an earlier session, to pick it up |
 | `transport` | `"webrtc"` goes [over WebRTC](#over-webrtc). A WebSocket if you leave it out |
-| `rate` | Samples a second of the sound you send. 24,000 if you leave it out |
+| `rate` | Samples a second of the sound you send: 8,000, 16,000, 24,000 or 48,000. 24,000 if you leave it out |
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
 | `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself |
@@ -54,7 +54,7 @@ async def press(
 ```
 
 - **Every argument needs a type:** `str`, `int`, `float`, `bool`, `dict`, `list`, `Literal`, or several with `|`. `Annotated` adds an explanation, and limits in the words of JSON Schema.
-- **What you return is what the model learns.** Return a short text that says what happened. Anything else becomes JSON, and nothing becomes `ok`.
+- **What you return is what the model learns.** Return a short text that says what happened. Anything else becomes JSON, and nothing becomes `ok`. The model gets at most 20,000 characters, and is told if yours was longer.
 - **An error is told to the model** as `failed: ...`, so it can try something else. Your program goes on.
 - **`async` or not:** both work. An ordinary function runs in a thread, so slow code doesn't hold up the session.
 - **One at a time:** calls run one after another, in the order the model made them.
@@ -82,7 +82,7 @@ The model asks and your code acts, so put your checks in the function. If someth
 live.watch(openpersist.screen)
 ```
 
-`watch` keeps showing it what a function returns, twice a second, but only when it has changed. `openpersist.screen` is one for the main screen of this computer. After your functions ran, the model always gets a fresh picture.
+`watch` keeps showing it what a function returns, but only when it has changed. It looks twice a second, or as often as you say: `every=2` is every two seconds. `openpersist.screen` is one for the main screen of this computer. After your functions ran, the model always gets a fresh picture.
 
 For a camera or a window, give it a function of your own. It takes no arguments and returns a JPEG or PNG as `bytes`. A picture about 1,280 wide is a good size: larger ones take longer and rarely help.
 
@@ -197,7 +197,7 @@ async for event in live:
 
 `response.done` has the whole answer: `event["response"]["output"]` lists its messages and calls, and `event["response"]["status"]` says how it ended.
 
-[The connection](protocol.md) lists all events. You don't have to read them: your functions are called either way.
+[The connection](protocol.md) lists the events. You don't have to read them: your functions are called either way.
 
 ## Pick a session up again
 

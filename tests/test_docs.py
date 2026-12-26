@@ -12,6 +12,7 @@ from test_conversation import Talker
 
 from openpersist.client.tools import tool
 from openpersist.listed import LISTED
+from openpersist.server import platforms
 from openpersist.server.models import load
 
 ROOT = Path(__file__).parents[1]
@@ -93,7 +94,7 @@ async def test_the_session_in_the_guide_goes_as_written(store, entry):
 
 def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
     listed, with_ears, with_words = re.findall(
-        r"```toml\n(.*?)```", (DOCS / "models.md").read_text(encoding="utf-8"), re.DOTALL
+        r"```toml\n(.*?)```", (DOCS / "server.md").read_text(encoding="utf-8"), re.DOTALL
     )
     for text in (listed, listed.split('["qwen')[0] + with_ears):
         (tmp_path / "models.toml").write_text(text, encoding="utf-8")
@@ -104,6 +105,11 @@ def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
     [only] = load({"MODELS": with_words})
     assert only.model == "gemma-4-12b"
     assert only.ears.follow
+
+
+def test_the_docs_name_the_same_options_for_vllm_as_the_program():
+    text = (DOCS / "server.md").read_text(encoding="utf-8")
+    assert [flags for flags in platforms.VLLM_FLAGS.values() if f"`{flags}`" not in text] == []
 
 
 def test_the_docs_list_the_models_that_can_be_downloaded():

@@ -122,6 +122,35 @@ async def test_a_function_that_fails_is_reported_to_the_model(store):
     assert engine.prompts[1][-1]["content"] == "failed: RuntimeError: it is stuck"
 
 
+async def test_a_result_that_is_too_long_is_cut_off_and_the_model_is_told(store):
+    def press(button: str):
+        return "é" * 30_000
+
+    engine = Talker(_calls("Export"), ["That is a lot."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url), tools=[press]) as live,
+    ):
+        async with asyncio.timeout(5):
+            assert await live.ask("Export it") == "That is a lot."
+    told = engine.prompts[1][-1]["content"]
+    assert len(told) == 20_000 and told.endswith("[cut off here: this is the beginning of 30000 characters]")
+
+
+async def test_a_question_that_is_refused_says_why(store):
+    async with (
+        serving(Talker(["Hm?"], ["Hello."]), store=store, app="") as url,
+        openpersist.connect("test", server=place(url)) as live,
+    ):
+        async with asyncio.timeout(5):
+            with pytest.raises(openpersist.SessionError, match="1 to 20000 characters"):
+                await live.ask("a" * 20_001)
+            async for event in live:
+                if event["type"] == "response.done":
+                    break
+            assert await live.ask("Hi") == "Hello."
+
+
 @pytest.mark.parametrize("when", ["while the function runs", "while the model writes"])
 async def test_it_goes_on_after_the_server_was_gone(store, when):
     pressed, running, go = [], asyncio.Event(), asyncio.Event()

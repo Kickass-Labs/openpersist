@@ -23,6 +23,7 @@ const TRIES = 3; // how often WebRTC may fail in a row once it has worked
 const LISTEN = 500; // milliseconds between looks at whether a WebRTC connection is still alive. The server shows it every second
 const LOST = 7; // looks in a row without a sign of life after which it is made again
 const MOST = 180_000; // letters of pictures in one event over WebRTC, which takes 256 KB at once
+const MOST_TEXT = 20_000; // letters of a result that a server takes
 const UNKNOWN =
   "unknown: the app was restarted, so this may or may not have happened. Check before doing it again";
 
@@ -365,7 +366,7 @@ class LiveSession {
     this.#lastShown = "";
     this.#reported.clear();
     if (this.#seen && !this.#source) this.#sendNow("input_image_buffer.append", { image: this.#seen });
-    for (const item of this.#unsaved.values()) this.#sendNow("conversation.item.create", { item });
+    for (const item of this.#unsaved.values()) this.#sendNow("conversation.item.create", { item, event_id: item.id });
     const neverSeen = calls.filter((call) => !this.#results.has(call.call_id));
     for (const { call_id: id } of calls) {
       if (!this.#began && !this.#results.has(id)) this.#results.set(id, UNKNOWN); // given to a page that is gone
@@ -400,7 +401,7 @@ class LiveSession {
 
   async #say(item) {
     this.#unsaved.set(item.id, item); // sent again after a lost connection, until the server confirms it
-    await this.#send("conversation.item.create", { item });
+    await this.#send("conversation.item.create", { item, event_id: item.id });
   }
 
   #fail(error) {
@@ -432,7 +433,18 @@ class LiveSession {
     if (event.type === "input_audio_buffer.committed") this.#owed = true;
     if (event.type === "input_image_buffer.appended" && event.client_event_id === this.#onItsWay) this.#arrived();
     if (event.type === "response.done") this.#answered(event.response);
+    if (event.type === "error") this.#refused(event.error);
     this.#tell(event.type, event);
+  }
+
+  /** Something that was said, such as a text that is too long. No answer to it will come. */
+  #refused({ event_id: id, message }) {
+    this.#unsaved.delete(id);
+    for (const ask of this.#asks) {
+      if (ask.id !== id) continue;
+      this.#asks.delete(ask);
+      ask.reject(new SessionError(message));
+    }
   }
 
   /** Frames go one at a time. On a slow line they would otherwise queue up, with everything else behind them. */
@@ -488,7 +500,11 @@ class LiveSession {
       const tool = this.#tools.get(name);
       if (!tool) return "failed: there is no such function";
       const result = await tool.run(JSON.parse(values));
-      return typeof result === "string" ? result : (JSON.stringify(result) ?? "ok");
+      const text = typeof result === "string" ? result : (JSON.stringify(result) ?? "ok");
+      if (text.length <= MOST_TEXT) return text;
+      console.warn(`${name} returned ${text.length} characters; the model only gets the beginning`);
+      const note = `\n[cut off here: this is the beginning of ${text.length} characters]`;
+      return text.slice(0, MOST_TEXT - note.length).replace(/[\uD800-\uDBFF]$/, "") + note; // no half of an emoji
     } catch (error) {
       console.error(error);
       return `failed: ${String(error).slice(0, 500)}`;

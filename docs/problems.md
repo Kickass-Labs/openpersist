@@ -9,14 +9,12 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `there is no server at ...` | Check the address. Start one on this computer with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
 | `a working key is needed`, or `401` | The key is missing or wrong. Check that `OPENPERSIST_KEY` is set in this window |
 | `a key must not be sent over an open connection` | Use an address that begins with `wss://` |
-| `403` with a key | The hours of the key, or the free hours that everyone shares, are used up. The answer says which, and `GET /v1/usage` shows yours |
-| `this web page may not connect`, or `403` in a browser | [Name the page](web.md#keys) in `ORIGINS`, or with `openpersist up --origin` |
+| `this web page may not connect`, or `403` in a browser | [Name the page](web.md#keys) with `openpersist up --origin`, or in `ORIGINS` for `openpersist-server` |
 | `unknown model`, or `404` | The server has no model with that name. The message lists those it has, and so does `GET /v1/models`. Without a name, you get the first of them |
 | `this session belongs to the model ...`, or `409` | Pick a session up with the model it started on |
-| `unknown session` | The id is wrong, or the session was saved on another server or by another customer |
-| `429`, `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
+| `unknown session` | The id is wrong, or the session was saved on another server |
+| `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
 | Close code `4001` | The same session was opened somewhere else. Only the newest connection counts |
-| Close code `4004` | The model had nothing to do for some minutes, and the service ends such sessions. Nothing is lost: connect again with the session's id |
 
 ## Installing, and connecting an agent
 
@@ -32,9 +30,10 @@ Look for what you see. Our own client says what is wrong in the last line of the
 
 | What you see | What to do |
 | --- | --- |
+| `output must be text of at most 20000 characters` | A function returned too much, and the model still waits for its result. Return less. Newer versions of our Python and web clients cut it off by themselves, and tell the model |
 | `the model is starting or away`, and then nothing for a while | Usually the model is starting, because nobody has used it for some time. This can take a few minutes, and the answer then comes by itself |
 | `needs a type hint` | Give each argument of your function a type, such as `room: str` |
-| The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](models.md#a-model-server-that-already-runs) |
+| The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](server.md#start-the-model-server) |
 | Speech gets no answer | The model has to hear: `audio` is under `input_modalities` in `GET /v1/models`. A recording also needs [silence at its end](python.md#let-it-hear-you) |
 | `takes no sound` | Pick a model with `audio` under `input_modalities` in `GET /v1/models` |
 | `the microphone gives no sound at all` | It is muted, or the system doesn't let your terminal hear. On a Mac, allow it under System Settings > Privacy & Security > Microphone |
@@ -51,7 +50,7 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `Answers will start later than they could` | Other programs use the graphics memory. Close them and start again, or take a smaller model |
 | `... can't take pictures`, `can't call functions` | A live session needs both. `openpersist models` lists the models that have them |
 | `... can't be used`, and what went wrong | The model was tried and failed. Small models often do. The message says how; take another one from `openpersist models` |
-| `vLLM was started without ...` | Start it with [the whole command](models.md#a-model-server-that-already-runs) |
+| `vLLM was started without ...` | Start it with [the whole command](server.md#start-the-model-server) |
 | `... runs, but has no chat model yet` | Download one in that program. The message says how |
 | `... is installed, but offers no model now` | Start that program, and run `openpersist models` again |
 | `... did not take the key in ENGINE_KEY` | The key is wrong, or for another server |

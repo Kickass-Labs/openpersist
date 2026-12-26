@@ -1,6 +1,8 @@
 """Shows a live session a browser window, lets it hear you, and carries out the actions it asks for.
 
-    python examples/talk.py http://127.0.0.1:8000/demo.html --mic
+    pip install 'openpersist[browser]' && playwright install chromium
+    python -m http.server 8000 --bind 127.0.0.1 --directory examples      # in a second terminal
+    python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12b
 
 Type a line at any time to say it in writing. `--say FILE.wav` plays a recording in place of the microphone.
 The functions below belong to this example, not to the server: change them, and the model can do something else.

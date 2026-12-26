@@ -40,7 +40,8 @@ async def run(
     live.session_id = session
     give_up_at, pause = 0.0, FIRST_PAUSE
     while True:
-        query = {"model": model, "app": "browser"} | ({"session": live.session_id} if live.session_id else {})
+        said = {"model": model, "session": live.session_id, "app": "browser"}
+        query = {name: value for name, value in said.items() if value}
         try:
             async with connect(
                 f"{server}/v1/realtime?{urlencode(query)}",

@@ -41,7 +41,7 @@ Measured with everything on one computer and one session. These are medians.
 | The function call is complete | 330 ms | 1,300 ms |
 | After a spoken question, the answer is complete | about 600 ms | about 1,500 ms |
 
-About 2 ms of that is openpersist, measured on the RTX 4080. The rest is the model, and most of it is reading the new picture. So a faster model or GPU makes it faster. If the server is somewhere else, add the way there and back. [Measure your own](evals.md#check-speed).
+Nearly all of that is the model, and most of it is reading the new picture. So a faster model or GPU makes it faster. If the server is somewhere else, add the way there and back. [Measure your own](evals.md#check-speed).
 
 ## When something breaks
 

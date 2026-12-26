@@ -1,5 +1,6 @@
 name: Something is missing
 description: An idea, an agent or a model that should work
+labels: [enhancement]
 body:
   - type: textarea
     id: what

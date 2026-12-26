@@ -3,6 +3,7 @@
 In your project's folder:
 
 ```
+uv tool install openpersist
 openpersist skill
 ```
 

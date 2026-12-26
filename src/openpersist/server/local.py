@@ -165,7 +165,7 @@ def find(name: str) -> tuple[str, Model] | None:
     return None
 
 
-BIG = 15  # GB; an NVIDIA card sold with 16 says a little less
+BIG, MIDDLE = 15, 7.5  # GB; NVIDIA cards sold with 16 and 8 say a little less
 
 
 @dataclass(frozen=True)
@@ -180,7 +180,7 @@ class Computer:
     def model(self) -> str:
         """The best model that leaves room for what else is open."""
         # A Mac's memory is for everything that runs, and not only for the model.
-        big, middle = (24, 16) if self.system == "Darwin" else (BIG, 8)
+        big, middle = (24, 16) if self.system == "Darwin" else (BIG, MIDDLE)
         if self.memory >= big:
             return "gemma-4-12b"
         return "gemma-4-e4b" if self.memory >= middle else "gemma-4-e2b"
@@ -544,6 +544,8 @@ async def _try(engine: ModelServer, model: Found) -> None:
         await _once_awake(lambda: platforms.try_out(engine, model.hears))
     except (Problem, Starting) as e:
         raise Problem(f"{engine.model} can't be used. {e} `openpersist models` lists others.") from e
+    if engine.always_thinks:
+        print(f"{engine.model} always thinks first, so it answers later than others.", flush=True)
 
 
 async def _once_awake(ask: Callable[[], Awaitable]):
