@@ -149,6 +149,27 @@ AGENTS = {
         ("python", "freefall.py", "{repo}"),
         typed_then_spoken(call("act", lines=['click @"Export"'])),
     ),
+    "terppilot": Agent(
+        "OnlyTerp/TerpPilot",
+        "e9d1969",
+        ("python", "terppilot.py", "{repo}"),
+        [
+            ['{"do": "click", ', '"id": 5}\n'],
+            ['{"do": "click", "id": 5}\n'],
+            ['{"do": "click", "id": 5}\n'],
+            ["This report "] * 500,
+            ["Q4 Report"],
+        ],
+        needs=(
+            "aiohttp==3.14.*",
+            "openai==2.*",
+            "anthropic==0.*",
+            "mcp==1.*",
+            "numpy==2.*",
+            "pillow==12.*",
+            "psutil==7.*",
+        ),
+    ),
     "hermes-talk": Agent(
         "TheSmokeDev/hermes-talk",
         "6772e9b",

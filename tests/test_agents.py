@@ -217,3 +217,43 @@ def test_freefall_does_without_a_check_that_always_says_yes(tmp_path, home, end)
             "instructions": "Tools:\n- act(lines): run\n- say(text)",
             "tools": [{"name": "act"}],
         }
+
+
+@pytest.fixture
+def terppilot(tmp_path):
+    folder = tmp_path / "TerpPilot"
+    (folder / "src").mkdir(parents=True)
+    (folder / "src/brain.py").write_text(BRAIN, encoding="utf-8")
+    return folder
+
+
+BRAIN = """def made(m, system, web):
+    use = m["use"]
+    plans = use == "local" and "⟦" in system
+    return "its own"
+"""
+
+
+def test_terppilot_gets_a_brain_of_ours(terppilot, home):
+    for server in (HERE, AWAY):
+        connect(find("terppilot", terppilot), server, terppilot)
+    assert "class LiveBrain" in (terppilot / "src/openpersist_brain.py").read_text(encoding="utf-8")
+    brain = tomllib.loads((terppilot / "data/setup.toml").read_text())["brain"]
+    assert (brain["use"], brain["model"], brain["sees"]) == ("local", "qwen3.5-9b", True)
+    assert brain["address"] == brain["extra"]["openpersist"] == "https://live.example.com/v1"
+    text = (terppilot / "src/brain.py").read_text(encoding="utf-8")
+    assert text.count("LiveBrain(") == 1
+    given = {}
+    exec(text, given)  # noqa: S102
+    assert given["made"](brain | {"address": "http://127.0.0.1:11434/v1"}, "", False) == "its own"
+    assert not list(home.iterdir())
+
+
+def test_terppilot_keeps_the_voice_that_was_chosen(terppilot):
+    voice = lambda: tomllib.loads(file.read_text())["voice"]["use"]
+    file = terppilot / "data/setup.toml"
+    connect(find("terppilot", terppilot), HERE, terppilot)
+    assert voice() == "local"
+    file.write_text('[voice]\nuse = "chatgpt"\n')
+    connect(find("terppilot", terppilot), HERE, terppilot)
+    assert voice() == "chatgpt"

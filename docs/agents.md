@@ -22,6 +22,7 @@ The [quick start](start.md) shows both parts.
 | Agent | Runs on |
 | --- | --- |
 | [Freefall](#freefall) | Mac |
+| [TerpPilot](#terppilot) | Windows |
 | [Open Skydive, by Anil-matcha](#open-skydive-by-anil-matcha) | Mac |
 | [StarDive](#stardive) | Mac |
 | [DeskDive](#deskdive) | Windows, Mac, Linux |
@@ -37,7 +38,7 @@ The [quick start](start.md) shows both parts.
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
-Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent.
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent. TerpPilot does speak, with a voice of its own.
 
 ## Freefall
 
@@ -64,6 +65,26 @@ open app/build/Freefall.app
 The rest is the same, and any text will do as the key.
 
 Its live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
+
+## TerpPilot
+
+In PowerShell:
+
+```
+git clone https://github.com/OnlyTerp/TerpPilot
+cd TerpPilot
+openpersist connect terppilot
+.\install.cmd -Keep
+.\start.cmd
+```
+
+If you have [TerpPilot](https://github.com/OnlyTerp/TerpPilot) already, only run `connect` and `start.cmd` in its folder.
+
+Press Ctrl+Alt+K and type, or Ctrl+Alt+L and talk.
+
+TerpPilot has no live connection of its own, so this adds one: a file, and a few lines in its `src/brain.py`. Your model decides what to do. TerpPilot still listens, speaks and asks before anything risky.
+
+`update.cmd` can stop because of those lines. Then run `git stash`, update, and connect again. To go back, choose another model in its settings.
 
 ## Open Skydive, by Anil-matcha
 

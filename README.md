@@ -38,7 +38,7 @@ All three see, hear and call your functions. [More models](docs/models.md) work 
 
 Then, in a second window:
 
-- **Connect an agent that you like.** `openpersist connect opensky` does it, and [eleven more](docs/agents.md) work the same way. So do [Pipecat, LiveKit, Strands and OpenAI's Agents SDK](docs/frameworks.md), with a changed address.
+- **Connect an agent that you like.** `openpersist connect opensky` does it, and [twelve more](docs/agents.md) work the same way. So do [Pipecat, LiveKit, Strands and OpenAI's Agents SDK](docs/frameworks.md), with a changed address.
 - **Or build your own.** The [quick start](docs/start.md) has a first program to copy.
 - **Or let your coding agent build it.** `openpersist skill`, in your project's folder, teaches [Claude Code, Codex, Gemini, Grok Build and Hermes](docs/coding-agents.md) how.
 - **Or keep the app you have.** If it uses OpenAI's Realtime API, [change the address, the key and the model's name](docs/protocol.md#with-openais-package).
