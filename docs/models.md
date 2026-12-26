@@ -100,10 +100,11 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 
 | Model | |
 | --- | --- |
-| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling, LFM3 | Don't think when asked not to |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling | Don't think when asked not to |
 | MiniMax M3, Hy4 | The same, with a word of their own |
 | Mistral's | Only think when asked to |
 | Muse Glimmer, GLM-5.3-Flash, Kimi K3.1 Pro, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
+| LFM3 | The 2B thinks although it is asked not to. Its first few answers may show that |
 | Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way |
 
 This is mostly from the models' chat templates, which we ran with a session's messages in December 2026. On vLLM, a model that thinks needs [its `--reasoning-parser`](server.md#start-the-model-server). Otherwise its thoughts arrive as if they were the answer, and `openpersist up --at` refuses it.

@@ -551,6 +551,36 @@ async def test_a_long_run_of_calls_does_not_forget_what_was_asked(store):
         assert all(roles[i - 1] == "assistant" for i, role in enumerate(roles) if role == "tool")
 
 
+async def test_a_long_run_of_calls_does_not_forget_what_was_said_aloud(store):
+    """Some chat templates, such as Qwen's, also refuse a conversation in which the user says nothing."""
+    engine = Talker(*[[press("Next")]] * 101)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, sound(1) + sound(0.6, loud=False))
+        for _ in range(100):
+            await answer(socket, the_call(await until(socket, "response.done")), "pressed")
+            await send(socket, "response.create")
+    assert all("Words 1" in json.dumps(prompt) for prompt in engine.prompts)
+
+
+async def test_a_model_that_repeats_its_call_is_heard_once(store):
+    """The client saw the second one begin, so it is told that nothing comes of it."""
+    written = [Piece(i, "press", press("Export")[0]["arguments"]) for i in range(2)]
+    engine = Talker(["I press it.", *written, press("Export")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Export it.")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+    ends = [
+        e["item"]["status"]
+        for e in events
+        if e["type"] == "response.output_item.done" and "name" in e["item"]
+    ]
+    assert sorted(ends) == ["completed", "incomplete"]
+    assert [i["type"] for i in events[-1]["response"]["output"]] == ["message", "function_call"]
+
+
 class Small(Talker):
     """Takes so many letters, and says so as llama.cpp does, or cuts its answer short if it knows no better."""
 

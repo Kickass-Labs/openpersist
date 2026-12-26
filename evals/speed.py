@@ -56,7 +56,7 @@ async def main() -> None:
     if a.speech:
         with wave.open(a.speech) as file:
             rate, clip = file.getframerate(), file.readframes(file.getnframes())
-    begins, wholes, right, spoken = [], [], 0, []
+    begins, wholes, right, again, spoken = [], [], 0, 0, []
     about = "You look at a screen with one button. When asked to press it, call press with its colour, then say Done."
     async with openpersist.connect(a.model, instructions=about, tools=[press], rate=rate) as live:
         events: asyncio.Queue = asyncio.Queue()
@@ -88,16 +88,17 @@ async def main() -> None:
                 if event["type"] == "response.output_item.added" and event["item"]["type"] == "function_call":
                     begun = begun or at - asked
                 if event["type"] == "response.done":
-                    if whole:
-                        break
                     if any(item["type"] == "function_call" for item in output):
-                        whole = at - asked
-                    elif output:
-                        break  # it talked and did not press
+                        whole = (
+                            whole or at - asked
+                        )  # slow models sometimes press again; that belongs to this round
+                    elif output or whole:
+                        break
             if begun and whole:
                 begins.append(begun)
                 wholes.append(whole)
-            right += pressed[before:] == [colour]
+            right += pressed[before : before + 1] == [colour]
+            again += max(0, len(pressed) - before - 1)
             print(
                 f"round {i + 1}: begins {begun}, whole {whole}, {pressed[before:]} for {colour}", flush=True
             )
@@ -123,7 +124,7 @@ async def main() -> None:
     show("a call begins, first quarter", begins[: len(begins) // 4])
     show("a call begins, last quarter", begins[-(len(begins) // 4) :])
     show("the whole answer to speech, after the pause was noticed", spoken)
-    print(f"right colour: {right} of {a.rounds}")
+    print(f"right colour: {right} of {a.rounds}, pressed again {again} times")
 
 
 def show(what: str, values: list[float]) -> None:

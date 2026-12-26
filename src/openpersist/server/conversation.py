@@ -29,9 +29,10 @@ import re
 import time
 import uuid
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from itertools import zip_longest
 from operator import is_
 
 from jsonschema import Draft202012Validator
@@ -1206,7 +1207,10 @@ class Conversation:
     async def _take_back(self, answer: Answer) -> None:
         """Ends the calls that the client saw begin and that nobody will ask it to carry out."""
         begun, answer.begun, answer.call_ids = answer.begun, {}, []
-        for call in begun.values():
+        await self._break_off(answer, begun.values())
+
+    async def _break_off(self, answer: Answer, begun: Iterable[dict]) -> None:
+        for call in begun:
             item = call["item"] | {"status": "incomplete"}
             await self._send("response.output_item.done", **answer.at(call["place"]), item=item)
 
@@ -1459,6 +1463,9 @@ class Conversation:
                     self._last = part
                 case _:
                     calls = part
+        kept = {answer.call_id(i) for i in range(len(calls))}
+        if left := [id for id in answer.begun if id not in kept]:  # a model that repeated its call
+            await self._break_off(answer, [answer.begun.pop(id) for id in left])
         answer.calls = [
             {"call_id": answer.call_id(i)} | _checked(call, [*tools, WAIT_TOOL])
             for i, call in enumerate(calls)
@@ -1495,11 +1502,16 @@ class Conversation:
             some, self._earlier = bool(self._earlier), []
             return some
         dropped, self._history = self._history[:start], self._history[start:]
+        said = [part for message in dropped if message["role"] == "user" for part in message["content"]]
+        # What was spoken stays as its words. A recording can have several parts, which share them.
+        said = [
+            _words(self._in_words(part)) if part["type"] == "input_audio" else part
+            for part, after in zip_longest(said, said[1:])
+            if part["type"] != "input_audio" or after is None or after.item_id != part.item_id
+        ]
         self._earlier += [
             part
-            for message in dropped
-            if message["role"] == "user"
-            for part in message["content"]
+            for part in said
             if part["type"] == "text" and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
         ]
         del self._earlier[:-KEEP_WORDS]
