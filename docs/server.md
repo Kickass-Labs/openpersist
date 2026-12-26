@@ -43,6 +43,7 @@ It listens only to programs on this computer.
 | `ENGINE_URL` | The address of the model server, without `/v1` | needed |
 | `ENGINE_KEY` | Its key | none |
 | `ENGINE_SESSION_HEADER` | A header that keeps a session on the same one of several model servers | none |
+| `ENGINE_SLEEPS` | `1` if its GPU stops while nobody uses it. Each new connection then wakes it. In `MODELS`: `sleeps = true` | no |
 | `MODEL` | The model's name, for the model server and for apps | needed |
 | `HEARS` | `1` if the model takes sound | no |
 | `MODELS` | A file with [several models](models.md#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |

@@ -22,6 +22,7 @@ The [quick start](start.md) shows both parts.
 | Agent | Runs on |
 | --- | --- |
 | [Freefall](#freefall) | Mac |
+| [Open Skydive, by Anil-matcha](#open-skydive-by-anil-matcha) | Mac |
 | [StarDive](#stardive) | Mac |
 | [DeskDive](#deskdive) | Windows, Mac, Linux |
 | [MiniSkydive](#miniskydive) | Windows, Mac, Linux |
@@ -32,6 +33,9 @@ The [quick start](start.md) shows both parts.
 | [OpenSkyDrive](#openskydrive) | Mac |
 | [openSkydive, by ThinkFlowLab](#openskydive-by-thinkflowlab) | Windows, Mac, Linux |
 | [Open Skydive, by Valen-Team](#open-skydive-by-valen-team) | Windows, Mac, Linux |
+| [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
+
+Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
 Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent.
 
@@ -60,6 +64,20 @@ open app/build/Freefall.app
 The rest is the same, and any text will do as the key.
 
 Its live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
+
+## Open Skydive, by Anil-matcha
+
+[Download it](https://github.com/Anil-matcha/open-skydive/releases), then:
+
+```
+openpersist connect anil-open-skydive
+```
+
+1. Quit Open Skydive, and open it again.
+2. Paste your key under Settings > Models > API keys > `OPENAI_API_KEY`.
+3. Turn on Live.
+
+Its spoken replies can come from your Mac or from OpenAI. Choose your Mac, because the other one sends this key to OpenAI.
 
 ## StarDive
 
@@ -180,6 +198,19 @@ npx install-electron
 ```
 
 Then run the line that `connect` printed, and start the live voice with OpenAI Realtime.
+
+## Hermes Talk
+
+The voice plugin of [Hermes Agent](https://github.com/NousResearch/hermes-agent) has a setting for a server of your own. With [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk#readme) installed and `openpersist up` running:
+
+```
+export TALK_PROVIDER=local
+export TALK_LOCAL_URL=ws://127.0.0.1:8080/v1/realtime
+export TALK_LOCAL_MODEL=gemma-4-12b
+hermes talk
+```
+
+For a server somewhere else, use its `wss://` address, and put your key in `TALK_LOCAL_API_KEY`. Hermes hears you and works. Its answers come as text.
 
 ## Change or undo it
 

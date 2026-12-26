@@ -4,12 +4,24 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.3.0"
+version = "0.4.0"
 dynamic = ["readme"]
 description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "The openpersist contributors" }]
+keywords = ["agents", "realtime", "multimodal", "voice", "computer-use", "function-calling", "llama.cpp", "vllm", "webrtc"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = [
     "websockets>=15",
     # The screen and the microphone.
@@ -28,6 +40,8 @@ dependencies = [
 [project.urls]
 Documentation = "https://github.com/Kickass-Labs/openpersist/blob/main/docs/README.md"
 Source = "https://github.com/Kickass-Labs/openpersist"
+Issues = "https://github.com/Kickass-Labs/openpersist/issues"
+Changelog = "https://github.com/Kickass-Labs/openpersist/releases"
 
 [project.optional-dependencies]
 browser = ["playwright>=1.50"]

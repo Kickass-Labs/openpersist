@@ -69,6 +69,7 @@ class Ear:
         self._is_speech = DETECTOR(threshold) if silence_ms is not None else None
         self.speaking = False
         self._window = rate * WINDOW_MS // 1000 * 2  # in bytes
+        self.heard_ms = 0  # since the session began
         self._loud = self._quiet = 0  # milliseconds in a row
         self.clear()
 
@@ -93,6 +94,11 @@ class Ear:
         return bytes(memoryview(self._kept)[start:])
 
     @property
+    def since_ms(self) -> int:
+        """Where in the session the sound begins that is kept."""
+        return max(0, self.heard_ms - round(self.seconds * 1000))
+
+    @property
     def quiet_ms(self) -> int:
         """How long nobody has spoken, if this listens for that."""
         return self._quiet
@@ -112,6 +118,7 @@ class Ear:
         self._rest = pcm[whole:]
         for i in range(0, whole, self._window):
             window = pcm[i : i + self._window]
+            self.heard_ms += WINDOW_MS
             loud = self._is_speech(window, self.rate, self.speaking)
             self._loud = self._loud + WINDOW_MS if loud else 0
             self._quiet = 0 if loud else self._quiet + WINDOW_MS

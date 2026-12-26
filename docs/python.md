@@ -111,6 +111,25 @@ Once it has said something, it stops watching. `live.answer()` lets it go on. Do
 
 A real camera is never quite still, so the model may act more than once for the same visitor. Give it a second function for when the visitor has left, and let the first one refuse until that was called or some minutes have passed. A fixed pause alone also hides the next visitor.
 
+#### Once for each time
+
+Models are bad at this. In our tests on real video, one reported the same visitor again and again, and another only the first. So let the session keep count, and mark the function with `once`:
+
+```python
+@openpersist.once
+def arrived() -> str:
+    """Someone is at the door."""
+    return "noted"
+```
+
+With it, `gemma-4-12b` and `qwen3.5-9b` each reported 22 of 22 visits in our test exactly once. The model now says at each look whether that is so, which takes 0.1 to 0.2 s longer. Your function runs when it becomes so, and again only after it was not so for a second. Until the session ends, the model goes on watching, also after it has said something.
+
+- **Describe what can be seen in one picture:** "Someone is at the door", not "Someone came to the door".
+- **Arguments:** those with fixed choices (`Literal` or `bool`) count, so `step("pouring")` and `step("stirring")` are two different things. Others don't.
+- **The model isn't told** what the function returns, nor how often it ran. Count in your program.
+- **It is only as good as the model's eyes.** If the model misses a visitor for more than a second, your function runs again. Things that are harder to see, such as whether tea is being poured or only stirred, still come more than once.
+- **It also reports what is so at the start.** A function for "Nobody is there" runs at once if the room is empty.
+
 ## Over WebRTC
 
 `connect(..., transport="webrtc")` sends the screen as real video, 10 pictures a second, and the sound compressed. All else stays as it is. On a slow upload, the model sees what your function changed [much sooner](web.md#over-webrtc).
@@ -197,3 +216,4 @@ It has to be the same model. The instructions and what was said are still there.
 
 - `examples/thermostat.py` is the smallest app.
 - `examples/talk.py` shows the model a browser window, lets it hear you, and carries out what it asks for.
+- `examples/home.py` watches a camera in Home Assistant, and tells an automation there each time someone comes.

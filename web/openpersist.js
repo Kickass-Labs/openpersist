@@ -33,7 +33,8 @@ export class SessionError extends Error {}
  *
  * `key` is a function that gets a fresh short-lived key from your own server, because each connection needs one.
  * Leave it out for a server without keys. A tool is `{name, description, parameters, run}`, where `parameters` is
- * a JSON Schema and `run` takes the arguments as one object. With `transport: "webrtc"`, video and sound take less of
+ * a JSON Schema and `run` takes the arguments as one object. One with `once: true` reports something that the model
+ * sees, and is called once each time that becomes true. With `transport: "webrtc"`, video and sound take less of
  * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in
  * speech of this many seconds starts an answer; with null, only `answer` does. With `early`, the model can also call
  * your functions while someone is still speaking: it is asked again after this many seconds of new speech, such as 0.3.
@@ -103,11 +104,12 @@ class LiveSession {
     this.#tools = new Map(tools.map((tool) => [tool.name, tool]));
     this.#settings = {
       type: "realtime",
-      tools: tools.map(({ name, description = "", parameters = { type: "object", properties: {} } }) => ({
+      tools: tools.map(({ name, description = "", parameters = { type: "object", properties: {} }, once }) => ({
         type: "function",
         name,
         description,
         parameters,
+        ...(once && { once }),
       })),
       audio: {
         input: {
@@ -145,8 +147,8 @@ class LiveSession {
       this.#heard = false;
       await this.#send("input_audio_buffer.commit");
     }
-    // The video may still be on its way too, and the model should see something from its first answer on.
-    if (calling && this.#source && !this.#lastShown && !this.#line?.filmed) await this.#show();
+    // The first picture may still be on its way too, and the model should see something from its first answer on.
+    if (this.#source && !this.#lastShown && !this.#line?.filmed) await this.#show();
     await this.#send("response.create");
   }
 

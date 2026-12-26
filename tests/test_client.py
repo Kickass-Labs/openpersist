@@ -50,6 +50,22 @@ async def test_functions_are_called_and_their_results_answered(store):
     assert engine.prompts[1][-1]["content"][0]["type"] == "image_url"  # a fresh look after the press
 
 
+async def test_the_first_answer_has_seen_a_picture_even_from_a_slow_camera(store):
+    async def camera():
+        await asyncio.sleep(0.3)
+        return b"a door"
+
+    engine = Talker(["A door."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url)) as live,
+    ):
+        live.watch(camera)
+        async with asyncio.timeout(5):
+            assert await live.ask("What do you see?") == "A door."
+    assert "image_url" in json.dumps(engine.prompts[0])
+
+
 @pytest.mark.parametrize("shown", ["watched", "seen once"])
 async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store, monkeypatch, shown):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)

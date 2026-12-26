@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import signal
 import time
 from collections import Counter
@@ -57,6 +58,7 @@ PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web page
 TAKEN_OVER, NOT_ALLOWED, IDLE = 4001, 4003, 4004
 
 # What a session is for: whatever tools the developer brings, or controlling a browser.
+OPENAIS = r"gpt-([\w.]+-)*realtime"  # its models for this kind of connection
 APPS = {"": Conversation, "browser": Session}
 
 
@@ -68,6 +70,7 @@ class Asked:
     engine: models.ModelServer
     app: str
     session_id: str  # empty for a new session
+    older_names: bool = False  # whether it knows events by the names of OpenAI's first version
 
 
 @dataclass(eq=False)
@@ -147,6 +150,10 @@ class Service:
         if not model:  # that of the session, or else the first one here
             saved = await self.store.find(session_id, guest.name) if session_id else None
             model = saved[0] if saved else next(iter(self.engines))
+        if model not in self.engines and re.match(
+            OPENAIS, model
+        ):  # some apps have the name written into them
+            model = next(iter(self.engines))
         if model not in self.engines:
             return connection.respond(404, f"unknown model; this server has {', '.join(self.engines)}\n")
         if app not in APPS:
@@ -154,6 +161,7 @@ class Service:
         if app and not self.engines[model].keeps_to_patterns:
             return connection.respond(404, f"{model} can't run the browser agent\n")
         asked = Asked(guest, self.engines[model], app, session_id)
+        asked.older_names = "realtime=v1" in request.headers.get_all("OpenAI-Beta")
         if session_id:
             saved = await self.store.find(session_id, guest.name)
             if saved is None:
@@ -244,6 +252,9 @@ class Service:
             return
         slot, place = asked.session_id or socket, Open(asked.guest.name, asked.engine.model)
         self._open[slot] = place
+        for server in (asked.engine, asked.engine.ears):
+            if server:
+                server.wake()
         try:
             if asked.session_id:
                 saved = await self.store.take(asked.session_id)
@@ -255,6 +266,8 @@ class Service:
             session = APPS[asked.app](
                 socket, asked.engine, saved, asked.guest.name, self.max_frames, self.keep_frames
             )
+            if isinstance(session, Conversation):
+                session.older_names = asked.older_names
             place.task = asyncio.create_task(session.run())
             metrics.add("openpersist_connections_total", kind="again" if asked.session_id else "new")
             code, reason = await self._run(session, place.task, asked)

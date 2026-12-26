@@ -22,11 +22,13 @@ import asyncio
 import base64
 import binascii
 import copy
+import io
 import json
 import logging
 import re
 import time
 import uuid
+import wave
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -35,6 +37,7 @@ from operator import is_
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from openpersist.server import older
 from openpersist.server.ahead import Ahead, Start
 from openpersist.server.audio import LEAD_MS, Ear
 from openpersist.server.engine import (
@@ -58,6 +61,7 @@ MAX_TEXT_CHARS = 20_000
 LANGUAGE = r"([A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?)?"  # such as en or pt-BR
 MAX_AUDIO_CHARS = 1_400_000  # in one event; about 20 seconds at 24 kHz
 MAX_UNSENT_SECONDS = 300  # of audio waiting for input_audio_buffer.commit
+TO_WAKE = 20  # times that a model that sleeps is asked, about once a second, before the client hears of it
 TRY_AGAIN = 1  # second until a model server that is away is asked again; doubles from there, up to 5
 LOOK_AGAIN = 5  # seconds until a model that keeps watching is asked again, even if nothing changed
 WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written down; usually it takes 0.3
@@ -87,6 +91,20 @@ LOOKS_AGAIN = (
     "(You are already waiting, and this is the screen now. If what the user asked for can be done or answered now, "
     f"do it at once, without explaining. Otherwise call {WAIT}.)"
 )
+# For functions that are called once for each time that something is so. At each look the model says of all of them whether
+# they are, and is not told what it said before. Offered one by one, next to keep_watching, Qwen3.5-9B called them hardly
+# ever, and with its earlier calls in sight Gemma 4 12B repeated them. Those that take arguments still stand by themselves.
+LOOK = "tell_what_is_so"
+LOOK_TOOL = {
+    "name": LOOK,
+    "description": "Tell for each of these whether it is so in the newest picture. "
+    "Call this whenever there is nothing else to do or say.",
+}
+REPORTS = (
+    f"(This is the picture now. Call {LOOK} with what is so in it{{others}}. If the user asked for something else that "
+    "can be done or answered now, do that. Don't explain.)"
+)
+GONE = 1  # second that something must not have been so before it counts as new
 # When the app asks for an answer and nothing came since the last one. Without a user's turn at the end, llama.cpp goes on
 # with the model's own sentence, and refuses a prompt that ends with two of them.
 NOTHING_NEW = (
@@ -114,6 +132,28 @@ EARLY = (
     "early_response_ms"  # ours: how much more has to be said before the model is asked again; None is never
 )
 KNOWN_TURNS = {"type", "threshold", "prefix_padding_ms", "silence_duration_ms", EARLY, *TURNS}
+
+
+# Settings of OpenAI's that change how well something works, not what it does, and that its clients often send unasked.
+# Many apps show every error to their user, so these are listed in `session.updated` instead.
+SEMANTIC = "audio.input.turn_detection.type"
+OPENAIS = {
+    *(
+        "include",
+        "model",
+        "parallel_tool_calls",
+        "reasoning",
+        "speed",
+        "temperature",
+        "tracing",
+        "truncation",
+        "voice",
+    ),
+    "audio.input.noise_reduction",
+    *(f"audio.input.transcription.{name}" for name in ("delay", "language", "prompt")),
+    *(f"audio.input.turn_detection.{name}" for name in ("eagerness", "idle_timeout_ms")),
+    SEMANTIC,
+}
 
 
 class TooLate(BadEvent):
@@ -242,6 +282,7 @@ class Conversation:
         self.max_frames, self.keep_frames = max_frames, keep_frames
         self.id, self.model = saved.id, engine.model
         self.options = Options()
+        self.older_names = False  # whether the client knows events by the names of OpenAI's first version
         self.used = Usage()  # tokens that are not counted for the customer yet
         self._ear, self._turns = Ear(), TURNS
         self._speech: str | None = None  # the id that what is being said will have as an item
@@ -283,6 +324,8 @@ class Conversation:
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
         self._waits_for: list[Part] = []  # what the user had said when it chose that
+        self._so: dict[str, float | None] = {}  # what was reported, and since when it is no longer so
+        self._reports: dict[str, dict] = {}  # calls that report something, until their result comes
         self._changed = asyncio.Event()
         self._ahead = Ahead(engine, customer, self.id, self._next_start) if engine.ahead else None
 
@@ -305,6 +348,10 @@ class Conversation:
             await self.saved.end()
 
     async def _send(self, type: str, **fields) -> None:
+        if self.older_names:
+            if (then := older.event(type, fields)) is None:
+                return
+            type, fields = then
         await self.socket.send(json.dumps({"type": type, "event_id": _id("event"), **fields}))
 
     async def _save(self, kind: str, data: dict) -> None:
@@ -345,7 +392,7 @@ class Conversation:
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
             "output_modalities": ["text"],
             "audio": {"input": listening},
-            "unconfirmed_calls": list(self._calls.values()),
+            "unconfirmed_calls": [*self._calls.values(), *self._reports.values()],
         }
 
     # Saving, and picking up a saved session. Frames and recordings are never saved.
@@ -376,6 +423,8 @@ class Conversation:
                 case "reply":
                     self._add_said(data["said"], [])
                     self._add_reply(data.get("id") or _id("item"), data["text"], data["calls"])
+                case "report":
+                    self._add_report(data)
                 case "result":
                     self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
                 case "deleted":
@@ -424,7 +473,16 @@ class Conversation:
         self._history.append(message)
         self._calls = {call["call_id"]: call for call in calls}
 
+    def _add_report(self, call: dict) -> None:
+        """The model isn't shown it, so that it judges each picture by itself."""
+        item = _call_item(call)
+        self._items[item["id"]] = item
+        self._reports[call["call_id"]] = call
+
     def _add_result(self, id: str, call_id: str, output: str) -> None:
+        if self._reports.pop(call_id, None):
+            self._items[id] = _result_item(id, call_id, output)
+            return
         self._history.append(_whole(id, role="tool", tool_call_id=call_id, content=output))
         self._items[id] = _result_item(id, call_id, output)
         del self._calls[call_id]
@@ -445,6 +503,7 @@ class Conversation:
                         del message["tool_calls"]
             self._history = [m for m in self._history if m.get("tool_call_id") != call_id]
             self._items = {i: item for i, item in self._items.items() if item.get("call_id") != call_id}
+            self._reports.pop(call_id, None)
             if self._calls.pop(call_id, None):
                 self._changed.set()  # an answer may have been waiting for it
         elif item["role"] == "assistant":
@@ -489,7 +548,7 @@ class Conversation:
     async def _receive(self, event: dict) -> None:
         match event.get("type"):
             case "session.update":
-                await self._configure(_dict(event.get("session"), "session"))
+                await self._configure(older.settings(_dict(event.get("session"), "session")))
             case "input_image_buffer.append":
                 self._see(event.get("image"))
                 self._live = True
@@ -562,8 +621,9 @@ class Conversation:
             "max_output_tokens": options.most,
         }
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
-        await self._send("session.updated", session=described)
-        await self._name(ignored)
+        known = [name for name in ignored if name.split(",")[0] in OPENAIS]
+        await self._send("session.updated", session=described | {"not_supported": known})
+        await self._name([name for name in ignored if name not in known])
 
     def _transcription(self) -> dict:
         return {"model": self._ears.model} | ({"language": self._language} if self._language else {})
@@ -634,7 +694,12 @@ class Conversation:
         for what in self._ear.hear(pcm):
             if what == "started" or self._speech is None:
                 self._speech = _id("item")
-            await self._send(f"input_audio_buffer.speech_{what}", item_id=self._speech)
+            when = (
+                {"audio_start_ms": self._ear.since_ms}
+                if what == "started"
+                else {"audio_end_ms": self._ear.heard_ms}
+            )
+            await self._send(f"input_audio_buffer.speech_{what}", item_id=self._speech, **when)
             if what == "started" and self._turns["interrupt_response"]:
                 self._stop("turn_detected")
             if what == "stopped":
@@ -822,6 +887,7 @@ class Conversation:
                 item_id=id,
                 content_index=0,
                 transcript=text,
+                usage={"type": "duration", "seconds": round(sum(map(_seconds, parts)), 2)},
             )
 
     def _known(self, event: dict) -> str:
@@ -844,14 +910,17 @@ class Conversation:
     async def _add_new_item(self, id: str, item: dict, before: str | None) -> None:
         if item.get("type") == "function_call_output":
             call_id, output = item.get("call_id"), item.get("output")
-            if not isinstance(call_id, str) or call_id not in self._calls:
+            if not isinstance(call_id, str) or call_id not in {**self._calls, **self._reports}:
                 raise BadEvent("no call with this call_id is waiting for a result")
             if not isinstance(output, str) or len(output) > MAX_TEXT_CHARS:
                 raise BadEvent(f"output must be text of at most {MAX_TEXT_CHARS} characters")
             if id in self._items:
                 raise BadEvent("another item has this id")
             await self._save("result", {"id": id, "call_id": call_id, "output": output})
+            report = call_id in self._reports
             self._add_result(id, call_id, output)
+            if report:
+                return await self._send_item(self._items[id], before)
             if self._live:
                 self._result_at = time.monotonic()
                 self._pictured.clear()
@@ -919,7 +988,8 @@ class Conversation:
     # Answering
 
     async def _ask(self, options) -> None:
-        options = {k: v for k, v in _dict(options or {}, "response").items() if v is not None}
+        options = older.settings(_dict(options or {}, "response"))
+        options = {k: v for k, v in options.items() if v is not None}
         if options.get("conversation", "auto") != "auto" or "input" in options or "prompt" in options:
             raise BadEvent("an answer outside the conversation is not supported: conversation, input, prompt")
         ignored = _unknown(options, "", {*OPTIONS, "audio", "conversation", "metadata"})
@@ -932,7 +1002,7 @@ class Conversation:
             raise BadEvent("metadata must be at most 16 names with text of at most 512 characters")
         self._once = replace(once, metadata=metadata) if options else None
         self._want_answer()
-        await self._name(ignored)
+        await self._name([name for name in ignored if name not in OPENAIS])
 
     def _stop(self, why: str) -> bool:
         """Stops the answer that is being written. One that is complete is already saved, and goes ahead."""
@@ -960,7 +1030,7 @@ class Conversation:
             try:
                 await asyncio.wait_for(self._changed.wait(), LOOK_AGAIN if self._watching else None)
             except TimeoutError:  # so that a wrong choice to wait gets another chance
-                self._due = True
+                self._due = bool(self._frame or self._shown and not self._reporting(self.options))
             self._changed.clear()
             if self._calls:  # it answers once it knows how its last actions went
                 continue
@@ -1010,7 +1080,7 @@ class Conversation:
         if early and (
             self._writing.cancelled()
             or self._writing.exception()
-            or all(call["name"] == WAIT for call in answer.calls)
+            or all(call["name"] in (WAIT, *self._reporting(answer.options)) for call in answer.calls)
         ):
             return await self._end_early(answer)
         if self._writing.cancelled():
@@ -1018,7 +1088,8 @@ class Conversation:
             status, details = "cancelled", {"type": "cancelled", "reason": self._stopped}
         elif isinstance(error := self._writing.exception(), TooLong):
             status, details = "incomplete", {"type": "incomplete", "reason": "max_output_tokens"}
-            if 0 < self._last.output < (answer.options.most or MAX_REPLY):  # the prompt left no room for more
+            most = (answer.options.most or MAX_REPLY) + self.engine.thoughts
+            if 0 < self._last.output < most:  # the prompt left no room for more
                 self.engine.context = self._last.input + self._last.output
         elif isinstance(error, EngineError):
             self._now = None
@@ -1030,17 +1101,26 @@ class Conversation:
         elif error:
             raise error
 
-        actions = [call for call in answer.calls if call["name"] != WAIT]
+        reporting = self._reporting(answer.options)
+        actions = [call for call in answer.calls if call["name"] not in (WAIT, *reporting)]
+        reports = [call for call in answer.calls if call["name"] in reporting]
         # Gemma 4 also ends an answer without a word when it sees nothing to do.
-        silent = status == "completed" and not answer.text and not answer.calls
-        may_watch = self._shown and answer.options.choice == "auto"
-        self._watching = (
-            bool(self._shown) and not actions and (bool(answer.calls) or bool(silent and may_watch))
-        )
+        # An answer that was cut off with nothing to show for it must not end the watching either.
+        silent = status != "cancelled" and not answer.text and not answer.calls
+        free = answer.options.choice == "auto"
+        # Whatever else it says or does, and also if the first picture is still to come.
+        reports_later = any(tool.get("once") for tool in answer.options.usable()[0])
+        on_watch = reports_later and free and status != "cancelled"
+        self._watching = not actions and (on_watch or bool(self._shown and (answer.calls or silent and free)))
         self._waits_for = self._said[: answer.said]
         before = self._last_item()
+        if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
+            reports = []  # it didn't judge the picture
+        elif reporting:
+            reports = self._new(reports)
         if answer.text or actions:
             await self._keep(answer, actions, status)
+            self._waits_for = []
             if self._frame in answer.frames:
                 self._frame = None
         elif (
@@ -1058,18 +1138,42 @@ class Conversation:
             await self._send("response.output_item.done", **answer.at(answer.text_at), item=item)
             await self._send_item(item, before)
             before = item["id"]
-        for call in actions:
+        for call in reports:
+            self._add_report(call)
+            await self._save("report", call)
+        for call in actions + reports:
             item = _call_item(call)
             answer.output.append(item)
             if call["call_id"] not in answer.begun:
                 await self._add_to_call(answer, **call)
             at = answer.at(answer.begun[call["call_id"]]["place"])
             where = at | {"item_id": item["id"], "call_id": call["call_id"]}
+            # Some clients, such as Pipecat, only carry out a call whose item they have seen.
+            await self._send("conversation.item.added", item=item, previous_item_id=before)
             await self._send("response.function_call_arguments.done", **(where | call))
             await self._send("response.output_item.done", **at, item=item)
-            await self._send_item(item, before)
+            await self._send("conversation.item.done", item=item, previous_item_id=before)
             before = item["id"]
         await self._send("response.done", response=answer.end(self.model, status, details))
+
+    def _reporting(self, options: Options) -> tuple[str, ...]:
+        """The functions that are called once for each time that something is so. Without a picture, they are like others."""
+        tools = options.usable()[0] if self._shown else ()
+        return tuple(tool["name"] for tool in tools if tool.get("once"))
+
+    def _new(self, calls: list[dict]) -> list[dict]:
+        """Those that report something that wasn't so before. The model says at each look what is so."""
+        now, new = time.monotonic(), []
+        seen = {_what(call, self.options.tools.get(call["name"], {})): call for call in calls}
+        for what, gone in self._so.items():
+            if gone is None and what not in seen:
+                self._so[what] = now
+        for what, call in seen.items():
+            gone = self._so.get(what, float("-inf"))
+            if gone is not None and now - gone >= GONE:
+                new.append(call)
+            self._so[what] = None
+        return new
 
     async def _end_early(self, answer: Answer) -> None:
         """Nothing came of it. If the client saw a call begin, it is told as if speech had stopped the answer."""
@@ -1144,12 +1248,13 @@ class Conversation:
                 log.warning("session %s: no answer yet: %s", self.id, e)
                 metrics.add("openpersist_model_away_total", model=self.model)
                 failed += 1
-                if failed == 2:  # a single failure is made good at once
+                # A single failure is made good at once, and a model that sleeps is only late if it takes long.
+                if failed == (TO_WAKE if self.engine.sleeps else 2):
                     await self._send_error(
                         "server_error", f"{e}. The answer comes by itself once the model is ready"
                     )
             await asyncio.sleep(pause)
-            pause = min(2 * pause, 5) or TRY_AGAIN
+            pause = min(2 * pause, 1 if self.engine.sleeps else 5) or TRY_AGAIN
 
     async def _write_early(self, answer: Answer) -> None:
         """Asks once, and leaves everything that goes wrong to the next time: that has more of the speech anyway."""
@@ -1234,9 +1339,17 @@ class Conversation:
         if answer.early or self._finished:
             hint = [_words(STILL_SPEAKING if answer.early else FINISHED)]
         elif not (answer.said or answer.frames) and self._has_said_all():
-            hint = [_words(NOTHING_NEW if self._may_wait(answer) else GO_ON)]
+            looks = any(tool["name"] == LOOK for tool in self._tools(answer)[0])
+            nothing = NOTHING_NEW.replace(WAIT, LOOK) if looks else NOTHING_NEW
+            hint = [_words(nothing if self._may_wait(answer) else GO_ON)]
         elif answer.again and self._may_wait(answer):
             hint = [_words(LOOKS_AGAIN)]
+            if any(tool["name"] == LOOK for tool in self._tools(answer)[0]):
+                others = [
+                    name for name in self._reporting(answer.options) if _takes(answer.options.tools[name])
+                ]
+                more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
+                hint = [_words(REPORTS.format(others=more))]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             content = answer.frames + self._with_words(self._said[: answer.said]) + hint
@@ -1277,10 +1390,30 @@ class Conversation:
     def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
         """What the model may call now, and whether it must."""
         tools, must_call = answer.options.usable()
-        return tools + [WAIT_TOOL] * self._may_wait(answer), must_call
+        wait = [WAIT_TOOL] * self._may_wait(answer)
+        if wait and (reporting := self._reporting(answer.options)):
+            if answer.early:  # what someone says is not a time to look
+                tools = [tool for tool in tools if tool["name"] not in reporting]
+            else:
+                so = {
+                    tool["name"]: {"type": "boolean", "description": tool["description"]}
+                    for tool in tools
+                    if tool["name"] in reporting and not _takes(tool)
+                }
+                if so:
+                    tools = [tool for tool in tools if tool["name"] not in so]
+                    parameters = {
+                        "type": "object",
+                        "properties": so,
+                        "required": list(so),
+                        "additionalProperties": False,
+                    }
+                    wait = [LOOK_TOOL | {"parameters": parameters}]
+        return [{k: v for k, v in tool.items() if k != "once"} for tool in tools] + wait, must_call
 
     async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
         tools, must_call = self._tools(answer)
+        reporting = self._reporting(answer.options)
         most, calls, unsaid = answer.options.most, [], 0
         started, first = time.monotonic(), True
         async for part in self.engine.stream(
@@ -1311,6 +1444,8 @@ class Conversation:
                         content_index=0,
                         delta=part,
                     )
+                case Piece() if part.name in (LOOK, *reporting):
+                    pass  # it may be nothing new
                 case Piece() if any(part.name == tool["name"] != WAIT for tool in tools):
                     await self._add_to_call(answer, answer.call_id(part.call), part.name, part.arguments)
                 case Piece():
@@ -1325,6 +1460,7 @@ class Conversation:
             {"call_id": answer.call_id(i)} | _checked(call, [*tools, WAIT_TOOL])
             for i, call in enumerate(calls)
         ]
+        answer.calls = [told for call in answer.calls for told in _told(call)]
         metrics.time("openpersist_answer_seconds", time.monotonic() - started, model=self.model)
 
     async def _keep(self, answer: Answer, calls: list[dict], status: str) -> None:
@@ -1425,6 +1561,10 @@ def _message(id: str, status: str, text: str = "") -> dict:
 
 
 def _image(url) -> dict:
+    if isinstance(url, str) and (
+        kind := next((k for k, start in BARE.items() if url.startswith(start)), None)
+    ):
+        url = f"data:{kind};base64,{url}"  # as Qwen's live models want it
     if not isinstance(url, str) or not url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
         raise BadEvent("an image must be a JPEG or PNG data URL")
     if len(url) > MAX_IMAGE_CHARS:
@@ -1434,6 +1574,11 @@ def _image(url) -> dict:
 
 def _recording(wav: bytes) -> Part:
     return Part(type="input_audio", input_audio={"data": base64.b64encode(wav).decode(), "format": "wav"})
+
+
+def _seconds(recording: Part) -> float:
+    with wave.open(io.BytesIO(base64.b64decode(recording["input_audio"]["data"]))) as file:
+        return file.getnframes() / file.getframerate()
 
 
 def _words(text: str, item_id: str = "") -> Part:
@@ -1476,6 +1621,9 @@ def _text_of(content: list, type: str) -> str:
     return text
 
 
+BARE = {"image/jpeg": "/9j/", "image/png": "iVBORw0KGgo"}  # how these begin in base64
+
+
 def _unknown(asked: dict, where: str, known: set[str]) -> list[str]:
     """The names of settings that we don't have. One that is null asks for nothing."""
     return [
@@ -1498,6 +1646,30 @@ def _checked(call: dict, tools: list[dict]) -> dict:
     return {"name": name, "arguments": call["arguments"] or "{}"}  # as written, which is what the client saw
 
 
+def _takes(tool: dict) -> bool:
+    return bool(tool["parameters"].get("properties"))
+
+
+def _told(call: dict) -> list[dict]:
+    """What the model said is so, as calls of the functions that report it."""
+    if call["name"] != LOOK:
+        return [call]
+    so = [name for name, value in json.loads(call["arguments"]).items() if value]
+    calls = [{"call_id": _id("call"), "name": name, "arguments": "{}"} for name in so]
+    return calls or [{"call_id": call["call_id"], "name": WAIT, "arguments": "{}"}]
+
+
+def _what(call: dict, tool: dict) -> str:
+    """What a call reports. Arguments in the model's own words don't count, because they differ at each look."""
+    known = tool.get("parameters", {}).get("properties", {})
+    fixed = {
+        name: value
+        for name, value in json.loads(call["arguments"]).items()
+        if "enum" in known.get(name, {}) or type(value) is bool
+    }
+    return json.dumps([call["name"], fixed], sort_keys=True)
+
+
 def _dict(value, name: str) -> dict:
     if not isinstance(value, dict):
         raise BadEvent(f"{name} must be a JSON object")
@@ -1510,15 +1682,19 @@ def _tool(tool) -> dict:
     parameters = tool.get("parameters", {"type": "object", "properties": {}})
     if tool.get("type") != "function" or not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,64}", name):
         raise BadEvent('a tool needs "type": "function" and a name of letters, digits, _ and -')
-    if name == WAIT:
-        raise BadEvent(f"{WAIT} is built in; give your tool another name")
+    if name in (WAIT, LOOK):
+        raise BadEvent(f"{name} is built in; give your tool another name")
     if not isinstance(description, str) or not isinstance(parameters, dict):
         raise BadEvent(f"the description of {name} must be text, and its parameters a JSON Schema")
+    if type(once := tool.get("once") or False) is not bool:
+        raise BadEvent(f"once of {name} must be true or false")
     try:
         Draft202012Validator.check_schema(parameters)
     except SchemaError as e:
         raise BadEvent(f"the parameters of {name} are not a JSON Schema: {e.message[:200]}") from e
-    return {"name": name, "description": description, "parameters": parameters}
+    return {"name": name, "description": description, "parameters": parameters} | (
+        {"once": True} if once else {}
+    )
 
 
 def _choice(choice, tools: dict) -> str | dict:
@@ -1555,7 +1731,9 @@ def _listening(settings: dict, now: Ear, turns: dict, ignored: list[str]) -> tup
             if type(lead) is not int or not 0 <= lead <= 2_000:
                 raise BadEvent("prefix_padding_ms must be 0 to 2000")
             if asked.get("type") != "server_vad":  # it says in the answer that it is server_vad
-                ignored.append(f"turn_detection of type {str(asked.get('type'))[:80]}, so it is server_vad")
+                semantic = asked.get("type") == "semantic_vad"
+                other = f"turn_detection of type {str(asked.get('type'))[:80]}, so it is server_vad"
+                ignored.append(SEMANTIC if semantic else other)
             ignored += _unknown(asked, "audio.input.turn_detection.", KNOWN_TURNS)
             turns = {name: asked.get(name, default) for name, default in TURNS.items()}
             if not all(type(value) is bool for value in turns.values()):
@@ -1570,4 +1748,6 @@ def _listening(settings: dict, now: Ear, turns: dict, ignored: list[str]) -> tup
                 turns[EARLY] = early
     if (rate, silence, threshold, lead) == (now.rate, now.silence_ms, now.threshold, now.lead_ms):
         return now, turns
-    return Ear(rate, silence, threshold, lead), turns
+    ear = Ear(rate, silence, threshold, lead)
+    ear.heard_ms = now.heard_ms
+    return ear, turns

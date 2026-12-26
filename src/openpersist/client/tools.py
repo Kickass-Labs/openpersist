@@ -7,7 +7,7 @@ import logging
 import types
 import typing
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +22,7 @@ class Tool:
     run: Callable[..., Awaitable | object]
     description: str = ""
     parameters: dict = field(default_factory=lambda: {"type": "object", "properties": {}})
+    once: bool = False  # for each time that what it reports becomes true, see `once`
 
     def describe(self) -> dict:
         return {
@@ -29,6 +30,7 @@ class Tool:
             "name": self.name,
             "description": self.description,
             "parameters": self.parameters,
+            **({"once": True} if self.once else {}),
         }
 
     async def call(self, arguments: str) -> str:
@@ -76,6 +78,14 @@ def tool(function: Callable | Tool) -> Tool:
         "additionalProperties": False,
     }
     return Tool(function.__name__, function, inspect.getdoc(function) or "", parameters)
+
+
+def once(function: Callable | Tool) -> Tool:
+    """For a function that reports something the model sees, such as that someone is at the door.
+
+    It is called once each time that becomes true, and again only after it was not true for a second.
+    """
+    return replace(tool(function), once=True)
 
 
 def _schema(hint) -> dict:

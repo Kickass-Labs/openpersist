@@ -87,7 +87,9 @@ async def stand(answers, port: int, log, frame: Path, certificate: Path | None =
 
                 async def tap(agent):
                     address = f"ws://127.0.0.1:{inside}{agent.request.path}"
-                    async with connect(address, max_size=None) as session:
+                    asked = agent.request.headers.get_all("OpenAI-Beta")
+                    older = [("OpenAI-Beta", value) for value in asked]
+                    async with connect(address, max_size=None, additional_headers=older) as session:
                         await asyncio.gather(pump(agent, session, ">>"), pump(session, agent, "<<"))
 
                 async def models(connection, request):

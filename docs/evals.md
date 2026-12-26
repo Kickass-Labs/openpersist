@@ -112,3 +112,13 @@ With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from
 ## Check that other people's agents still connect
 
 This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+
+## Check it on a camera
+
+This plays real footage that is not a screen: hands making tea, a robot arm, a basketball shot, and people who come and go. It checks what the model answers when someone asks, and what it notices by itself. It needs the `webrtc` package, downloads about 280 MB of clips the first time (CC BY 4.0, except the basketball one, which names no licence), and takes about 20 minutes.
+
+```
+python evals/watching.py http://127.0.0.1:8106 --kind llama.cpp --clips clips --out watching.jsonl
+```
+
+`--once` marks the functions that report something with [`openpersist.once`](python.md#once-for-each-time).

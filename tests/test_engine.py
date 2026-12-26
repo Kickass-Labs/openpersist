@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 
 import httpx
 import pytest
@@ -9,13 +10,18 @@ from openpersist.server.engine import (
     VLLM,
     EngineError,
     InklingOnVLLM,
+    InTurns,
+    LlamaCpp,
     Piece,
     Starting,
+    TooLong,
     TooMuch,
     Unavailable,
     Usage,
     grammar,
 )
+
+TOOL = {"name": "press", "description": "", "parameters": {"type": "object", "properties": {}}}
 
 
 def test_grammar_for_llama_cpp():
@@ -59,6 +65,59 @@ def test_inkling_is_held_to_one_answer_without_thinking():
         assert answer.get("pattern") == pattern
 
 
+def test_inkling_thinks_before_it_may_call_functions():
+    """Checked by hand with xgrammar 0.2.9: it takes a thought, and then words, calls, or both."""
+    engine = InklingOnVLLM("https://example.com", "m")
+    for must_call in (False, True):
+        body = engine._with_tools({"messages": [{"role": "user"}]}, [TOOL], must_call)
+        assert body["tools"][0]["function"]["name"] == "press"
+        assert "tool_choice" not in body
+        reply = json.loads(body["structured_outputs"]["structural_tag"])["format"]
+        thought, reply = reply["elements"]
+        assert thought["elements"][1]["token"] == 200008
+        if not must_call:
+            words, reply = reply["elements"]
+            assert words["elements"][1]["token"] == 200004
+        [before, calls] = reply["elements"]
+        assert (before["type"], calls["type"]) == ("optional", "plus")
+        [_, name, marker, begin, arguments, _, _] = calls["content"]["elements"][0]["elements"]
+        assert (name["value"], marker["token"]) == ("press", 200049)
+        assert begin["value"] == '{"name":"press","args":'
+        assert arguments["json_schema"] == TOOL["parameters"]
+
+
+def test_a_model_may_think_for_as_long_as_it_was_given():
+    for engine in (VLLM("https://example.com", "m"), LlamaCpp("https://example.com", "m")):
+        assert engine._options(None, "")["chat_template_kwargs"] == {"enable_thinking": False}
+        engine.thoughts = 60
+        assert engine._options(None, "")["chat_template_kwargs"] == {"enable_thinking": True}
+        held = engine._options(
+            actions.pattern(), ""
+        )  # as the browser agent asks, which wants the action at once
+        assert held["chat_template_kwargs"] == {"enable_thinking": False}
+        assert "thinking_token_budget" not in held
+    assert VLLM("https://example.com", "m")._options(None, "").get("thinking_token_budget") is None
+
+
+def test_inkling_in_llama_cpp_goes_on_from_a_thought_about_a_result():
+    asked, result = {"role": "user", "content": "a"}, {"role": "tool", "content": "done"}
+    for name, thinks in (
+        ("inkling-2-mini", True),
+        ("Inkling-2-Mini-UD-Q4_K_XL", True),
+        ("gemma-4-12b", False),
+    ):
+        engine = LlamaCpp("http://127.0.0.1:1", name)
+        assert engine._request([asked], None, "", "")["messages"] == [asked]
+        added = engine._request([asked, result], None, "", "")["messages"][2:]
+        assert [message["role"] for message in added] == ["assistant"] * thinks
+
+
+def test_inkling_does_not_think_again_about_a_result():
+    engine = InklingOnVLLM("https://example.com", "m")
+    body = engine._with_tools({"messages": [{"role": "user"}, {"role": "tool"}]}, [TOOL], False)
+    assert json.loads(body["structured_outputs"]["structural_tag"])["format"]["type"] == "or"
+
+
 def test_a_key_is_never_sent_unencrypted():
     with pytest.raises(ValueError, match="https"):
         VLLM("http://example.com", "m", key="secret")
@@ -86,9 +145,6 @@ async def test_thoughts_are_not_passed_on_however_they_are_cut_up(written, passe
         await engine.close()
 
 
-TOOL = {"name": "press", "description": "", "parameters": {"type": "object", "properties": {}}}
-
-
 def answered_by(engine, answer):
     engine._http._transport, engine._http._mounts = httpx.MockTransport(answer), {}
     return engine
@@ -100,6 +156,33 @@ def lines(*events, end="data: [DONE]\n\n"):
 
 def delta(finish=None, **delta):
     return {"choices": [{"delta": delta, "finish_reason": finish}]}
+
+
+def test_only_functions_that_take_something_are_held_to_their_schema():
+    takes = TOOL | {"parameters": {"type": "object", "properties": {"key": {"type": "string"}}}}
+    nothing, something = VLLM("https://a", "m")._tools([TOOL, takes])
+    assert "strict" not in nothing["function"]
+    assert something["function"]["strict"] is True
+
+
+@pytest.mark.parametrize(
+    ("last", "counts"), [('{"b": 1}', True), ("{}", True), ('{"b": "so f', False), ("", False)]
+)
+async def test_a_whole_call_counts_even_if_the_model_went_on_until_it_was_cut_off(last, counts):
+    """Qwen3.5-9B on vLLM 0.34 wrote tabs, and the session then never looked at the screen again."""
+    written = ['{"b": 0}', last]
+    calls = [
+        {"index": i, "id": str(i), "function": {"name": "press", "arguments": arguments}}
+        for i, arguments in enumerate(written)
+    ]
+    text = lines(delta(tool_calls=calls), delta("length"))
+    engine = answered_by(VLLM("https://a", "m"), lambda _: httpx.Response(200, text=text))
+    got = []
+    with nullcontext() if counts else pytest.raises(TooLong):
+        async for part in engine.stream([], [TOOL]):
+            got.append(part)
+    whole = [{"name": "press", "arguments": arguments} for arguments in written]
+    assert [part for part in got if isinstance(part, list)] == ([whole] if counts else [])
 
 
 @pytest.mark.parametrize("numbered", [True, False])
@@ -198,3 +281,73 @@ async def test_what_a_server_says_about_our_account_is_not_passed_on(status, kin
             [part async for part in engine.stream([], [])]
         assert type(error.value) is kind
         assert ("account 123" in str(error.value)) is told
+
+
+def by_mistral(request):
+    """Refuses what the chat template of Ministral 3 refuses, in its words."""
+    turn = 0
+    for message in json.loads(request.content)["messages"]:
+        if message["role"] == "user" or (message["role"] == "assistant" and not message.get("tool_calls")):
+            if (message["role"] == "user") != (turn % 2 == 0):
+                return httpx.Response(500, text="conversation roles must alternate user and assistant roles")
+            turn += 1
+    return httpx.Response(200, text=lines(delta("stop", content="ok")))
+
+
+async def test_a_model_that_wants_turns_gets_them():
+    def says(role, *words, **more):
+        return {"role": role, "content": [{"type": "text", "text": word} for word in words], **more}
+
+    call = {"id": "1", "type": "function", "function": {"name": "press", "arguments": "{}"}}
+    calling = {"role": "assistant", "content": "", "tool_calls": [call]}
+    result = {"role": "tool", "tool_call_id": "1", "content": "done"}
+    told = {"role": "system", "content": "Help."}
+    answer = {"role": "assistant", "content": "Yes."}
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), by_mistral)
+    talks = (
+        [told, says("user", "a"), says("user", "b", "c")],
+        [told, says("user", "a"), calling, result, says("user", "b")],
+        [told, says("user", "a"), answer, calling, result, calling, result, answer, says("user", "b")],
+        [told, says("user", "a"), calling, result, says("user", "b"), says("user", "c"), calling, result],
+    )
+    with pytest.raises(InTurns):
+        [part async for part in engine.stream(talks[0], [])]
+    for talk in talks:
+        before = json.dumps(talk)
+        assert [part async for part in engine.stream(talk, [])] == ["ok"]
+        assert json.dumps(talk) == before
+    joined = engine._request(talks[0], None, "", "")["messages"][1:]
+    assert joined == [says("user", "a", "b", "c")]
+
+
+async def test_a_model_that_wants_something_else_is_not_asked_forever():
+    engine = answered_by(
+        LlamaCpp("http://127.0.0.1:1", "m"), lambda _: httpx.Response(500, text="roles must alternate")
+    )
+    for kind in (InTurns, EngineError):
+        with pytest.raises(kind) as e:
+            [part async for part in engine.stream([{"role": "user", "content": "a"}], [])]
+    assert not isinstance(e.value, Unavailable)
+
+
+async def test_a_model_that_sleeps_is_woken_once_for_everyone(monkeypatch):
+    monkeypatch.setattr(engines.asyncio, "sleep", lambda _, sleep=engines.asyncio.sleep: sleep(0))
+    asked = []
+
+    def starting(request):
+        asked.append(request.url.path)
+        if len(asked) == 2:
+            raise httpx.ConnectError("not there yet")
+        return httpx.Response(503 if len(asked) < 4 else 200)
+
+    engine = answered_by(VLLM("https://a", "m"), starting)
+    engine.wake()
+    assert engine._waking is None  # it doesn't sleep
+    engine.sleeps = True
+    engine.wake()
+    engine.wake()
+    await engine._waking
+    assert asked == ["/health"] * 4
+    engine.wake()  # the next one who connects, perhaps hours later
+    await engine._waking
+    assert len(asked) == 5

@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw
 from stand import stand
 
 HERE = Path(__file__).parent
-PORT = 9200
+PORT = int(os.environ.get("PORT", "9200"))
 
 
 def quiet(*command, folder=None):
@@ -59,11 +59,36 @@ def fetch(name: str, agent: Agent, folder: Path) -> Path:
     repo = folder / name
     if not repo.exists():
         quiet("git", "clone", f"https://github.com/{agent.repository}", str(repo))
+    known = subprocess.run(
+        ("git", "cat-file", "-e", agent.commit), check=False, cwd=repo, capture_output=True
+    )
+    if known.returncode:  # the folder is from before we tested this version
+        quiet("git", "fetch", "origin", folder=repo)
     quiet("git", "checkout", "--force", agent.commit, folder=repo)
     if agent.copy_to:
         (repo / agent.copy_to).parent.mkdir(exist_ok=True)
         shutil.copy(HERE / "drivers" / f"{name}.rs", repo / agent.copy_to)
     return repo
+
+
+def install(name: str, agent: Agent, folder: Path) -> Path:
+    """Its packages go into a folder of their own, because agents want different versions of the same ones."""
+    packages = folder / "packages" / name
+    done = packages / "installed"
+    if not done.exists() or done.read_text() != " ".join(agent.needs):
+        packages.mkdir(parents=True, exist_ok=True)
+        if agent.run[0] == "python":
+            quiet(sys.executable, "-m", "venv", "--clear", str(packages))
+            quiet(str(python(packages)), "-m", "pip", "install", *agent.needs)
+        else:
+            (packages / "package.json").write_text("{}")
+            quiet("npm", "install", "--prefix", str(packages), *agent.needs)
+        done.write_text(" ".join(agent.needs))
+    return packages
+
+
+def python(packages: Path) -> Path:
+    return packages / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 async def run(*command, folder: Path, env: dict, output):
@@ -80,11 +105,12 @@ def building(command: list[str]) -> list[str]:
 
 
 async def test(name: str, agent: Agent, folder: Path) -> bool:
-    repo = fetch(name, agent, folder)
+    repo = fetch(name, agent, folder) if agent.repository else folder
+    packages = install(name, agent, folder) if agent.needs else folder
     drivers = HERE / "drivers"
-    command = [part.format(repo=repo) for part in agent.run]
+    command = [part.format(repo=repo, packages=packages) for part in agent.run]
     if command[0] == "python":
-        command[0] = sys.executable
+        command[0] = str(python(packages)) if agent.needs else sys.executable
     command = [str(drivers / part) if (drivers / part).is_file() else part for part in command]
     home = folder / "home" / name  # where the agent's settings go
     home.mkdir(parents=True, exist_ok=True)
@@ -96,12 +122,13 @@ async def test(name: str, agent: Agent, folder: Path) -> bool:
     }
     with (folder / f"{name}.events").open("w") as events, (folder / f"{name}.output").open("w") as output:
         async with stand(agent.answers, PORT, events, folder / "frame-id", certificate) as model:
-            await run(
-                *(sys.executable, "-m", "openpersist.main", "connect", agent.repository.split("/")[1]),
-                folder=repo,
-                env=env | {"HOME": str(home), "SSL_CERT_FILE": str(folder / "certificate.pem")},
-                output=output,
-            )
+            if agent.connect:
+                await run(
+                    *(sys.executable, "-m", "openpersist.main", "connect", agent.repository),
+                    folder=repo,
+                    env=env | {"HOME": str(home), "SSL_CERT_FILE": str(folder / "certificate.pem")},
+                    output=output,
+                )
             if command[0] == "cargo":  # built first, so that the time limit is only about the run
                 await run(*building(command), folder=folder, env=env, output=output)
             driver = await asyncio.create_subprocess_exec(

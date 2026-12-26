@@ -1,9 +1,10 @@
-"""Freefall's own OpenAI Realtime adapter, and that of StarDive, which grew out of it.
+"""Freefall's own OpenAI Realtime adapter, and those of StarDive and Anil-matcha's Open Skydive, which grew out of it.
 
 Unchanged, they insist on https, so the stand has a certificate of its own, and that is the one trusted here.
 """
 
 import asyncio
+import importlib
 import os
 import sys
 import tomllib
@@ -14,9 +15,11 @@ import certifi
 FILES = Path(os.environ["FILES"])
 certifi.where = lambda: str(FILES / "certificate.pem")
 sys.path.insert(0, f"{sys.argv[1]}/src")
-from freefall.live.agent import LIVE_PROMPT, TOOLS
-from freefall.live.openai import OpenAIRealtimeBackend
-from freefall.types import Frame
+[package] = Path(sys.argv[1]).glob("src/*/live/openai.py")
+name = package.parents[1].name
+agent = importlib.import_module(f"{name}.live.agent")
+OpenAIRealtimeBackend = importlib.import_module(f"{name}.live.openai").OpenAIRealtimeBackend
+Frame = importlib.import_module(f"{name}.types").Frame
 
 
 async def main():
@@ -24,7 +27,7 @@ async def main():
     settings = tomllib.loads(file.read_text())
     model = settings["live_provider"].removeprefix("openai-realtime:")
     live = OpenAIRealtimeBackend(model, api_key="key", base_url=settings["base_urls"]["openai"])
-    await live.connect(LIVE_PROMPT, TOOLS)
+    await live.connect(agent.LIVE_PROMPT, agent.TOOLS)
     picture, answered, said = (FILES / "frame.jpg").read_bytes(), asyncio.Event(), []
 
     async def listen():

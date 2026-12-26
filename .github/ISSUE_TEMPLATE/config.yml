@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Fix a problem
+    url: https://github.com/Kickass-Labs/openpersist/blob/main/docs/problems.md
+    about: What an error means, and what to do.
+  - name: A question
+    url: https://github.com/Kickass-Labs/openpersist/discussions
+    about: Ask it, or show what you made.
+  - name: A security problem
+    url: https://github.com/Kickass-Labs/openpersist/security/advisories/new
+    about: Report it privately.

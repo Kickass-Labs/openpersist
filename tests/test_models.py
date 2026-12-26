@@ -56,6 +56,7 @@ def test_models_from_a_file(tmp_path):
 
 
 def check(a, b):
+    assert not a.sleeps
     assert (a.model, a.max_sessions, a.hears, a.separates_customers) == ("a", 2, False, True)
     assert (b.model, b.max_sessions, b.hears, b.separates_customers) == ("b-12b", None, True, False)
     assert b._http.headers["Authorization"] == "Bearer secret"
@@ -102,3 +103,18 @@ def test_only_a_server_that_keeps_prompts_can_read_ahead():
     assert models.load(env)[0].ahead
     with pytest.raises(ValueError, match="ahead"):
         models.load(env, {"vllm": ModelServer})
+
+
+async def test_whoever_connects_wakes_the_model_and_the_one_that_writes_down_speech(store):
+    woken = []
+
+    class Sleeper(ScriptedEngine):
+        def wake(self):
+            woken.append(self.model)
+
+    engine = Sleeper()
+    engine.ears = Sleeper()
+    engine.ears.model = "ears"
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await receive(socket)
+        assert woken == ["test", "ears"]

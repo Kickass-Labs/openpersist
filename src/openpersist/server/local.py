@@ -32,6 +32,7 @@ from pathlib import Path
 
 import httpx
 
+from openpersist.listed import LISTED
 from openpersist.server import platforms
 from openpersist.server.app import Service
 from openpersist.server.door import door
@@ -105,13 +106,28 @@ class Model:
     weights: str | Path  # on Hugging Face, as llama.cpp takes it, or a file that is already here
     download: int  # GB, roughly
     hears: bool | None  # None: llama.cpp says so once it runs
+    memory: int | None = None  # GB that belong on the graphics card, if it isn't all of the download
+    flags: tuple[str, ...] = ()  # what llama.cpp needs for this model alone
+    thoughts: int = 0  # tokens that it may think before each answer
+
+    @property
+    def size(self) -> float:
+        """The GB of it that the graphics card should hold."""
+        if isinstance(self.weights, Path):
+            return self.weights.stat().st_size / 1e9
+        return self.memory or self.download
 
 
 MODELS = {
-    "gemma-4-12b": Model("unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL", 8, hears=True),
-    "gemma-4-e4b": Model("unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL", 6, hears=True),
-    "gemma-4-e2b": Model("unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL", 4, hears=True),
-    "qwen3.5-9b": Model("unsloth/Qwen3.5-9B-GGUF:Q4_K_M", 7, hears=False),
+    name: Model(
+        about["weights"],
+        about["download"],
+        about["hears"],
+        about.get("memory"),
+        tuple(about.get("flags", ())),
+        about.get("thoughts", 0),
+    )
+    for name, about in LISTED.items()
 }
 
 
@@ -304,8 +320,7 @@ FAST = ["--swa-full", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
 
 def _fast_from(model: Model) -> float:
     """The GB that have to be free for it."""
-    own = model.weights.stat().st_size / 1e9 if isinstance(model.weights, Path) else model.download
-    return own + ROOM
+    return model.size + ROOM
 
 
 def reads_ahead(computer: Computer, model: Model) -> bool:
@@ -325,6 +340,7 @@ def command(program: Path | str, model: Model, port: int, free: float) -> list[s
         files = ["-hf", model.weights]
     return [
         *(str(program), *files, "--host", "127.0.0.1", "--port", str(port), "--jinja"),
+        *model.flags,
         # The second place is for writing down speech. In the only one, that would make the model forget the session.
         *("--ctx-size", str(CONTEXT), "--parallel", "2", "--kv-unified"),
         *(FAST if free >= _fast_from(model) else []),
@@ -401,7 +417,9 @@ def _is_here(model: Model, place: Path) -> bool:
     """Whether llama.cpp has downloaded it before. It keeps each model as Hugging Face's own tools do."""
     repository, kind = model.weights.split(":")
     snapshots = place / f"models--{repository.replace('/', '--')}" / "snapshots"
-    return any(snapshots.glob(f"*/*{kind}.gguf"))
+    parts = list(snapshots.glob(f"*/**/*{kind}-*-of-*.gguf"))  # a big one comes in several files
+    whole = parts and len({file.name for file in parts}) == int(parts[0].stem.rpartition("-")[2])
+    return bool(whole) or any(snapshots.glob(f"*/**/*{kind}.gguf"))
 
 
 def _size(place: Path) -> int:
@@ -499,6 +517,7 @@ async def running(
     )
     engine = LlamaCpp(url, name)
     engine.hears, engine.context, engine.ahead = bool(model.hears), CONTEXT, ahead
+    engine.thoughts = model.thoughts
     try:
         # The port first: if another one is running already, this says so before a long download.
         async with serving(engine, port, home, origins, ears) as listening:
@@ -694,7 +713,7 @@ async def list_models(home: Path) -> None:
         here = _is_here(model, _weights(home))
         if not here and any(name == m.name and not m.lacks for m in found):
             continue  # that one is taken
-        if computer.fits(model.download) or name == computer.model():
+        if computer.fits(model.size) or name == computer.model():
             senses = "sees, hears, calls functions" if model.hears else "sees, calls functions"
             # Nobody has to download another one if there is one that works.
             best_one = ", suits this computer best" * (name == computer.model() and (here or not others))

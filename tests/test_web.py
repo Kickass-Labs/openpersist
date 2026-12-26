@@ -219,6 +219,23 @@ async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store
             assert await page.evaluate("live.ask('Export it')") == "It is exported."
 
 
+async def test_the_first_answer_has_seen_a_picture_even_from_a_slow_camera(store, transport):
+    engine = Talker(["A door."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url, transport=transport))
+        async with asyncio.timeout(10):
+            said = await page.evaluate(
+                """() => {
+                  const door = document.createElement("canvas");
+                  door.getContext("2d").fillRect(0, 0, 50, 50);
+                  live.watch(() => new Promise((done) => setTimeout(done, 300, door)));
+                  return live.ask("What do you see?");
+                }"""
+            )
+        assert said == "A door."
+    assert "image_url" in json.dumps(engine.prompts[0])
+
+
 async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
     async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))

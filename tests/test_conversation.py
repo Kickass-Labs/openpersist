@@ -144,12 +144,17 @@ async def test_frames_speech_and_text_reach_the_model_together_and_text_and_a_ca
             "conversation.item.done",
             "response.output_item.added",
             "response.function_call_arguments.delta",
+            "conversation.item.added",
             "response.function_call_arguments.done",
             "response.output_item.done",
-            "conversation.item.added",
             "conversation.item.done",
             "response.done",
         ]
+        started, stopped = (
+            next(e for e in events if e["type"] == f"input_audio_buffer.speech_{x}")
+            for x in ("started", "stopped")
+        )
+        assert 0 <= started["audio_start_ms"] < stopped["audio_end_ms"]
         call = the_call(events)
         assert (call["name"], json.loads(call["arguments"])) == ("press", {"button": "Export"})
         ids = [e[id] for e in events for id in ("event_id", "item_id", "response_id", "call_id") if e.get(id)]
@@ -194,6 +199,21 @@ async def test_it_keeps_watching_until_there_is_something_to_do(store):
     assert engine.tools[0] == ["press", "keep_watching"]
     hints = ["already waiting" in json.dumps(prompt) for prompt in engine.prompts]
     assert hints == [False, True, True]  # or each look would seem to be the first
+
+
+async def test_it_goes_on_watching_after_an_answer_that_was_cut_off_with_nothing_in_it(store):
+    engine = Talker([WAIT], [TooLong("the answer was too long")], [press("Download")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Download it once it is ready.")
+        await show(socket, "busy")
+        await send(socket, "response.create")
+        for status, frame in (("completed", "still busy"), ("incomplete", "ready"), ("completed", None)):
+            done = (await until(socket, "response.done"))[-1]["response"]
+            assert done["status"] == status
+            if frame:
+                await show(socket, frame)
+        assert done["output"][0]["name"] == "press"
 
 
 async def test_something_new_that_is_asked_is_not_taken_for_another_look(store):
@@ -282,6 +302,19 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
         await send(socket, "response.create")
         events = await until(socket, "response.done")
     assert [e["type"] for e in events].count("error") == 1
+    assert events[-1]["response"]["status"] == "completed"
+
+
+async def test_a_model_that_wakes_up_in_time_is_no_error(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
+    engine = Talker(*[[Unavailable("starting")]] * 4, ["Hello."])
+    engine.sleeps, engine.wake = True, lambda: None
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "hi")
+        await send(socket, "response.create")
+        events = await until(socket, "response.done")
+    assert "error" not in [e["type"] for e in events]
     assert events[-1]["response"]["status"] == "completed"
 
 

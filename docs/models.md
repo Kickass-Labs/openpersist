@@ -17,14 +17,21 @@ A session stays with the model it started on. To switch, start another session.
 
 ## Which one to take
 
-| Model | Sees | Hears | Memory | Take it for |
-| --- | --- | --- | --- | --- |
-| `gemma-4-12b` | yes | yes | NVIDIA card with 16 GB, or a Mac with 24 GB | Almost everything. Start here |
-| `gemma-4-e4b` | yes | yes | NVIDIA card with 8 GB, or a Mac with 16 GB | Smaller computers |
-| `gemma-4-e2b` | yes | yes | Less than that | Trying it out |
-| `qwen3.5-9b` | yes | no | NVIDIA card with 16 GB | [The browser agent](browser.md) |
+| Model | Hears | Memory | Take it for |
+| --- | --- | --- | --- |
+| `gemma-4-12b` | yes | NVIDIA card with 16 GB, or a Mac with 24 GB | Almost everything. Start here |
+| `gemma-4-e4b` | yes | NVIDIA card with 8 GB, or a Mac with 16 GB | Smaller computers |
+| `gemma-4-e2b` | yes | Less than that | Trying it out |
+| `gemma-4-26b` | no | NVIDIA card with 24 GB, or with 16 GB and 32 GB in the computer | More careful than the others, and slower |
+| `qwen4-35b-a3b` | no | The same, and 33 GB on the disk | The newest Qwen |
+| `qwen3.8-27b` | no | NVIDIA card with 24 GB | Using a computer |
+| `ministral-3-8b` | no | NVIDIA card with 8 GB | Quick calls, but not while someone is still speaking |
+| `inkling-2-mini` | no | NVIDIA card with 16 GB | Thinks a moment before it acts |
+| `qwen3.5-9b` | no | NVIDIA card with 16 GB | [The browser agent](browser.md) |
 
-All four call your functions. A model that doesn't hear needs a second one that writes down what is said, and `openpersist up` [brings one](#write-speech-down-while-it-is-spoken).
+On an NVIDIA card, `gemma-4-12b` takes 10.4 GB. With less than 11 GB free when it starts, `openpersist up` says so and takes a slower way that needs 9 GB.
+
+All of them see and call your functions. A model that doesn't hear needs a second one that writes down what is said, and `openpersist up` [brings one](#write-speech-down-while-it-is-spoken).
 
 ## On your own computer
 
@@ -110,9 +117,17 @@ vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
 
 | Flag | Why |
 | --- | --- |
-| `--enable-auto-tool-choice`, `--tool-call-parser` | Without them, the model can't call your functions. The parser depends on the model: `gemma4` for Gemma 4, `qwen3_xml` for Qwen3.5 |
+| `--enable-auto-tool-choice`, `--tool-call-parser` | Without them, the model can't call your functions. The parser depends on the model, see below |
 | `--enable-prefix-caching` | Without it, the model reads the whole session again for each answer |
 | `--limit-mm-per-prompt` | vLLM may refuse prompts with several pictures or recordings without it |
+
+| Model | `--tool-call-parser` | What else |
+| --- | --- | --- |
+| Gemma 4 | `gemma4` | the chat template above |
+| Qwen3.5 | `qwen3_xml` | |
+| Qwen3.8 | `qwen3_coder` | |
+| Qwen4 | `qwen4` | vLLM 0.36 or newer, `--reasoning-parser=qwen4` with `thoughts = 60` [in the list of models](#several-models-on-one-server), and `--trust-remote-code`, which runs a program of Qwen's from Hugging Face |
+| Inkling 2 | `inkling` | no `--reasoning-parser`: openpersist itself says when it may think |
 
 The chat template is a file from vLLM's own repository. For sound, vLLM also needs `pip install av scipy soundfile soxr`.
 
@@ -141,7 +156,7 @@ MODELS=models.toml openpersist-server
 
 | Setting | Meaning |
 | --- | --- |
-| `engine` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` for any other server with OpenAI's chat format, `vllm-inkling` for Inkling 2 Mini, which only runs [the browser agent](browser.md), or `sherpa-onnx` to [write speech down](#write-speech-down-while-it-is-spoken) |
+| `engine` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` for any other server with OpenAI's chat format, `vllm-inkling` for Inkling 2 Mini, or `sherpa-onnx` to [write speech down](#write-speech-down-while-it-is-spoken) |
 | `url` | The address of the model server, without `/v1`. Not for `sherpa-onnx` |
 | `key` | The name of the environment variable with its key |
 | `hears` | Whether the model takes sound |
@@ -149,6 +164,7 @@ MODELS=models.toml openpersist-server
 | `max_sessions` | Sessions at once on this model |
 | `company` | Who else gets the pictures and words, if it isn't you. Apps see it under `sent_to` in `/v1/models` |
 | `session_header` | A header that keeps a session on the same one of several model servers |
+| `thoughts` | Tokens that the model may think before it answers, on top of the answer. Set it to 60 for Qwen4, which otherwise sometimes says that it did something and didn't, and to a few hundred for a model that always thinks |
 
 ### Give a model ears
 

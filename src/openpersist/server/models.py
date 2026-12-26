@@ -13,7 +13,9 @@ table for each:
     company = ""                    # who else gets the pictures and words, if it isn't you; clients are told
     session_header = ""             # a header that keeps a session on one of several model servers
     early = false                   # whether it keeps pictures and sound that are sent ahead; see early.py
+    sleeps = false                  # whether its GPU stops while nobody uses it; then it is woken for each new connection
     ahead = false                   # whether it reads new pictures before an answer is wanted; see ahead.py
+    thoughts = 0                    # tokens that it may think before an answer; vLLM then needs a --reasoning-parser
 """
 
 import os
@@ -25,7 +27,7 @@ from openpersist.server.engine import ENGINES, ModelServer
 from openpersist.server.words import Words
 
 SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
-SETTINGS |= {"ears": str, "company": str, "early": bool, "ahead": bool}
+SETTINGS |= {"ears": str, "company": str, "early": bool, "ahead": bool, "sleeps": bool, "thoughts": int}
 KINDS = ENGINES | {"sherpa-onnx": Words}
 NO = ("", "0", "false")
 
@@ -59,6 +61,7 @@ def load(
         "session_header": env.get("ENGINE_SESSION_HEADER", ""),
         "early": env.get("ENGINE_EARLY", "").lower() not in NO,
         "ahead": env.get("ENGINE_AHEAD", "").lower() not in NO,
+        "sleeps": env.get("ENGINE_SLEEPS", "").lower() not in NO,
     }
     return [_model(env["MODEL"], table, env, engines)]
 
@@ -91,5 +94,7 @@ def _model(name: str, table: dict, env: Mapping[str, str], engines: Mapping) -> 
     if table.get("early"):
         server.early = Early(server._http, server._headers)
     server.ahead = table.get("ahead", False)
+    server.thoughts = table.get("thoughts", server.thoughts)
+    server.sleeps = table.get("sleeps", False)
     server.max_sessions = table.get("max_sessions")
     return server

@@ -11,6 +11,7 @@ from service import serving
 from test_conversation import Talker
 
 from openpersist.client.tools import tool
+from openpersist.listed import LISTED
 from openpersist.server.models import load
 
 ROOT = Path(__file__).parents[1]
@@ -103,3 +104,20 @@ def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
     [only] = load({"MODELS": with_words})
     assert only.model == "gemma-4-12b"
     assert only.ears.follow
+
+
+def test_the_docs_list_the_models_that_can_be_downloaded():
+    table = (
+        (DOCS / "models.md").read_text(encoding="utf-8").split("## Which one to take")[1].split("\n## ")[0]
+    )
+    assert set(re.findall(r"^\| `([^`]+)`", table, re.MULTILINE)) == set(LISTED)
+
+
+@pytest.mark.parametrize("page", ["README.md", "skills/openpersist/SKILL.md", "docs"])
+def test_every_model_that_is_named_can_be_downloaded(page):
+    place = DOCS.parent / page
+    for file in place.glob("*.md") if place.is_dir() else [place]:
+        named = re.findall(
+            r"`((?:gemma-4|qwen[\d.]+|ministral-\d)-[\w.-]+)`", file.read_text(encoding="utf-8")
+        )
+        assert set(named) <= set(LISTED), file.name

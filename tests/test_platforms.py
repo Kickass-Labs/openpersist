@@ -9,7 +9,8 @@ import pytest
 
 import openpersist
 from openpersist.server import local, platforms
-from openpersist.server.engine import LMStudio, OpenAIFormat, TooMuch, Usage
+from openpersist.server.engine import VLLM as VLLMServer
+from openpersist.server.engine import InklingOnVLLM, LMStudio, OpenAIFormat, TooMuch, Usage
 from openpersist.server.local import Computer
 from openpersist.server.platforms import Found, Problem
 
@@ -417,6 +418,19 @@ async def test_a_wrong_key_is_told_apart_from_a_missing_one(servers, monkeypatch
     monkeypatch.setenv("ENGINE_KEY", "wrong")
     with pytest.raises(Problem, match="did not take the key"):
         await local.borrow("", "https://gpu.example.com", Computer("Linux", False))
+
+
+async def test_inkling_is_asked_in_its_own_way_whatever_it_is_called(servers):
+    url = "http://127.0.0.1:8000"
+    for name, root, kind in (
+        ("tiny", "thinkingmachines/Inkling-2-Mini", InklingOnVLLM),
+        ("inkling-2-mini", "/models/abc", InklingOnVLLM),
+        ("tiny", "Qwen/Qwen4-35B-A3B-FP8", VLLMServer),
+    ):
+        models = {"data": [{"id": name, "root": root, "owned_by": "vllm"}]}
+        servers[0][url] = VLLM | {"/v1/models": models}
+        [found] = await platforms.at(url)
+        assert type(platforms.connect(found)) is kind
 
 
 async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
