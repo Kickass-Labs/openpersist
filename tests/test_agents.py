@@ -6,6 +6,7 @@ import threading
 import tomllib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -178,3 +179,41 @@ def test_freefall_on_a_mac_gets_its_own_setting(home, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda command, **_: ran.append(command))
     connect(find("freefall", home), AWAY, home)
     assert ran == [["defaults", "write", "ai.freefall.app", "liveProvider", "openai-realtime:qwen3.5-9b"]]
+
+
+FREEFALL = """
+url = self.base_url.replace("https://", "wss://", 1)
+connect(
+    url,
+    ssl=ssl.create_default_context(cafile=certifi.where()),
+)
+session = {
+    "instructions": system,
+    "tools": [
+        {"name": t.name}
+        for t in tools
+    ],
+}
+"""
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])  # git on Windows makes the second of the first
+def test_freefall_does_without_a_check_that_always_says_yes(tmp_path, home, end):
+    """With its offline decider, `check` answers every question about the screen with yes."""
+    file = tmp_path / "src/freefall/live/openai.py"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(FREEFALL.replace("\n", end).encode())
+    for _ in range(2):
+        connect(find("freefall", tmp_path), HERE, tmp_path)
+        assert file.read_bytes().count(end.encode()) == FREEFALL.count("\n")
+        text = file.read_text()
+        tools = [SimpleNamespace(name="act"), SimpleNamespace(name="check")]
+        given = {
+            "system": "Tools:\n- act(lines): run\n- check(question): yes/no\n- say(text)",
+            "tools": tools,
+        }
+        exec(text[text.index("session") :], given)  # noqa: S102
+        assert given["session"] == {
+            "instructions": "Tools:\n- act(lines): run\n- say(text)",
+            "tools": [{"name": "act"}],
+        }

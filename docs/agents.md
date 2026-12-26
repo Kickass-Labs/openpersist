@@ -217,7 +217,7 @@ For a server somewhere else, use its `wss://` address, and put your key in `TALK
 - **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
 - **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
 
-It changes the address, the model and what checks the key. In Freefall, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. It never writes your key down.
+It changes the address, the model and what checks the key. In Freefall, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. With a server on your computer, Freefall and StarDive also go without their `check` tool, which can't look at the screen offline. The live model sees the screen itself. It never writes your key down.
 
 ## Any other agent
 

@@ -33,7 +33,6 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from itertools import zip_longest
-from operator import is_
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -60,13 +59,18 @@ log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 20_000
 LANGUAGE = r"([A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?)?"  # such as en or pt-BR
+NEXT_CALL = re.compile(r"\[TOOL_CALLS\]\w+\[ARGS\]")  # how Mistral's models begin a call
 MAX_AUDIO_CHARS = 1_400_000  # in one event; about 20 seconds at 24 kHz
 MAX_UNSENT_SECONDS = 300  # of audio waiting for input_audio_buffer.commit
-TO_WAKE = 20  # times that a model that sleeps is asked, about once a second, before the client hears of it
-TRY_AGAIN = 1  # second until a model server that is away is asked again; doubles from there, up to 5
+TELL_AFTER = (
+    20  # seconds that a model server is away before the client hears of it: Opensky hangs up at errors
+)
+TRY_AGAIN = 1  # second until a model server that is away is asked again; after TELL_AFTER up to 5
 LOOK_AGAIN = 5  # seconds until a model that keeps watching is asked again, even if nothing changed
 WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written down; usually it takes 0.3
 WAIT_FOR_PICTURE = 1  # second after a result in which an answer waits for a picture that came later
+WAIT_FOR_MORE = 0.3  # the same if one came while the call was still being carried out
+BY_ITSELF = 1  # second after which a picture in a message was not sent together with a request for an answer
 MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are dropped, and how many then stay
 STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
 MAX_ITEMS, KEEP_ITEMS = 60, 30  # the same for everything said and done
@@ -325,6 +329,11 @@ class Conversation:
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
         self._waits_for: list[Part] = []  # what the user had said when it chose that
+        self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
+        self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
+        self._asked = False  # whether the client asked for the next answer
+        self._shown_at: float | None = None  # when such a message came that no answer was asked for yet
+        self._streams = False  # whether they also come by themselves, so that a model can wait for one
         self._so: dict[str, float | None] = {}  # what was reported, and since when it is no longer so
         self._reports: dict[str, dict] = {}  # calls that report something, until their result comes
         self._changed = asyncio.Event()
@@ -429,7 +438,7 @@ class Conversation:
                 case "result":
                     self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
                 case "deleted":
-                    self._remove(data["id"])
+                    self._remove(data["id"], data.get("was_screen", False))
 
     async def _say(self, item: dict, parts: list[Part]) -> None:
         """Saved at once, so that nothing that was confirmed is lost, even if no answer has come yet."""
@@ -452,8 +461,25 @@ class Conversation:
         """Moves what an answer has dealt with into the history."""
         parts = self._said[:count]
         del self._said[:count]
+        self._history, parts = self._in_order(parts)
+        self._meanwhile.clear()
         if parts or frames:
             self._history.append(_whole("", role="user", content=frames + parts))
+
+    def _in_order(self, said: list[Part]) -> tuple[list[dict], list[Part]]:
+        """The history and what was said since, with pictures from during the last calls in front of those calls.
+        Behind the results, a menu that the calls had opened and used looked as if it was open now, and Gemma 4 12B
+        clicked in it once more. Leaving it out made it start again. The only picture there is stays where it is."""
+        early = [part for part in said if part.item_id in self._meanwhile]
+        later = any(part.item_id in self._pictures - self._meanwhile for part in said)
+        calls = next((i for i, m in reversed([*enumerate(self._history)]) if m["role"] != "tool"), 0)
+        if not (early and later and self._history[calls].get("tool_calls")):
+            return self._history, said
+        before, after = self._history[:calls], self._history[calls:]
+        if before and before[-1]["role"] == "user":
+            early = before.pop()["content"] + early
+        shown = _whole("", role="user", content=early)
+        return [*before, shown, *after], [part for part in said if part.item_id not in self._meanwhile]
 
     def _add_reply(self, id: str, text: str, calls: list[dict], status: str = "completed") -> None:
         message = _whole(id, role="assistant", content=text)
@@ -488,8 +514,8 @@ class Conversation:
         self._items[id] = _result_item(id, call_id, output)
         del self._calls[call_id]
 
-    def _remove(self, id: str) -> None:
-        """Takes an item out of everything the model is shown."""
+    def _remove(self, id: str, was_screen: bool = False) -> None:
+        """Takes an item out of everything the model is shown. A picture of the screen leaves a word in its place."""
         item = self._items.pop(id)
         if item["type"] == "function_call_output":  # its call stays, and can't stand alone
             for message in self._history:
@@ -512,14 +538,16 @@ class Conversation:
                 if message.item_id == id:
                     message["content"] = ""
         else:
-            if self._now:
-                self._now.said -= sum(part.item_id == id for part in self._said[: self._now.said])
+            left = [_words(OLD_FRAME, id)] if was_screen else []
+            if self._now and (gone := sum(part.item_id == id for part in self._said[: self._now.said])):
+                self._now.said += len(left) - gone
             for parts in (
                 self._said,
                 self._earlier,
                 *(m["content"] for m in self._history if m["role"] == "user"),
             ):
-                parts[:] = [part for part in parts if part.item_id != id]
+                if place := [i for i, part in enumerate(parts) if part.item_id == id]:
+                    parts[place[0] : place[-1] + 1] = left
         self._history = [
             m for m in self._history if m["content"] or m.get("tool_calls") or m["role"] == "tool"
         ]
@@ -573,8 +601,11 @@ class Conversation:
                 await self._send("conversation.item.retrieved", item=self._items[self._known(event)])
             case "conversation.item.delete":
                 id = self._known(event)
-                self._remove(id)
-                await self._save("deleted", {"id": id})
+                # Freefall deletes its old screens as soon as it has sent a new one. Without a trace of them, Gemma 4 12B
+                # did a finished search again.
+                was_screen = bool(self._live and self.options.tools and id in self._pictures)
+                self._remove(id, was_screen)
+                await self._save("deleted", {"id": id, "was_screen": was_screen})
                 await self._send("conversation.item.deleted", item_id=id)
             case "response.create":
                 if "frame_after" in event:  # the client took care that the model gets a fresh look
@@ -701,6 +732,8 @@ class Conversation:
                 else {"audio_end_ms": self._ear.heard_ms}
             )
             await self._send(f"input_audio_buffer.speech_{what}", item_id=self._speech, **when)
+            if what == "started":
+                self._notice_streams()
             if what == "started" and self._turns["interrupt_response"]:
                 self._stop("turn_detected")
             if what == "stopped":
@@ -845,7 +878,7 @@ class Conversation:
                 self._unwritten.task_done()
 
     async def _write_down(self, id: str, parts: list[Part], following: Following | None) -> None:
-        pause, told = TRY_AGAIN, False
+        pause, told, began = TRY_AGAIN, False, time.monotonic()
         while True:
             if id not in self._items:  # deleted in the meantime
                 return
@@ -861,7 +894,7 @@ class Conversation:
                 TimeoutError,
             ) as e:  # these words are kept nowhere else, so it doesn't give up
                 log.warning("session %s: a recording is not written down yet: %r", self.id, e)
-                if not self.engine.hears and not told:
+                if not self.engine.hears and not told and time.monotonic() - began >= TELL_AFTER:
                     told = True
                     message = "speech can't be written down right now. The answer comes once it can"
                     await self._send_error("server_error", message)
@@ -963,8 +996,22 @@ class Conversation:
         await self._say(shown, parts)
         if any(part["type"] == "image_url" for part in parts):
             self._live = self._live or len(parts) == 1
+            self._pictures.add(id)
+            if self._calls:
+                self._meanwhile.add(id)
+            self._notice_streams()
+            if self._speech is None:  # some apps send one or two while someone speaks, and then no more
+                self._shown_at = self._shown_at or time.monotonic()
             self._show_result()
+            if self._watching:
+                self._want_answer()
         await self._send_item(shown, before)
+
+    def _notice_streams(self) -> None:
+        """Opensky only sends its screen together with a request for an answer. A model that waited would wait forever."""
+        if self._shown_at is not None and time.monotonic() - self._shown_at > BY_ITSELF:
+            self._streams = True
+        self._shown_at = None
 
     def _show_result(self) -> None:
         """A picture came, so the model can see what its last calls did."""
@@ -976,7 +1023,8 @@ class Conversation:
         The model would then decide on the screen from before its own click. Over WebRTC, `Call` waits for the video."""
         if self._result_at is None or getattr(self.socket, "films", False):
             return
-        left = self._result_at + WAIT_FOR_PICTURE - time.monotonic()
+        wait = min(WAIT_FOR_MORE, WAIT_FOR_PICTURE) if self._meanwhile else WAIT_FOR_PICTURE
+        left = self._result_at + wait - time.monotonic()
         with suppress(TimeoutError):  # nothing changed, or the app shows nothing now
             await asyncio.wait_for(self._pictured.wait(), max(0, left))
         self._result_at = None
@@ -1002,6 +1050,8 @@ class Conversation:
         ):
             raise BadEvent("metadata must be at most 16 names with text of at most 512 characters")
         self._once = replace(once, metadata=metadata) if options else None
+        self._asked = True
+        self._notice_streams()
         self._want_answer()
         await self._name([name for name in ignored if name not in OPENAIS])
 
@@ -1029,7 +1079,9 @@ class Conversation:
     async def _answer_forever(self) -> None:
         while True:
             try:
-                await asyncio.wait_for(self._changed.wait(), LOOK_AGAIN if self._watching else None)
+                await asyncio.wait_for(
+                    self._changed.wait(), LOOK_AGAIN if self._watching and self._shown else None
+                )
             except TimeoutError:  # so that a wrong choice to wait gets another chance
                 self._due = bool(self._frame or self._shown and not self._reporting(self.options))
             self._changed.clear()
@@ -1039,7 +1091,9 @@ class Conversation:
                 self._due, self._postponed, self._more, self._last_words = False, True, True, ""
             if self._due:
                 again = self._looks_again()
-                self._due = self._watching = self._more = False
+                self._due = self._watching = self._more = self._asked = False
+                if again:
+                    self._forget_pictures()
                 await self._answer(again=again)
             elif self._more and self._growing:
                 self._more = self._watching = False
@@ -1049,8 +1103,16 @@ class Conversation:
 
     def _looks_again(self) -> bool:
         """Whether the model chose to wait, and nothing was asked since."""
-        same = len(self._said) == len(self._waits_for) and all(map(is_, self._said, self._waits_for))
+        said, before = ([part.item_id for part in parts] for parts in (self._said, self._waits_for))
+        new = said[len(before) :]
+        same = said[: len(before)] == before and self._pictures.issuperset(new) and not (new and self._asked)
         return self._watching and same and not self._once
+
+    def _forget_pictures(self) -> None:
+        """While it waits, only the newest pictures count. A screen can go on changing for hours."""
+        old = [id for id in dict.fromkeys(p.item_id for p in self._said) if id in self._pictures]
+        old = old[: -self.max_frames]
+        self._said = [part for part in self._said if part.item_id not in old]
 
     def _has_typed(self) -> bool:
         """Whether something in writing is not answered yet. That doesn't wait until someone stops speaking."""
@@ -1112,7 +1174,8 @@ class Conversation:
         # Whatever else it says or does, and also if the first picture is still to come.
         reports_later = any(tool.get("once") for tool in answer.options.usable()[0])
         on_watch = reports_later and free and status != "cancelled"
-        self._watching = not actions and (on_watch or bool(self._shown and (answer.calls or silent and free)))
+        waits = answer.calls and self._may_wait(answer) or silent and free and self._shown
+        self._watching = not actions and bool(on_watch or waits)
         self._waits_for = self._said[: answer.said]
         before = self._last_item()
         if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
@@ -1125,7 +1188,9 @@ class Conversation:
             if self._frame in answer.frames:
                 self._frame = None
         elif (
-            self._watching and self._frame and self._frame not in answer.frames
+            self._watching
+            and (self._frame and self._frame not in answer.frames)
+            or (self._watching and any(p.item_id in self._pictures for p in self._said[answer.said :]))
         ):  # the screen changed while it was thinking
             self._want_answer()
         if answer.text:
@@ -1223,7 +1288,7 @@ class Conversation:
             self._ahead.look()
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
             await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
-        pause, failed, wrong_call = 0, 0, []
+        pause, told, began, wrong_call = 0, False, time.monotonic(), []
         while True:
             try:
                 prompt = self._prompt(answer) + wrong_call
@@ -1236,7 +1301,9 @@ class Conversation:
                     raise
                 log.warning("session %s: asked again: %s", self.id, e)
                 text = (
-                    f"(From the app, not from the user:)\nYour last call was not carried out: {e}. Try again."
+                    "(From the app, not from the user:)\n"
+                    f"Your last call was not carried out: {e}. "
+                    "Try again, or say that you are done if nothing is left to do."
                 )
                 wrong_call = [{"role": "user", "content": [_words(text)]}]
                 continue
@@ -1251,14 +1318,13 @@ class Conversation:
                 await self._take_back(answer)
                 log.warning("session %s: no answer yet: %s", self.id, e)
                 metrics.add("openpersist_model_away_total", model=self.model)
-                failed += 1
-                # A single failure is made good at once, and a model that sleeps is only late if it takes long.
-                if failed == (TO_WAKE if self.engine.sleeps else 2):
+                if not told and time.monotonic() - began >= TELL_AFTER:
+                    told = True
                     await self._send_error(
                         "server_error", f"{e}. The answer comes by itself once the model is ready"
                     )
             await asyncio.sleep(pause)
-            pause = min(2 * pause, 1 if self.engine.sleeps else 5) or TRY_AGAIN
+            pause = min(2 * pause, 5 if told and not self.engine.sleeps else TRY_AGAIN) or TRY_AGAIN
 
     async def _write_early(self, answer: Answer) -> None:
         """Asks once, and leaves everything that goes wrong to the next time: that has more of the speech anyway."""
@@ -1335,7 +1401,8 @@ class Conversation:
                 f"- {part['text']}" for part in self._earlier
             )
             messages.append({"role": "user", "content": [_words(text)]})
-        for message in self._history:
+        history, said = self._in_order(self._said[: answer.said])
+        for message in history:
             if message["role"] == "user":
                 message = message | {"content": self._with_words(message["content"])}
             messages.append(message)
@@ -1356,7 +1423,7 @@ class Conversation:
                 hint = [_words(REPORTS.format(others=more))]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
-            content = answer.frames + self._with_words(self._said[: answer.said]) + hint
+            content = answer.frames + self._with_words(said) + hint
             messages.append({"role": "user", "content": content})
         return messages
 
@@ -1389,7 +1456,8 @@ class Conversation:
     def _may_wait(self, answer: Answer) -> bool:
         """Whether the model can choose to do nothing yet: there is something to look at, or more to hear."""
         able = self.engine.calls_tools and answer.options.choice == "auto"
-        return able and bool(self._shown or self._turns.get(EARLY))
+        sees = self._shown or self._streams and answer.options.usable()[0]  # a chat may also show a photo
+        return able and bool(sees or self._turns.get(EARLY))
 
     def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
         """What the model may call now, and whether it must."""
@@ -1658,6 +1726,10 @@ def _checked(call: dict, tools: list[dict]) -> dict:
         arguments = json.loads(call["arguments"] or "{}")
     except ValueError as e:
         raise WrongCall(f"the model called {name} with arguments that are not JSON") from e
+    if NEXT_CALL.search(
+        call["arguments"]
+    ):  # Ministral 3 forgot to end a text, and Freefall typed all of this
+        raise WrongCall(f"the arguments of {name} hold another call, because a quotation mark is missing")
     if wrong := next(Draft202012Validator(tool["parameters"]).iter_errors(arguments), None):
         raise WrongCall(f"the model called {name} with wrong arguments: {wrong.message[:200]}")
     return {"name": name, "arguments": call["arguments"] or "{}"}  # as written, which is what the client saw

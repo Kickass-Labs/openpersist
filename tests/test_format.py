@@ -98,7 +98,7 @@ async def test_deleting_while_an_answer_is_written_keeps_what_came_after_it(stor
             await receive(socket)
             await ask(socket)
     texts = [
-        m["content"] if isinstance(m["content"], str) else m["content"][0]["text"] for m in engine.prompts[1]
+        m["content"] if isinstance(m["content"], str) else m["content"][-1]["text"] for m in engine.prompts[1]
     ]
     assert texts == ["Help.", "First.", "One.", "Later."]
 

@@ -100,6 +100,18 @@ FREEFALL = (
         r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
         'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
     ),
+    # Its `check` has a second model look at the screen. Without one (`decider` below) it says yes to every question.
+    # The model here sees the screen itself, and can wait for something on it, so it does without.
+    Change(
+        "src/freefall/live/openai.py",
+        r'"instructions": (system|"\\n"\.join\(.*\)),(?=\r?\n)',
+        '"instructions": "\\n".join(s for s in system.split("\\n") if not s.startswith("- check(")),',
+    ),
+    Change(
+        "src/freefall/live/openai.py",
+        r'for t in tools( if t\.name != "check")?(?=\r?\n)',
+        'for t in tools if t.name != "check"',
+    ),
 )
 FREEFALL_SETTINGS = (
     ("", "live_provider", "openai-realtime:<MODEL>"),
