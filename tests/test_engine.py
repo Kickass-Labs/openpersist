@@ -450,3 +450,47 @@ async def test_a_thought_that_the_server_shows_is_noticed(cut):
     assert "</think>" not in text
     assert engine.shows_thoughts
     assert engine.manner[0] is VLLM.ways[1]
+
+
+async def test_a_model_that_thinks_in_its_answer_gets_to_think_openly():
+    """LFM3 on llama.cpp. Its template closes the thought in the prompt, and the model writes one all the same."""
+
+    def lfm3(request):
+        if json.loads(request.content)["chat_template_kwargs"].get("enable_thinking"):
+            return httpx.Response(
+                200, text=lines(delta(reasoning_content="Hm."), delta("stop", content="ok"))
+            )
+        return httpx.Response(200, text=lines(delta(content="Hm."), delta("stop", content="</think>ok")))
+
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), lfm3)
+    said = [[part async for part in engine.stream([], []) if isinstance(part, str)] for _ in range(7)]
+    assert said[0] == ["Hm.", "ok"]
+    assert said[-1] == ["ok"]
+
+
+async def test_a_model_that_repeats_its_call_may_write_only_one():
+    """GLM-4.6V-Flash on llama.cpp, which lets it write nothing but calls behind a call."""
+
+    def glm(request):
+        one = json.loads(request.content).get("parallel_tool_calls") is False
+        call = [
+            {"index": i, "function": {"name": "press", "arguments": "{}"}} for i in range(1 if one else 9)
+        ]
+        return httpx.Response(200, text=lines(delta("tool_calls" if one else "length", tool_calls=call)))
+
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), glm)
+    press = {"name": "press", "description": "", "parameters": {"type": "object", "properties": {}}}
+    for _ in range(2):
+        parts = [part async for part in engine.stream([], [press])]
+        assert parts[-1] == [{"name": "press", "arguments": "{}"}]
+    assert len(parts) == 2  # the second time it wrote only one
+
+
+async def test_an_answer_that_ends_like_a_thought_is_none():
+    """GLM-4.6V-Flash closes a thought at the end of some answers, although it had none."""
+    stray = httpx.Response(200, text=lines(delta(content="Done."), delta("stop", content="</think>")))
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), lambda _: stray)
+    before = engine.manner
+    assert [part async for part in engine.stream([], [])] == ["Done."]
+    assert engine.manner == before
+    assert not engine.shows_thoughts

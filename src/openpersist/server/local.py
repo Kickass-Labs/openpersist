@@ -378,9 +378,7 @@ class ModelProcess:
                     if (await http.get("/health", timeout=5)).status_code == 200:
                         return
                 if self._process.poll() is not None:
-                    raise Problem(
-                        f"The model could not be started:\n{self._last_words()}\nMore in {self.log}"
-                    )
+                    raise Problem(f"The model could not be started:\n{self.last_words()}")
                 await asyncio.sleep(1)
                 waited += 1
                 if waited % 10 == 0 and (now := _size(self.weights) - before) > shown:
@@ -405,8 +403,15 @@ class ModelProcess:
                 self._process.kill()
                 self._process.wait()
 
-    def _last_words(self) -> str:
-        return "\n".join(self.log.read_text(encoding="utf-8", errors="replace").splitlines()[-8:])
+    async def answers(self) -> bool:
+        async with http_to(self.url) as http:
+            with suppress(httpx.HTTPError):
+                return (await http.get("/health", timeout=5)).is_success
+        return False
+
+    def last_words(self) -> str:
+        last = self.log.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
+        return "\n".join([*last, f"More in {self.log}"])
 
 
 def _weights(home: Path) -> Path:
@@ -526,7 +531,12 @@ async def running(
             if model.hears is None:  # someone's own file, which may be any model
                 [about] = await platforms.at(url)
                 engine.hears = bool(about.hears and not engine.ears)
-                await _try(engine, about)
+                try:
+                    await _try(engine, about)
+                except Problem as e:
+                    if not await process.answers():  # its own last words say more than that
+                        raise Problem(f"The model stopped while it was tried:\n{process.last_words()}") from e
+                    raise
             again = asyncio.create_task(process.keep_running())
             try:
                 yield listening

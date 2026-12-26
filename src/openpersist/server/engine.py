@@ -117,6 +117,7 @@ class Thoughts:
     def __init__(self):
         self._held, self._end, self._begun = "", "", False  # `_end` is what ends the thought that we are in
         self._thought = ""
+        self.followed = False  # whether more text came after one that was passed on
         self.leaked = (
             False  # whether one was passed on, because its start was in the prompt and only its end came
         )
@@ -159,6 +160,8 @@ class Thoughts:
     def _sorted(self, text: str) -> str:
         if self._end:
             self._thought += text
+        elif self.leaked and text.strip():
+            self.followed = True
         return "" if self._end else text
 
     def _first(self, text: str) -> str:
@@ -203,6 +206,8 @@ class ModelServer:
     ways: ClassVar[tuple[dict, ...]] = ({},)
     shows_thoughts = False  # whether its server passes them on as if they were the answer
     always_thinks = False  # whether none of them helped, so that it gets `thoughts` for it
+    leaks = False  # whether it wrote a thought into its answer when it was asked not to think
+    one_call = False  # whether it may write only one call in each answer, because it didn't stop after one
     start_with = ""  # the options that its server has to be started with, if we know them
     in_turns = False  # whether the user and the model have to take turns, which is noticed by itself
     sleeps = False  # whether its GPU stops while nobody uses it, so that it has to be woken
@@ -358,7 +363,8 @@ class ModelServer:
     def _with_tools(self, body: dict, tools: list[dict], must_call: bool) -> dict:
         """The request of an answer that may call these, or has to."""
         required = {"tool_choice": "required"} if must_call else {}
-        return body | {"tools": self._tools(tools)} | required
+        single = {"parallel_tool_calls": False} if self.one_call else {}
+        return body | {"tools": self._tools(tools)} | required | single
 
     async def read_ahead(
         self, messages: list[dict], tools: list[dict], customer: str = "", session: str = ""
@@ -466,9 +472,18 @@ class ModelServer:
             raise Unavailable("model server broke off in the middle of an answer")
         if text := thoughts.rest():
             yield text
+        # GLM-4.6V-Flash sometimes ends an answer with a closing marker, without a thought in it.
+        thoughts.leaked = thoughts.leaked and (thoughts.followed or bool(calls))
         self.shows_thoughts = thoughts.leaked
+        self.leaks = self.leaks or thoughts.leaked
         if thought or thoughts.any:
             self._it_thought(way)
+        written = [(call["name"], call["arguments"]) for call in calls.values()]
+        if too_long and len(set(written)) < len(written):
+            # Behind a call, llama.cpp lets a model only write another one or stop. GLM-4.6V-Flash wants to say
+            # something there, and so it writes the same call until it is cut off. The first one is what it meant.
+            self.one_call = True
+            calls = {0: next(iter(calls.values()))}
         if calls and all(_is_whole(call) for call in calls.values()):
             too_long = False  # some models go on, unseen, until they may write no more
         if calls and not too_long:
@@ -582,7 +597,12 @@ class LlamaCpp(ModelServer):
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
         may = self.thoughts and not self.always_thinks and not pattern
-        return {"chat_template_kwargs": {"enable_thinking": True} if may else self._ways[0], **held}
+        way = {"enable_thinking": True} if may else self._ways[0]
+        if self.always_thinks and self.leaks and not pattern:
+            # LFM3's template closes the thought in the prompt, but the model thinks all the same, and then its thought
+            # comes as the answer. Where it may think openly, llama.cpp can tell the two apart.
+            way = way | {"enable_thinking": True}
+        return {"chat_template_kwargs": way, **held}
 
     def _request(self, messages: list[dict], pattern: str | None, customer: str, session: str) -> dict:
         """Inkling 2 thinks before every answer. After a function's result it would think of the request once more, and
