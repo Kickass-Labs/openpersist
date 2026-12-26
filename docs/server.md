@@ -4,7 +4,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 
 | | `openpersist up` | `openpersist-server` |
 | --- | --- | --- |
-| For | One person, on one computer | [A model server that you already have](models.md#a-model-server-that-already-runs), such as vLLM for several sessions at once |
+| For | One person, on one computer | [A model server that you already have](models.md#a-model-server-that-already-runs), such as vLLM. For several people at once |
 | Runs the model | Yes, or uses one that is [here already](models.md#on-your-own-computer) or [elsewhere](models.md#a-model-server-that-already-runs) | No, you point it at one |
 | Settings | Options on the command line | Environment variables |
 
@@ -12,7 +12,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 
 | Option | Meaning |
 | --- | --- |
-| `--model NAME` | One of those that `openpersist models` lists, or the path of a `.gguf` file. Without it, the best one that is here |
+| `--model NAME` | [One of these](models.md#which-one-to-take), another one that `openpersist models` lists, or the path of a `.gguf` file. Without it, [the one that suits your computer](models.md#on-your-own-computer) |
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
 | `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
 | `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
@@ -33,9 +33,37 @@ Without `--folder`, everything is here:
 
 It listens only to programs on this computer.
 
+## Your GPU is on another computer
+
+At home or rented, SSH is the shortest way to it: no key, no certificate and no open port. Install openpersist there, start `openpersist up`, and keep this running where your program is:
+
+```
+ssh -N -L 8080:127.0.0.1:8080 you@gpu-computer
+```
+
+Your program then finds the server at the usual address, `ws://127.0.0.1:8080`, as if it ran on your own computer.
+
+Is only the model there, in vLLM for example? Then bring its port here and run the rest on your own computer:
+
+```
+ssh -N -L 8000:127.0.0.1:8000 you@gpu-computer
+openpersist up --at http://127.0.0.1:8000      # in a second window
+```
+
 ## `openpersist-server`
 
-[Models](models.md#a-model-server-that-already-runs) shows how to start it. These are all its settings:
+For several people at once, or for a server that others use. It runs no model itself, so [start a model server](#start-the-model-server) first. Then give it the address:
+
+```
+export ENGINE=vllm                          # or llama.cpp, ollama, lm-studio, openai
+export ENGINE_URL=https://gpu.example.com   # without /v1
+export ENGINE_KEY=its-key                   # if it asks for one
+export MODEL=gemma-4-12b                    # the name that the model server knows it by
+export HEARS=1                              # if the model takes sound
+openpersist-server
+```
+
+These are its settings:
 
 | Variable | Meaning | If left out |
 | --- | --- | --- |
@@ -43,17 +71,134 @@ It listens only to programs on this computer.
 | `ENGINE_URL` | The address of the model server, without `/v1` | needed |
 | `ENGINE_KEY` | Its key | none |
 | `ENGINE_SESSION_HEADER` | A header that keeps a session on the same one of several model servers | none |
-| `ENGINE_SLEEPS` | `1` if its GPU stops while nobody uses it. Each new connection then wakes it. In `MODELS`: `sleeps = true` | no |
+| `ENGINE_SLEEPS` | `1` if its GPU stops while nobody uses it. Each new connection then wakes it | no |
+| `ENGINE_AHEAD` | `1` [reads each picture as it arrives](#answers-that-start-sooner) | no |
 | `MODEL` | The model's name, for the model server and for apps | needed |
 | `HEARS` | `1` if the model takes sound | no |
-| `MODELS` | A file with [several models](models.md#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |
+| `MODELS` | A file with [several models](#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |
 | `MAX_SESSIONS` | Sessions at once | `4` |
 | `ORIGINS` | Web pages that may connect, with spaces between them | none |
 | `SESSIONS_FILE` | Where sessions are saved | `sessions.db` |
 | `ICE_SERVERS` | For [WebRTC](#webrtc): STUN and TURN servers, as JSON in the form that browsers take | none |
 | `SERVER_KEY` | [A key](#put-it-on-the-internet) that everyone needs, at least 16 characters. `openpersist up` takes it too | none, and everyone may connect |
 | `HOST`, `PORT` | Where it listens | `127.0.0.1`, `8080` |
-| `MAX_FRAMES`, `KEEP_FRAMES` | For [the browser agent](browser.md) only: frames in the prompt before old ones become notes, and how many stay | `6`, `2` |
+| `MAX_FRAMES`, `KEEP_FRAMES` | Pictures in one prompt before older ones are dropped, and how many then stay. No more than the model server takes, which is `--limit-mm-per-prompt` in vLLM | `6`, `2` |
+
+## Start the model server
+
+[vLLM](https://github.com/vllm-project/vllm) answers several sessions at once faster than the others. It must be started so that it can call functions and reuse what it has read. For vLLM, with Gemma 4 12B:
+
+```
+vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
+  --served-model-name=gemma-4-12b \
+  --enable-auto-tool-choice --tool-call-parser=gemma4 \
+  --chat-template=examples/tool_chat_template_gemma4.jinja \
+  --enable-prefix-caching \
+  --max-model-len=12288 \
+  --limit-mm-per-prompt='{"image":6,"audio":6}'
+```
+
+| Flag | Why |
+| --- | --- |
+| `--enable-auto-tool-choice`, `--tool-call-parser` | Without them, the model can't call your functions. The parser depends on the model, see below |
+| `--enable-prefix-caching` | Without it, the model reads the whole session again for each answer |
+| `--limit-mm-per-prompt` | vLLM may refuse prompts with several pictures or recordings without it |
+
+The last two flags depend on the model. If they are missing for one of these, `openpersist up --at` says so:
+
+| Model | Flags | Tried by us |
+| --- | --- | --- |
+| Gemma 4 | `--tool-call-parser=gemma4`, and the chat template above | yes |
+| Qwen4 | `--tool-call-parser=qwen4 --reasoning-parser=qwen4`, vLLM 0.36 or newer, `thoughts = 60` [in the list of models](#several-models-on-one-server), and `--trust-remote-code`, which runs a program of Qwen's from Hugging Face | yes |
+| Qwen3.8 | `--tool-call-parser=qwen3_coder` | yes |
+| Qwen3.5 | `--tool-call-parser=qwen3_xml` | yes |
+| Inkling 2 | `--tool-call-parser=inkling`, and no `--reasoning-parser`: openpersist itself says when it may think | yes |
+| Muse Glimmer | `--tool-call-parser=muse_glimmer --reasoning-parser=muse_glimmer`. vLLM 0.36.0 only loads the full version, 60 GB | yes |
+| Nemotron 3 and 3.5 | `--tool-call-parser=qwen3_coder --reasoning-parser=nemotron_v3`, vLLM 0.36 or newer, and `--trust-remote-code`, which runs programs of NVIDIA's from Hugging Face | yes, 3.5 Super |
+| DeepSeek V4.1 | `--tool-call-parser=deepseek_v41 --reasoning-parser=deepseek_v41` | |
+| Kimi K3 and K3.1 | `--tool-call-parser=kimi_k3 --reasoning-parser=kimi_k3` | |
+| GLM-5 | `--tool-call-parser=glm47 --reasoning-parser=glm47` | |
+| GLM-4.6V | `--tool-call-parser=glm45 --reasoning-parser=glm45` | |
+| Hy4 | `--tool-call-parser=hy_v4 --reasoning-parser=hy_v4` | |
+| MiniMax M3 | `--tool-call-parser=minimax_m3 --reasoning-parser=minimax_m3` | |
+| Ministral 3 | `--tool-call-parser=mistral` | in llama.cpp |
+| NemoChonk | `--tool-call-parser=mistral --reasoning-parser=mistral --tokenizer-mode=mistral` | |
+| Ling 3.3 | `--tool-call-parser=ling3 --reasoning-parser=ling3` | |
+| LFM3 | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3` | |
+| Qwen3-VL | `--tool-call-parser=hermes` | |
+| MiniCPM-V | `--tool-call-parser=qwen3_coder` | |
+| Step3-VL | `--tool-call-parser=hermes --reasoning-parser=deepseek_r1` | |
+
+Those that we haven't tried are from vLLM's documentation and the models' own pages. For others, look [in vLLM's list](https://docs.vllm.ai/en/latest/features/tool_calling/).
+
+The chat template is a file from vLLM's own repository. For sound, vLLM also needs `pip install av scipy soundfile soxr`.
+
+llama.cpp needs `--jinja`, the model's `mmproj` file with `--mmproj`, and room for a session with `--ctx-size 14336`.
+
+## Several models on one server
+
+List them in a file, with a table for each. Apps pick one by its name.
+
+```toml
+["gemma-4-12b"]
+engine = "vllm"
+url = "https://gpu.example.com"
+key = "GEMMA_KEY"          # the environment variable that has its key, and not the key
+hears = true
+max_sessions = 4
+
+["qwen3.5-9b"]
+engine = "llama.cpp"
+url = "http://127.0.0.1:9000"
+```
+
+```
+MODELS=models.toml openpersist-server
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `engine` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` for any other server with OpenAI's chat format, `vllm-inkling` for Inkling 2 Mini, or `sherpa-onnx` to [write speech down](#write-speech-down) |
+| `url` | The address of the model server, without `/v1`. Not for `sherpa-onnx` |
+| `key` | The name of the environment variable with its key |
+| `hears` | Whether the model takes sound |
+| `ears` | Another table in the file, whose model writes speech down for this one |
+| `max_sessions` | Sessions at once on this model |
+| `company` | Who else gets the pictures and words, if it isn't you. Apps see it under `sent_to` in `/v1/models` |
+| `session_header` | A header that keeps a session on the same one of several model servers |
+| `ahead` | `true` [reads each picture as it arrives](#answers-that-start-sooner) |
+| `sleeps` | `true` if its GPU stops while nobody uses it. Each new connection then wakes it |
+| `thoughts` | Tokens that the model may think before it answers, on top of the answer. Set it to 60 for Qwen4, which otherwise sometimes says that it did something and didn't. A model that always thinks gets room for it by itself |
+
+### Give a model ears
+
+A model that doesn't take sound can still be spoken to. Name a model that hears under `ears`. It writes down what was said, and the first model gets the words:
+
+```toml
+["qwen3.5-9b"]
+engine = "llama.cpp"
+url = "http://127.0.0.1:9000"
+ears = "gemma-4-12b"
+```
+
+### Write speech down
+
+Every model can get speech [as text, while it is spoken](models.md#write-speech-down-while-it-is-spoken). Unpack a streaming model for [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and give its folder a table of its own:
+
+```toml
+[speech]
+engine = "sherpa-onnx"
+folder = "/models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
+threads = 1                # processor threads for one piece of sound; 1 if left out
+at_once = 8                # pieces of sound at the same time; one for each processor if left out, and at most 8
+
+["gemma-4-12b"]
+engine = "llama.cpp"
+url = "http://127.0.0.1:9000"
+ears = "speech"
+```
+
+Apps can't pick `speech`. With `hears = true` as well, the model that answers gets the recording and the words.
 
 ## Addresses
 
@@ -91,7 +236,7 @@ All sessions share one UDP port, with the same number as the server's own: 8080,
 
 - **On your own computer:** nothing to set up.
 - **On a server elsewhere:** let UDP port 8080 in. With Docker, add `-p 8080:8080/udp`.
-- **Where no UDP gets in**, as at Railway or Render: name a TURN server, which passes everything on. Clients need no setting for it.
+- **Where no UDP gets in**, as at Railway or Render: run `openpersist-server` and name a TURN server, which passes everything on. Clients need no setting for it.
 
   ```
   ICE_SERVERS=[{"urls": ["turns:turn.example.com:443?transport=tcp"], "username": "...", "credential": "..."}]
@@ -100,23 +245,6 @@ All sessions share one UDP port, with the same number as the server's own: 8080,
 Unpacking the video takes about 9% of a processor core for each session, against 2% for a session with pictures.
 
 The server tells clients to come to the name that they used for it. So that name has to lead straight to the server, and a proxy in front has to keep the `Host` header, as Caddy does. Otherwise clients go on over a WebSocket.
-
-## Your GPU is on another computer
-
-SSH is the shortest way to a GPU of your own, at home or rented: no key, no certificate and no open port. Start openpersist there, and keep this running where your program is:
-
-```
-ssh -N -L 8080:127.0.0.1:8080 you@gpu-computer
-```
-
-Your program then finds the server at the usual address, `ws://127.0.0.1:8080`, as if it ran on your own computer.
-
-Is only the model there, in vLLM for example? Then bring its port here and run the rest on your own computer:
-
-```
-ssh -N -L 8000:127.0.0.1:8000 you@gpu-computer
-openpersist up --at http://127.0.0.1:8000      # in a second window
-```
 
 ## Put it on the internet
 

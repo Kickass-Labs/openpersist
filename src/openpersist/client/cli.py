@@ -8,6 +8,7 @@ from websockets.exceptions import InvalidStatus, WebSocketException
 try:
     from openpersist.client import live
     from openpersist.client.browser import Browser
+    from openpersist.client.session import HERE
 except ModuleNotFoundError:
     sys.exit(
         'This command needs a browser: pip install "openpersist[browser]" && playwright install chromium'
@@ -24,7 +25,7 @@ async def start(a) -> None:
         session = await live.run(
             browser,
             a.goal,
-            a.server,
+            a.server.rstrip("/"),
             a.model,
             ask,
             lambda text: print(text, flush=True),
@@ -38,12 +39,12 @@ def main() -> None:
     p = argparse.ArgumentParser(
         prog="openpersist",
         description="Give a live model a goal and a browser window.",
-        epilog="A server that needs a key reads it from the OPENPERSIST_KEY environment variable.",
+        epilog="The environment variables OPENPERSIST_SERVER and OPENPERSIST_KEY name the server and the key.",
     )
     p.add_argument("url", help="the page to open")
     p.add_argument("goal", nargs="?", help="what the model should do there; can be left out with --session")
-    p.add_argument("--server", default="ws://127.0.0.1:8080")
-    p.add_argument("--model", default="qwen3.5-9b")
+    p.add_argument("--server", default=os.environ.get("OPENPERSIST_SERVER") or HERE)
+    p.add_argument("--model", default="", help="the server's first one, if you leave it out")
     p.add_argument("--record", metavar="FOLDER", help="save a video of the browser window there")
     p.add_argument("--session", default="", metavar="ID", help="pick up an earlier session where it stopped")
     a = p.parse_args()

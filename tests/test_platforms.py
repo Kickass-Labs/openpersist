@@ -297,6 +297,43 @@ async def test_vllm_without_its_tool_flags_says_which(servers):
         await local.borrow("tiny", "", Computer("Linux", False))
 
 
+async def test_vllm_is_told_which_flags_a_known_model_needs(servers):
+    [tiny] = VLLM["/v1/models"]["data"]
+    muse = {"/v1/models": {"data": [tiny | {"root": "meta-models/Muse-Glimmer-1.5-30B-NVFP4"}]}}
+    refused = httpx.Response(400, text='"auto" tool choice requires --enable-auto-tool-choice')
+    servers[0]["http://127.0.0.1:8000"] = VLLM | muse | {"/v1/chat/completions": lambda _: refused}
+    with pytest.raises(Problem, match="--tool-call-parser=muse_glimmer --reasoning-parser=muse_glimmer"):
+        await local.borrow("tiny", "", Computer("Linux", False))
+
+
+async def test_a_model_that_always_thinks_is_tried_until_it_has_room_for_it(servers, capsys):
+    call = {"index": 0, "id": "a", "function": {"name": "report_colors", "arguments": json.dumps(RIGHT)}}
+
+    def chat(body):
+        if not body.get("stream"):
+            return httpx.Response(400, json={"error": {"message": "At most 0 audio(s) may be provided"}})
+        if body["max_tokens"] < 1_000:  # it is cut off while it thinks
+            cut = {"choices": [{"delta": {"reasoning": "Hm"}, "finish_reason": "length"}]}
+            return httpx.Response(200, text=f"data: {json.dumps(cut)}\n\ndata: [DONE]\n\n")
+        return events({"reasoning": "Hm."}, {"tool_calls": [call]})
+
+    servers[0]["http://127.0.0.1:8000"] = VLLM | {"/v1/chat/completions": chat}
+    engine = await local.borrow("tiny", "", Computer("Linux", False))
+    assert engine.always_thinks
+    assert "always thinks first" in capsys.readouterr().out
+
+
+async def test_a_server_that_shows_thoughts_is_not_used(servers):
+    def chat(body):
+        if not body.get("stream"):
+            return httpx.Response(400, json={"error": {"message": "At most 0 audio(s) may be provided"}})
+        return events({"content": "The left is yellow.</think>"}, {"content": "Done."})
+
+    servers[0]["http://127.0.0.1:8000"] = VLLM | {"/v1/chat/completions": chat}
+    with pytest.raises(Problem, match="--reasoning-parser"):
+        await local.borrow("tiny", "", Computer("Linux", False))
+
+
 @pytest.mark.parametrize(("loaded", "room"), [([], 14_336), ([{"config": {"context_length": 4096}}], 4096)])
 async def test_lm_studio_makes_enough_room_but_leaves_a_loaded_model_alone(servers, loaded, room):
     [gemma, _] = LM_STUDIO["/api/v1/models"]["models"]

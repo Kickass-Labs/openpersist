@@ -2,14 +2,24 @@
 
 A ready-made app on top of openpersist: you give the model a page and a goal, and it controls one browser window until it is done. It has its own kind of session (`&app=browser`), which holds the model to a few actions, stops it from pressing one spot again and again, and turns old screens into notes.
 
-With the server running:
+Start a server with the model that it was made for:
 
 ```
+openpersist up --model qwen3.5-9b
+```
+
+Then, in a second window:
+
+```
+git clone https://github.com/Kickass-Labs/openpersist
+cd openpersist
 pip install -e '.[browser]'
 playwright install chromium
-python -m http.server 8000 --bind 127.0.0.1 --directory examples      # in a second terminal
+python -m http.server 8000 --bind 127.0.0.1 --directory examples      # leave it running, and go on in a third window
 openpersist http://127.0.0.1:8000/demo.html "Export the report, then download it once it is ready."
 ```
+
+It takes the server's first model. For another one, add `--model NAME`. For a server somewhere else, set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY`.
 
 Add `--record videos` to save a video of the window. It shows everything on the page, so treat it like a screenshot of your screen.
 
@@ -45,6 +55,6 @@ One WebSocket at `/v1/realtime?model=qwen3.5-9b&app=browser`, with JSON events. 
 | `response.done` | The model looked and chose to wait |
 | `error` | Something was wrong with an event, or the model server failed. The session stays open |
 
-The server closes with code 4001 when the session was opened on another connection, 4003 when the key was revoked or its hours ran out, and 4004 when the model had nothing to do for some minutes, if the service has such a limit. The session is saved, so you can open it again when you need it. After any other break, connect again with the session's id.
+The server closes with code 4001 when the session was opened on another connection, and the session is saved. After any other break, connect again with the session's id.
 
 `input_image_buffer.append` is our own addition. It works like OpenAI's `input_audio_buffer.append`.

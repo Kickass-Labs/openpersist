@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 log = logging.getLogger(__name__)
 
 PLAIN = {str: "string", int: "integer", float: "number", bool: "boolean", dict: "object", list: "array"}
+MOST_TEXT = 20_000  # characters of a result that a server takes
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,12 @@ class Tool:
             return f"failed: {type(e).__name__}: {str(e)[:500]}"
         if result is None:
             return "ok"
-        return result if isinstance(result, str) else json.dumps(result, default=str)
+        text = result if isinstance(result, str) else json.dumps(result, default=str)
+        if len(text) > MOST_TEXT:
+            log.warning("%s returned %d characters; the model only gets the beginning", self.name, len(text))
+            note = f"\n[cut off here: this is the beginning of {len(text)} characters]"
+            text = text[: MOST_TEXT - len(note)] + note
+        return text
 
 
 async def run(function: Callable, **values):

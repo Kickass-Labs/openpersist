@@ -46,7 +46,7 @@ It looks into Ollama, LM Studio, vLLM and llama.cpp, and says which of their mod
 ```text
 You can use:
   gemma4:e4b   Ollama            sees, hears, calls functions
-  gemma-4-12b  8 GB to download  sees, hears, calls functions, suits this computer best
+  gemma-4-12b  8 GB to download  sees, hears, calls functions
 
 You can't use:
   llama3.2:latest  Ollama  can't take pictures
@@ -58,7 +58,7 @@ Then start one:
 openpersist up --model gemma4:e4b
 ```
 
-Without `--model`, `openpersist up` takes the best one that is here already. If there is none, it downloads the one that suits your computer, once, 4 to 8 GB, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp).
+Without `--model`, `openpersist up` takes the one from the table that suits your computer, if you downloaded it before. If not, it takes the best one that Ollama, LM Studio or llama.cpp has here. If there is none, it downloads its own, once, 4 to 8 GB, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp). A model in vLLM is only taken if you name it.
 
 Before a model from another program is used, `up` tries it: the model gets two pictures and has to call a function with what it sees. If that goes wrong, you are told what happened, instead of finding out in your app.
 
@@ -66,7 +66,7 @@ Before a model from another program is used, `up` tries it: the model gets two p
 | --- | --- |
 | Ollama | Nothing to set up. openpersist asks it for enough room for a session, which Ollama itself doesn't give on most cards |
 | LM Studio | Turn on its server, in the app or with `lms server start`. It takes no sound, so speech reaches it [as text](#write-speech-down-while-it-is-spoken) if people speak |
-| vLLM, llama.cpp | They have to be [started with the right options](#a-model-server-that-already-runs) |
+| vLLM, llama.cpp | They have to be [started with the right options](server.md#start-the-model-server) |
 
 Models that run in Ollama's cloud are left out, because your pictures would leave your computer.
 
@@ -82,7 +82,7 @@ Apps then name it `my-model-Q4_K_M`. It is tried first, like a model from anothe
 
 ## A model server that already runs
 
-Is your model on another computer, a rented GPU or at a company? Then only the session server runs here, and needs no GPU. Give it the address:
+Does your model already run in vLLM or another model server, on a rented GPU or at a company? Then only openpersist runs here, and needs no GPU. Give it the address:
 
 ```
 openpersist up --at https://gpu.example.com
@@ -92,92 +92,27 @@ It finds out what runs there, the model's name and whether it hears, and tries i
 
 Pictures, sound and words travel to that server, so use one you trust, and `https` unless it is on your own network. A key is only sent over `https`.
 
-For many users at once, run `openpersist-server`, which takes [everything from settings](server.md#openpersist-server) and starts without trying the model:
+For many users at once, [run `openpersist-server`](server.md#openpersist-server).
 
-```
-export ENGINE=vllm                          # or llama.cpp, ollama, lm-studio, openai
-export ENGINE_URL=https://gpu.example.com   # without /v1
-export ENGINE_KEY=its-key                   # if it asks for one
-export MODEL=gemma-4-12b                    # the name that the model server knows it by
-export HEARS=1                              # if the model takes sound
-openpersist-server
-```
+## Models that think first
 
-[vLLM](https://github.com/vllm-project/vllm) answers several sessions at once faster than the others. The model server must be started so that it can call functions and reuse what it has read. For vLLM, with Gemma 4 12B:
+A thought costs seconds in a live session, so openpersist asks every model to answer without one. Models differ in how they want to be asked. If one thinks anyway, or its server refuses the question, openpersist asks in the next way and stays with the one that works. You don't have to set anything.
 
-```
-vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
-  --served-model-name=gemma-4-12b \
-  --enable-auto-tool-choice --tool-call-parser=gemma4 \
-  --chat-template=examples/tool_chat_template_gemma4.jinja \
-  --enable-prefix-caching \
-  --max-model-len=12288 \
-  --limit-mm-per-prompt='{"image":6,"audio":6}'
-```
-
-| Flag | Why |
+| Model | |
 | --- | --- |
-| `--enable-auto-tool-choice`, `--tool-call-parser` | Without them, the model can't call your functions. The parser depends on the model, see below |
-| `--enable-prefix-caching` | Without it, the model reads the whole session again for each answer |
-| `--limit-mm-per-prompt` | vLLM may refuse prompts with several pictures or recordings without it |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling, LFM3 | Don't think when asked not to |
+| MiniMax M3, Hy4 | The same, with a word of their own |
+| Mistral's | Only think when asked to |
+| Muse Glimmer, GLM-5.3-Flash, Kimi K3.1 Pro, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
+| Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way |
 
-| Model | `--tool-call-parser` | What else |
-| --- | --- | --- |
-| Gemma 4 | `gemma4` | the chat template above |
-| Qwen3.5 | `qwen3_xml` | |
-| Qwen3.8 | `qwen3_coder` | |
-| Qwen4 | `qwen4` | vLLM 0.36 or newer, `--reasoning-parser=qwen4` with `thoughts = 60` [in the list of models](#several-models-on-one-server), and `--trust-remote-code`, which runs a program of Qwen's from Hugging Face |
-| Inkling 2 | `inkling` | no `--reasoning-parser`: openpersist itself says when it may think |
+This is mostly from the models' chat templates, which we ran with a session's messages in December 2026. On vLLM, a model that thinks needs [its `--reasoning-parser`](server.md#start-the-model-server). Otherwise its thoughts arrive as if they were the answer, and `openpersist up --at` refuses it.
 
-The chat template is a file from vLLM's own repository. For sound, vLLM also needs `pip install av scipy soundfile soxr`.
+## Models that don't work
 
-llama.cpp needs `--jinja`, the model's `mmproj` file with `--mmproj`, and room for a session with `--ctx-size 14336`.
+Qwen2.5-VL, InternVL3.5 and SmolVLM2 come with a chat template that leaves out functions without a word, so they can't call any. `openpersist up` notices this when it tries them.
 
-## Several models on one server
-
-List them in a file, with a table for each. Apps pick one by its name.
-
-```toml
-["gemma-4-12b"]
-engine = "vllm"
-url = "https://gpu.example.com"
-key = "GEMMA_KEY"          # the environment variable that has its key, and not the key
-hears = true
-max_sessions = 4
-
-["qwen3.5-9b"]
-engine = "llama.cpp"
-url = "http://127.0.0.1:9000"
-```
-
-```
-MODELS=models.toml openpersist-server
-```
-
-| Setting | Meaning |
-| --- | --- |
-| `engine` | `vllm`, `llama.cpp`, `ollama`, `lm-studio`, `openai` for any other server with OpenAI's chat format, `vllm-inkling` for Inkling 2 Mini, or `sherpa-onnx` to [write speech down](#write-speech-down-while-it-is-spoken) |
-| `url` | The address of the model server, without `/v1`. Not for `sherpa-onnx` |
-| `key` | The name of the environment variable with its key |
-| `hears` | Whether the model takes sound |
-| `ears` | Another table in the file, whose model writes speech down for this one |
-| `max_sessions` | Sessions at once on this model |
-| `company` | Who else gets the pictures and words, if it isn't you. Apps see it under `sent_to` in `/v1/models` |
-| `session_header` | A header that keeps a session on the same one of several model servers |
-| `thoughts` | Tokens that the model may think before it answers, on top of the answer. Set it to 60 for Qwen4, which otherwise sometimes says that it did something and didn't, and to a few hundred for a model that always thinks |
-
-### Give a model ears
-
-A model that doesn't take sound can still be spoken to. Name a model that hears under `ears`. It writes down what was said, and the first model gets the words:
-
-```toml
-["qwen3.5-9b"]
-engine = "llama.cpp"
-url = "http://127.0.0.1:9000"
-ears = "gemma-4-12b"
-```
-
-### Write speech down while it is spoken
+## Write speech down while it is spoken
 
 Every model gets speech as text. A small speech model writes it down while someone is still speaking, inside the server, on the processor and not on the graphics card. The model that answers gets pictures and text, whichever one it is.
 
@@ -189,42 +124,14 @@ Every model gets speech as text. A small speech model writes it down while someo
 | `openpersist up --ears fastconformer` | A lighter one for slow computers, 100 MB. English only, without capitals and punctuation |
 | `openpersist up --ears none` | The model hears by itself, if it can |
 
-On a server, unpack a streaming model for [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and give its folder a table of its own:
-
-```toml
-[speech]
-engine = "sherpa-onnx"
-folder = "/models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11"
-threads = 1                # processor threads for one piece of sound; 1 if left out
-at_once = 8                # pieces of sound at the same time; one for each processor if left out, and at most 8
-
-["gemma-4-12b"]
-engine = "llama.cpp"
-url = "http://127.0.0.1:9000"
-ears = "speech"
-```
-
-Apps can't pick `speech`. With `hears = true` as well, the model that answers gets the recording and the words.
-
-These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA. Gemma is there to compare:
-
-| Model | Languages | Wrong words | The last words come after | Processor time for a second of speech | Wrong words after 2 s of a sentence |
-| --- | --- | --- | --- | --- | --- |
-| Nemotron 3.5 ASR, 560 ms (`openpersist up`) | 28 | 3.8% | at once | 0.19 s | 8.0% |
-| Nemotron Speech Streaming, 560 ms | English | 2.7% | at once | 0.20 s | 4.3% |
-| FastConformer, 80 ms (`--ears fastconformer`) | English | 3.4% | 0.02 s | 0.15 s | 8.5% |
-| Gemma 4 12B, on an RTX 4080 | many | 4.4% | 0.30 s | none | 21.5% |
-
-With eight people speaking at once, half of them had their words at once and all within 0.19 s. The model takes 0.8 GB of memory.
-
-Medians of 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
+On a server of your own, [give it one in its settings](server.md#write-speech-down). [How well each one writes](evals.md#how-well-speech-is-written-down) is measured.
 
 Check the licences before you sell something with them. Both Nemotrons allow it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
 
 ## What makes a model work well
 
 - **It takes pictures and calls functions.** Without the first it can't watch, without the second it can't act.
-- **It answers without thinking first.** The server turns thinking off, because a long thought costs seconds in a live session.
+- **It answers without thinking first.** [Some can't](#models-that-think-first).
 - **It starts to answer soon.** That matters more here than how fast it writes, because most answers are short.
 - **It is good enough at your job.** Small models miss small buttons and lose track of long lists. Try yours before you count on it.
 

@@ -1,6 +1,6 @@
 # Checks with a real model
 
-These need the running server and the `dev` packages: `pip install -e '.[dev]'`.
+These need a copy of the repository, a running server and the `dev` packages: `pip install -e '.[dev]'`.
 
 ## Check recovery and load
 
@@ -107,11 +107,26 @@ With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from
 | Nemotron 3.5 ASR writes it down, Gemma gets words only (`openpersist up`) | 24 of 24 | 1.12 s | 22 of 24 | 2.3 s before the end |
 | FastConformer writes it down, Gemma gets words only | 24 of 24 | 1.04 s | 20 of 24 | 2.3 s before the end |
 
-`evals/writing.py` checks only the writing down, on recordings of people reading aloud from [LibriSpeech](https://www.openslr.org/12): how many words are wrong, and how soon they are there. `python evals/writing.py --help` says how.
+`evals/writing.py` checks only the writing down, on recordings of people reading aloud from [LibriSpeech](https://www.openslr.org/12): how many words are wrong, and how soon they are there. It needs `pip install soundfile`, and `python evals/writing.py --help` says how.
+
+## How well speech is written down
+
+These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA. Gemma is there to compare:
+
+| Model | Languages | Wrong words | The last words come after | Processor time for a second of speech | Wrong words after 2 s of a sentence |
+| --- | --- | --- | --- | --- | --- |
+| Nemotron 3.5 ASR, 560 ms (`openpersist up`) | 28 | 3.8% | at once | 0.19 s | 8.0% |
+| Nemotron Speech Streaming, 560 ms | English | 2.7% | at once | 0.20 s | 4.3% |
+| FastConformer, 80 ms (`--ears fastconformer`) | English | 3.4% | 0.02 s | 0.15 s | 8.5% |
+| Gemma 4 12B, on an RTX 4080 | many | 4.4% | 0.30 s | none | 21.5% |
+
+With eight people speaking at once, half of them had their words at once and all within 0.19 s. The model takes 0.8 GB of memory.
+
+Medians of 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
 
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the live clients of 11 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+This needs no model and no GPU. It runs the live clients of 13 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
 
 ## Check it on a camera
 

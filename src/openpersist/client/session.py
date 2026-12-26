@@ -192,7 +192,7 @@ class LiveSession:
 
     async def _say(self, item: dict) -> None:
         self._unsaved[item["id"]] = item  # sent again after a lost connection, until the server confirms it
-        await self._send("conversation.item.create", item=item)
+        await self._send("conversation.item.create", item=item, event_id=item["id"])
 
     async def answer(self) -> None:
         """Asks for an answer now. After `say` and after speech, one comes by itself."""
@@ -368,7 +368,7 @@ class LiveSession:
         if self._seen and not self._picture:
             await _send_on(socket, "input_image_buffer.append", image=self._seen)
         for item in list(self._unsaved.values()):
-            await _send_on(socket, "conversation.item.create", item=item)
+            await _send_on(socket, "conversation.item.create", item=item, event_id=item["id"])
         never_seen = [call for call in calls if call["call_id"] not in self._results]
         for call in calls:
             id = call["call_id"]
@@ -411,9 +411,18 @@ class LiveSession:
                 self._answered(event["response"])
             case "error":
                 log.warning("the server says: %s", event["error"]["message"])
+                self._refused(event["error"])
         if self._events.qsize() >= MOST_EVENTS:
             self._events.get_nowait()
         self._events.put_nowait(event)
+
+    def _refused(self, error: dict) -> None:
+        """Something that was said, such as a text that is too long. No answer to it will come."""
+        id = error.get("event_id")
+        self._unsaved.pop(id, None)
+        for ask in self._asks:
+            if ask.item_id == id and not ask.answer.done():
+                ask.answer.set_exception(SessionError(error["message"]))
 
     def _answered(self, response: dict) -> None:
         if calls := [item for item in response["output"] if item["type"] == "function_call"]:

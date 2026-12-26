@@ -73,7 +73,7 @@ The server needs [one more package and a way in for UDP](server.md#webrtc). Open
 
 ## Keys
 
-Anyone can read what a page holds, so it must not hold your lasting key. Your backend asks for a short-lived one each time the page connects:
+Anyone can read what a page holds, so it must not hold [the key of your server](server.md#put-it-on-the-internet). Your backend asks for a short-lived one each time the page connects:
 
 ```
 curl -X POST "https://live.example.com/v1/realtime/client_secrets?seconds=60" -H "Authorization: Bearer $OPENPERSIST_KEY"
@@ -100,13 +100,12 @@ def live_key() -> str:
 ```
 
 - It lasts 60 seconds unless you say otherwise, from 10 to 3600. A session that is already open goes on after that.
-- It can only open sessions, and those count as yours. So check who is asking before you hand one out.
-- It opens any of your sessions whose id the page knows, so don't show one user the session id of another.
-- Revoking the lasting key also ends the sessions opened with keys made from it.
+- It can only open sessions. Check who is asking before you hand one out.
+- It opens any session on the server whose id the page knows, so don't show one user the session id of another.
 
 `key` is a function because every new connection needs a fresh one. OpenAI's names are used here too, but a request takes its settings from the address and not from a body.
 
-A server without keys, such as the one on your own computer, refuses all web pages except those named in `ORIGINS`. Otherwise any site you visit could use it.
+A server without keys, such as the one on your own computer, refuses all web pages except those you name with `openpersist up --origin`, or in `ORIGINS` for `openpersist-server`. Otherwise any site you visit could use it.
 
 ## Try it
 

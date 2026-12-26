@@ -14,7 +14,7 @@ So we are building OpenPersist, and this is what we stand by:
 
 - **The engine and the protocol are open source.** Use them, change them, build a business on them.
 - **You choose the model.** Switch to another one and your agent’s code stays the same.
-- **You choose where it runs.** That can be your laptop, your own servers, or ours.
+- **You choose where it runs.** That can be your laptop or your own servers.
 - **We use a format developers already know.** OpenPersist speaks OpenAI’s Realtime protocol, so existing apps can connect.
 - **Reliability comes first.** People will leave these agents running and depend on them.
 - **Your agent is yours.** We build the pipes. What runs through them is up to you.

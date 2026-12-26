@@ -36,6 +36,9 @@ CONTEXT = (
     14_336  # tokens; room for the prompt that the service builds with 6 frames, and for writing down speech
 )
 MAX_REPLY = 512  # tokens in one answer with text and tool calls
+A_THOUGHT = 1_000  # tokens that a model may think which can't be kept from it
+# How a chat template, or a server in front of one, says that it doesn't know a way to ask for less thinking.
+NOT_THAT_WAY = r"reasoning.?effort|enable_thinking|thinking_mode|not support think|think value"
 # Google's own words for Gemma 4, and before the recording, not after it. Gemma 4 12B wrote down 22 of 23 recordings
 # right this way. With other words after the recording, it often answered that it can't hear.
 WRITE_DOWN = """Transcribe the following speech segment in its original language. Follow these specific instructions for formatting the answer:
@@ -89,43 +92,74 @@ class Starting(Unavailable):
     """The model server says that the model isn't there yet."""
 
 
-class InTurns(Unavailable):
+class AskAgain(Unavailable):
+    """The model did not take what it was sent, and from now on it is asked in another way."""
+
+
+class InTurns(AskAgain):
     """The model takes only a conversation in turns, and from now on it is given one."""
 
 
 class Thoughts:
     """Takes the model's thoughts out of its text while that is still being written.
 
-    Gemma 4 opens an empty thought before it answers. Its chat template writes that for it at the start of a turn,
-    but not right after a tool's result, so there the model writes it itself, in the middle of its answer.
+    Most servers do that themselves, but vLLM only if it was told how the model marks them. And Gemma 4 opens an empty
+    thought before it answers. Its chat template writes that for it at the start of a turn, but not right after a
+    tool's result, so there the model writes it itself, in the middle of its answer.
     """
 
-    START, END = "<|channel>", "<channel|>"
+    MARKERS: ClassVar[dict[str, str]] = {
+        "<|channel>": "<channel|>",
+        "<think>": "</think>",
+        "[THINK]": "[/THINK]",
+    }
 
     def __init__(self):
-        self._held, self._thinking, self._begun = "", False, False
+        self._held, self._end, self._begun = "", "", False  # `_end` is what ends the thought that we are in
+        self._thought = ""
+        self.leaked = (
+            False  # whether one was passed on, because its start was in the prompt and only its end came
+        )
+
+    @property
+    def any(self) -> bool:
+        """Whether the model really thought. Gemma's empty thought has only a title."""
+        return self.leaked or bool(self._thought.strip().removeprefix("thought").strip())
 
     def without(self, text: str) -> str:
         """What of the text so far can be passed on. The start of a marker is held back until it is clear."""
         self._held += text
         kept = ""
         while True:
-            marker = self.END if self._thinking else self.START
-            before, found, rest = self._held.partition(marker)
+            markers = [self._end] if self._end else [*self.MARKERS, *self.MARKERS.values()]
+            found = [marker for marker in markers if marker in self._held]
             if not found:
                 break
-            kept += "" if self._thinking else before
-            self._held, self._thinking = rest, not self._thinking
-        start = next((n for n in range(len(marker) - 1, 0, -1) if self._held.endswith(marker[:n])), 0)
+            marker = min(found, key=self._held.index)
+            before, _, self._held = self._held.partition(marker)
+            kept += self._sorted(before)
+            self.leaked = self.leaked or bool(
+                not self._end and marker not in self.MARKERS and (self._begun or kept.strip())
+            )
+            self._end = "" if self._end else self.MARKERS.get(marker, "")
+        start = max(
+            (n for marker in markers for n in range(1, len(marker)) if self._held.endswith(marker[:n])),
+            default=0,
+        )
         end = len(self._held) - start
-        kept += "" if self._thinking else self._held[:end]
+        kept += self._sorted(self._held[:end])
         self._held = self._held[end:]
         return self._first(kept)
 
     def rest(self) -> str:
         """What was held back, once no more text comes."""
         held, self._held = self._held, ""
-        return "" if self._thinking else self._first(held)
+        return self._first(self._sorted(held))
+
+    def _sorted(self, text: str) -> str:
+        if self._end:
+            self._thought += text
+        return "" if self._end else text
 
     def _first(self, text: str) -> str:
         """An answer doesn't begin with the empty line after a thought."""
@@ -165,6 +199,11 @@ class ModelServer:
     keeps_prompts = False  # whether it can do that, and it costs nobody money
     fewest = 1  # tokens that an answer must at least be allowed to have
     thoughts = 0  # tokens that it may think, on top of an answer; some models can't be kept from it
+    # How to ask for as little thinking as possible, tried in this order until the model answers without a thought.
+    ways: ClassVar[tuple[dict, ...]] = ({},)
+    shows_thoughts = False  # whether its server passes them on as if they were the answer
+    always_thinks = False  # whether none of them helped, so that it gets `thoughts` for it
+    start_with = ""  # the options that its server has to be started with, if we know them
     in_turns = False  # whether the user and the model have to take turns, which is noticed by itself
     sleeps = False  # whether its GPU stops while nobody uses it, so that it has to be woken
     _waking: asyncio.Task | None = None
@@ -183,6 +222,36 @@ class ModelServer:
         """`session_header` names a header that keeps a session on one of several model servers, near its cache."""
         self.model, self._session_header = model, session_header
         self._http = http_to(url, key, timeout=timeout, limits=LIMITS)
+        self._ways, self._taken = (
+            [*self.ways],
+            None,
+        )  # those that are left, and the last one that was not refused
+
+    @property
+    def manner(self) -> tuple:
+        """How the model is asked. This changes while we find out what it needs."""
+        return self._ways[0], self.thoughts, self.in_turns
+
+    def _it_thought(self, way: dict) -> None:
+        """Asks in the next way from now on, after the model thought although it was asked like this not to."""
+        if self.thoughts or way is not self._ways[0]:  # it may, or another session noticed it first
+            return
+        if len(self._ways) > 1:
+            self._taken = self._ways.pop(0)
+        else:
+            self.always_thinks, self.thoughts = True, A_THOUGHT
+            log.info("%s: always thinks before it answers", self.model)
+
+    def _refused(self, way: dict) -> bool:
+        """Takes the next way, after the server did not know this one. Returns whether there is another."""
+        if way is not self._ways[0]:
+            return True
+        if not way:
+            return False
+        self._ways.pop(0)
+        if not self._ways:
+            self._ways = [self._taken or {}]
+        return True
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         """How this server is told to keep to a pattern, to keep customers apart and not to think first."""
@@ -248,6 +317,7 @@ class ModelServer:
     ) -> Reply:
         started = time.monotonic()
         named = self.early.named(messages, session) if self.early else messages
+        way = self._ways[0]
         body = self._request(named, pattern, customer, session) | {"max_tokens": max_tokens + self.thoughts}
         try:
             r = await self._http.post(self.path, json=self.written(body), headers=self._headers(session))
@@ -257,13 +327,20 @@ class ModelServer:
             self.early.forget(session)
             return await self.complete(messages, max_tokens, pattern, customer, session)
         if r.is_error:
-            raise self.refusal(r.status_code, r.text)
+            raise self.refusal(r.status_code, r.text, way)
         total = time.monotonic() - started
         if (working := _worked(r)) is not None:
             kind = "note" if pattern == actions.NOTE else "decision"
             log.info("%s: %.3f s, of it %.3f s in the model server", kind, total, working)
         answer = self.read(r.json())
-        reply = Reply(answer["choices"][0]["message"]["content"] or "")
+        message = answer["choices"][0]["message"]
+        text = message["content"] or ""
+        if not pattern:
+            thoughts = Thoughts()
+            text = thoughts.without(text) + thoughts.rest()
+            if thoughts.any or _thought(message):
+                self._it_thought(way)
+        reply = Reply(text)
         reply.used = _usage(answer.get("usage"))
         return reply
 
@@ -288,6 +365,7 @@ class ModelServer:
     ) -> None:
         """Has the server read the start of a prompt, which it then still knows when the whole of it comes."""
         named = self.early.named(messages, session) if self.early else messages
+        way = self._ways[0]
         body = self._request(named, None, customer, session) | {"max_tokens": self.fewest}
         if tools:
             body["tools"] = self._tools(tools)
@@ -300,7 +378,7 @@ class ModelServer:
         if r.status_code == 409 and self.early:
             self.early.forget(session)
         if r.is_error:
-            raise self.refusal(r.status_code, r.text)
+            raise self.refusal(r.status_code, r.text, way)
 
     async def stream(
         self,
@@ -320,6 +398,7 @@ class ModelServer:
         started = time.monotonic()
         if self.early:
             messages = self.early.named(messages, session)
+        way = self._ways[0]
         body = self._request(messages, None, customer, session) | {
             "max_tokens": (max_tokens or MAX_REPLY) + self.thoughts,
             "stream": True,
@@ -329,7 +408,7 @@ class ModelServer:
             body = self._with_tools(body, tools, must_call)
         calls: dict[int, dict] = {}
         thoughts = Thoughts()
-        used, too_long, complete = None, False, False
+        used, too_long, complete, thought = None, False, False, False
         try:
             async with self._http.stream(
                 "POST",
@@ -343,7 +422,7 @@ class ModelServer:
                     raise Unavailable("the model server no longer has the pictures")
                 if r.is_error:
                     text = (await r.aread()).decode(errors="replace")
-                    raise self.refusal(r.status_code, text)
+                    raise self.refusal(r.status_code, text, way)
                 # The rest of the first number is the way there and back, mostly for sending the pictures.
                 accepted, working = time.monotonic() - started, _worked(r)
                 async for data in _events(r, self.silence, self.marks_data):
@@ -360,13 +439,14 @@ class ModelServer:
                         accepted = None
                     if error := event.get("error"):
                         code = error.get("code") if isinstance(error, dict) else None
-                        raise self.refusal(code if isinstance(code, int) else 0, str(error))
+                        raise self.refusal(code if isinstance(code, int) else 0, str(error), way)
                     if event.get("usage"):
                         used = _usage(event["usage"])
                     for choice in event.get("choices") or ():
                         if reason := choice.get("finish_reason"):
                             complete, too_long = True, reason == "length"
                         delta = choice.get("delta") or {}
+                        thought = thought or _thought(delta)
                         if text := thoughts.without(delta.get("content") or ""):
                             yield text
                         for part in delta.get("tool_calls") or ():
@@ -386,6 +466,9 @@ class ModelServer:
             raise Unavailable("model server broke off in the middle of an answer")
         if text := thoughts.rest():
             yield text
+        self.shows_thoughts = thoughts.leaked
+        if thought or thoughts.any:
+            self._it_thought(way)
         if calls and all(_is_whole(call) for call in calls.values()):
             too_long = False  # some models go on, unseen, until they may write no more
         if calls and not too_long:
@@ -395,7 +478,7 @@ class ModelServer:
         if too_long:
             raise TooLong("the answer was too long")
 
-    def refusal(self, status: int, text: str) -> EngineError:
+    def refusal(self, status: int, text: str, way: dict | None = None) -> EngineError:
         """What a developer can put right is passed on. The rest may be about our own account, so it is only logged."""
         if status in (0, 400, 413, 422) and re.search(TOO_MUCH, text):
             return TooMuch("the session is too long for the model")
@@ -404,6 +487,8 @@ class ModelServer:
                 return EngineError(f"the model does not take this conversation: {text[:300]}")
             self.in_turns = True
             return InTurns("the model wants a conversation in turns")
+        if way is not None and re.search(NOT_THAT_WAY, text, re.IGNORECASE) and self._refused(way):
+            return AskAgain("the model wants to be asked in another way not to think")
         kind = Unavailable if status in (408, 429) or status >= 500 else EngineError
         if status in (400, 413, 422):
             return kind(f"model server answered {status}: {text[:300]}")
@@ -418,6 +503,11 @@ class ModelServer:
         if self._waking:
             self._waking.cancel()
         await self._http.aclose()
+
+
+def _thought(message: dict) -> bool:
+    """Whether a server says that the model thought, under one of the two names for that."""
+    return bool((message.get("reasoning") or message.get("reasoning_content") or "").strip())
 
 
 def _in_turns(messages: list[dict]) -> list[dict]:
@@ -449,15 +539,29 @@ def _joined(one: dict, other: dict) -> dict:
     return {"role": one["role"], "content": content} | ({"tool_calls": calls} if calls else {})
 
 
+# What the chat templates of open models read, as of 2026-12-25. Most know the first one: Qwen, Gemma 4, Nemotron 3,
+# GLM-4.6V, Ling, LFM3, DeepSeek V4.1. The second is MiniMax M3's and Kimi's, "none" is Mistral's, "no_think" Hy4's.
+# Muse Glimmer and GLM-5.3-Flash only know less thinking, but not none. Each template leaves out what it doesn't know, or
+# says that it doesn't know a value.
+OFF = {"enable_thinking": False}
+QUIETER = (
+    OFF,
+    OFF | {"thinking": False, "thinking_mode": "disabled"},
+    OFF | {"reasoning_effort": "none"},
+    OFF | {"reasoning_effort": "no_think"},
+    OFF | {"reasoning_effort": "low"},
+)
+
+
 class VLLM(ModelServer):
+    ways = QUIETER
     separates_customers = True
     keeps_prompts = True
 
     def _options(self, pattern: str | None, customer: str) -> dict:
-        options = {"chat_template_kwargs": {"enable_thinking": False}}
-        if (
-            self.thoughts and not pattern
-        ):  # vLLM ends the thought there, if it runs with a `--reasoning-parser`
+        options = {"chat_template_kwargs": self._ways[0]}
+        # vLLM ends the thought there, if it runs with a `--reasoning-parser`
+        if self.thoughts and not self.always_thinks and not pattern:
             options = {
                 "chat_template_kwargs": {"enable_thinking": True},
                 "thinking_token_budget": self.thoughts,
@@ -470,13 +574,15 @@ class VLLM(ModelServer):
 
 
 class LlamaCpp(ModelServer):
+    ways = QUIETER
     keeps_prompts = True
     fewest = 0
     _marker: str | None = None  # what stands for a picture or sound in a prompt that is given as text
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
-        return {"chat_template_kwargs": {"enable_thinking": bool(self.thoughts and not pattern)}, **held}
+        may = self.thoughts and not self.always_thinks and not pattern
+        return {"chat_template_kwargs": {"enable_thinking": True} if may else self._ways[0], **held}
 
     def _request(self, messages: list[dict], pattern: str | None, customer: str, session: str) -> dict:
         """Inkling 2 thinks before every answer. After a function's result it would think of the request once more, and
@@ -552,13 +658,14 @@ def _until_the_end(prompt: str, messages: list[dict]) -> str:
 class OpenAIFormat(ModelServer):
     """Any other server with OpenAI's chat format. Only what the format itself has is sent."""
 
+    ways = tuple({"reasoning_effort": effort} for effort in ("none", "minimal", "low"))
     keeps_to_patterns = False
     strict_tools = False  # some refuse it; the session checks each call and asks again if one is wrong
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         if pattern:
             raise EngineError(f"{self.model} can't be held to a pattern here")
-        return {"reasoning_effort": "none"}
+        return self._ways[0]
 
 
 class LMStudio(OpenAIFormat):
@@ -587,6 +694,7 @@ class Ollama(OpenAIFormat):
     """In its own format. In OpenAI's, it can't be told how many tokens to make room for, and with a card under 24 GB
     it takes 4,096, silently dropping what is older. It also makes a turn of its own out of each picture there."""
 
+    ways = ({"think": False}, {"think": "low"})
     path = "/api/chat"
     marks_data = ""
 
@@ -608,7 +716,7 @@ class Ollama(OpenAIFormat):
             "tools": body.get("tools", []),
             "stream": body.get("stream", False),
             "options": options | {"temperature": body["temperature"]},
-            "think": False,
+            **self._ways[0],
             "truncate": False,  # it says that a prompt is too long, instead of dropping the start of it
             "shift": False,
             "keep_alive": "30m",  # it would take the model out of memory after 5 minutes without a request
@@ -628,7 +736,11 @@ class Ollama(OpenAIFormat):
             }
             for i, call in enumerate(message.get("tool_calls") or ())
         ]
-        part = {"content": message.get("content"), "tool_calls": calls}
+        part = {
+            "content": message.get("content"),
+            "reasoning": message.get("thinking"),
+            "tool_calls": calls,
+        }
         read = {"choices": [{"message": part, "delta": part, "finish_reason": answer.get("done_reason")}]}
         if answer.get("done"):
             read["usage"] = {

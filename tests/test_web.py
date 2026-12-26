@@ -186,6 +186,26 @@ async def test_a_model_that_says_nothing_does_not_keep_the_page_waiting(store):
         assert await page.evaluate("live.ask('Hello')") == ""
 
 
+async def test_a_result_that_is_too_long_is_cut_off_and_the_model_is_told(store):
+    engine = Talker([press("Export")], ["That is a lot."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        run = "run: () => 'x' + '\\u{1F600}'.repeat(15000)"  # so that the cut goes through one of them
+        await page.evaluate(f"window.next = {{ name: 'press', {run} }}; 0")
+        await page.evaluate(CONNECT, options(url))
+        assert await page.evaluate("live.ask('Export it')") == "That is a lot."
+    told = engine.prompts[1][-1]["content"]
+    assert told.endswith("[cut off here: this is the beginning of 30001 characters]")
+    assert 9_000 < told.count("\U0001f600") < 10_000
+    told.encode()  # no half of one is left
+
+
+async def test_a_question_that_is_refused_says_why(store):
+    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url))
+        why = await page.evaluate("live.ask('a'.repeat(20001)).catch((e) => e.message)")
+        assert "1 to 20000 characters" in why
+
+
 async def test_losing_the_network_and_leaving(store, transport):
     engine = Talker([WAIT], ["Back."])
     async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
