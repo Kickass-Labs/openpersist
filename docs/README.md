@@ -10,7 +10,7 @@ openpersist keeps a live session open between your app and an open model. Video,
 
 ## Connect
 
-- [Open source agents](agents.md): Connect Freefall, Opensky and eleven more.
+- [Open source agents](agents.md): Connect Freefall, TerpPilot, Opensky and eleven more.
 - [Agent frameworks](frameworks.md): Use Pipecat, LiveKit, Strands or OpenAI's Agents SDK with an open model.
 - [Python](python.md): Your functions, pictures, sound and events, with our Python client.
 - [Web pages](web.md): Camera, microphone and shared screen, straight from the browser.

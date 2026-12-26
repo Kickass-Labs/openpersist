@@ -422,8 +422,9 @@ async def test_a_large_picture_is_made_to_fit(store):
     assert "image_url" in kinds(engine.prompts[0][-1])
 
 
-async def test_a_page_hears_that_the_model_is_still_starting(store):
-    away = [Unavailable("the model is starting")]  # a single failure is made good without a word
+async def test_a_page_hears_that_the_model_is_still_starting(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TELL_AFTER", 0)
+    away = [Unavailable("the model is starting")]
     engine = Talker(away, away, ["Hi."])
     async with serving(engine, store=store, origins=Anyone(), app="") as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))

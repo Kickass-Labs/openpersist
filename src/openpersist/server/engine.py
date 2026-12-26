@@ -602,7 +602,7 @@ class LlamaCpp(ModelServer):
             # LFM3's template closes the thought in the prompt, but the model thinks all the same, and then its thought
             # comes as the answer. Where it may think openly, llama.cpp can tell the two apart.
             way = way | {"enable_thinking": True}
-        return {"chat_template_kwargs": way, **held}
+        return {"chat_template_kwargs": way, "stop": [EMPTY_THOUGHTS], **held}
 
     def _request(self, messages: list[dict], pattern: str | None, customer: str, session: str) -> dict:
         """Inkling 2 thinks before every answer. After a function's result it would think of the request once more, and
@@ -646,6 +646,10 @@ class LlamaCpp(ModelServer):
             raise self.refusal(r.status_code, r.text)
 
 
+# Gemma 4 opens and closes an empty thought before most of what it says. Behind some pictures it wrote only that, again and
+# again, until it was cut off after 512 tokens, 8 s on an RTX 4080, and llama.cpp showed nothing of it. Keeping it from
+# opening one broke its answers. This is where a second one begins.
+EMPTY_THOUGHTS = "<channel|><|channel>"
 MARKER = re.compile(r"<__media_\w+__>")  # llama.cpp makes a new one for each prompt that it writes
 
 

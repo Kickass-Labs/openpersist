@@ -494,3 +494,15 @@ async def test_an_answer_that_ends_like_a_thought_is_none():
     assert [part async for part in engine.stream([], [])] == ["Done."]
     assert engine.manner == before
     assert not engine.shows_thoughts
+
+
+async def test_gemma_is_stopped_when_it_writes_nothing_but_empty_thoughts():
+    asked = []
+
+    def gemma(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, text=lines(delta("stop", content=None)))
+
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), gemma)
+    assert [part async for part in engine.stream([], [])] == []
+    assert asked[0]["stop"] == ["<channel|><|channel>"]

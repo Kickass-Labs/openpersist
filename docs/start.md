@@ -154,7 +154,7 @@ Run it with `uv run agent.py`, and ask "What is on my screen?" or say "Remember 
 
 ## Next
 
-- **You have an agent, such as Freefall or Opensky?** One command connects it: [open source agents](agents.md).
+- **You have an agent, such as Freefall, TerpPilot or Opensky?** One command connects it: [open source agents](agents.md).
 - **Your app already uses OpenAI's Realtime API?** Change the address, the key and the model's name: [with OpenAI's package](protocol.md#with-openais-package).
 - **You build your own?** [Python](python.md) has the rest, and [web pages](web.md) have a client of their own.
 - **Your coding agent does the work?** `openpersist skill` [teaches it](coding-agents.md).

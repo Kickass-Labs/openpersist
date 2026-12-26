@@ -14,11 +14,12 @@ It needs `git`, `node` with `npm`, and `openssl`, and Rust for DeskDive and Open
 
 ## These work
 
-Run on 2026-12-25, all with typed and spoken requests except the two marked as voice only. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
 | [Freefall](https://github.com/walidboulanouar/freefall) | 88520b2 |
+| [TerpPilot](https://github.com/OnlyTerp/TerpPilot) (written requests: it writes down speech itself) | e9d1969 |
 | [Open Skydive](https://github.com/Anil-matcha/open-skydive) (Anil-matcha) | c8b7d2a |
 | [StarDive](https://github.com/starixs/StarDive) | 38c2df8 |
 | [DeskDive](https://github.com/lymvista/DeskDive) | 0baa3fe |
@@ -46,6 +47,10 @@ And these [frameworks](../../docs/frameworks.md), each with a small agent that h
 [Our adapter for Freefall](../freefall/README.md) is another way in, which also picks up a session after a break.
 
 What was run is the part of each agent that talks to the model. Its window, its setup screens, its microphone and its hands on a real screen were not: what the guide says about those comes from reading its code. We answer in text, so an agent's voice stays silent. After a break these agents start a new session, as they do with OpenAI.
+
+TerpPilot is the exception to most of this, because its connection is ours: [`terppilot.py`](../../src/openpersist/into/terppilot.py), which `connect` puts into it. It goes on in the same session after a break, and speaks with its own voice. It was run on Linux, where TerpPilot's parts for Windows are empty.
+
+It was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The median job took as long (2.2 s), and so did the card. Where both gave the same answers, the next one began about 0.04 s later with openpersist, because it has the question read in a request of its own first. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
 
 ## These can't connect as they are
 

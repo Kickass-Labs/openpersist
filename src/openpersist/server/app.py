@@ -113,19 +113,21 @@ class Service:
 
     async def _check(self, connection, request):
         """Refuses a request before it becomes a session, with a plain HTTP answer."""
+        # websockets says it since 17. Older ones, which some agents insist on, refuse all but GET by themselves.
+        method = getattr(request, "method", "GET")
         url = urlsplit(request.path)
         if url.path == "/health":
             return connection.respond(200, "ok\n")
         paths = {"/v1/realtime": "GET", "/v1/models": "GET", CALLS: "POST", **self.door.paths}
         if url.path not in paths:
             return connection.respond(404, "not found\n")
-        if url.path == CALLS and request.method == "OPTIONS":  # browsers ask this before they send a key
+        if url.path == CALLS and method == "OPTIONS":  # browsers ask this before they send a key
             answer = connection.respond(204, "")
             answer.headers["Access-Control-Allow-Methods"] = "POST"
             asked = request.headers.get("Access-Control-Request-Headers", "")
             answer.headers["Access-Control-Allow-Headers"] = asked
             return answer
-        if request.method != paths[url.path]:
+        if method != paths[url.path]:
             return connection.respond(405, f"use {paths[url.path]}\n")
         query = {name: values[0] for name, values in parse_qs(url.query).items()}
 

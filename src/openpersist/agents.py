@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -42,7 +42,9 @@ class Server:
     def here(self) -> bool:
         return urlsplit(self.ws).hostname in LOCAL
 
-    def fill(self, text: str) -> str:
+    def fill(self, text: str | bool | int) -> str | bool | int:
+        if not isinstance(text, str):
+            return text
         host = urlsplit(self.ws).hostname
         for name, value in (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host)):
             text = text.replace(f"<{name}>", value)
@@ -65,8 +67,11 @@ class Agent:
     repository: str
     changes: tuple[Change, ...] = ()
     here_only: tuple[Change, ...] = ()  # changes that only a server without encryption needs
+    adds: tuple[tuple[str, str], ...] = ()  # files of ours from `into`, and where they go in its folder
     settings: str = ""  # its settings file, in the home folder
-    values: tuple[tuple[str, str, str], ...] = ()  # table, setting, value
+    settings_here: bool = False  # or in its own
+    values: tuple[tuple[str, str, str | bool | int], ...] = ()  # table, setting, value
+    fresh: tuple[tuple[str, str, str], ...] = ()  # the same, only for someone who has not set it up yet
     app: str = ""  # its name for `defaults`, on a Mac
     start: str = ""  # run with the key in OPENAI_API_KEY
     env: tuple[tuple[str, str], ...] = ()  # what else it is started with
@@ -99,6 +104,18 @@ FREEFALL = (
         "src/freefall/live/openai.py",
         r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
         'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
+    ),
+    # Its `check` has a second model look at the screen. Without one (`decider` below) it says yes to every question.
+    # The model here sees the screen itself, and can wait for something on it, so it does without.
+    Change(
+        "src/freefall/live/openai.py",
+        r'"instructions": (system|"\\n"\.join\(.*\)),(?=\r?\n)',
+        '"instructions": "\\n".join(s for s in system.split("\\n") if not s.startswith("- check(")),',
+    ),
+    Change(
+        "src/freefall/live/openai.py",
+        r'for t in tools( if t\.name != "check")?(?=\r?\n)',
+        'for t in tools if t.name != "check"',
     ),
 )
 FREEFALL_SETTINGS = (
@@ -140,6 +157,40 @@ AGENTS = (
         app="ai.openskydive.app",
         then="Quit Open Skydive if it is open, and open it again. Paste your key under Settings > Models > API keys > "
         "OPENAI_API_KEY, and turn on Live.",
+    ),
+    Agent(
+        "terppilot",
+        "TerpPilot",
+        "OnlyTerp/TerpPilot",
+        # It has no live connection of its own, so it gets one: a brain beside the four that it has.
+        (
+            Change(
+                "src/brain.py",
+                r'(    if m\.get\("address"\) and [^\n]*"openpersist"[^\n]*\n(        .*\n)+)?'
+                r'    plans = use == "local" and ',
+                """    if m.get("address") and m["address"] == (m.get("extra") or {}).get("openpersist"):
+        from openpersist_brain import LiveBrain
+        rules = small.rules(system, m) if "⟦" in system else system
+        return LiveBrain(m["model"], rules, m["address"], m["effort"], m.get("context"), m["sees"])
+    plans = use == "local" and """,
+            ),
+        ),
+        adds=(("terppilot.py", "src/openpersist_brain.py"),),
+        settings="data/setup.toml",
+        settings_here=True,
+        values=(
+            ("brain", "use", "local"),
+            ("brain", "maker", "openai"),  # what it had before may be Claude's
+            ("brain", "address", "<HTTP>/v1"),
+            ("brain", "model", "<MODEL>"),
+            ("brain", "sees", True),
+            # What `openpersist up` gives a model is less than TerpPilot counts on. With this it begins anew in time.
+            ("brain", "context", 12_000),
+            ("brain", "rules", "short"),
+            ("brain.extra", "openpersist", "<HTTP>/v1"),  # so that another address is not taken for ours
+        ),
+        fresh=(("voice", "use", "local"),),  # else it asks for a ChatGPT plan
+        then="Close TerpPilot if it is open, and start it with start.cmd from this window. After update.cmd, run this again.",
     ),
     Agent(
         "deskdive",
@@ -333,9 +384,15 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
                 f"{agent.title} has changed since we tested it: {c.file} looks different. Nothing was changed. "
                 "docs/agents.md says how to connect it by hand."
             )
+    for ours, place in agent.adds:
+        file = folder / place
+        before[file] = file.read_text(encoding="utf-8") if file.exists() else ""
+        texts[file] = (Path(__file__).parent / "into" / ours).read_text(encoding="utf-8")
     if agent.settings:
-        file = Path.home() / agent.settings
+        file = (folder if agent.settings_here else Path.home()) / agent.settings
         before[file] = file.read_bytes().decode("utf-8-sig") if file.exists() else ""
+        if not file.exists():
+            agent = replace(agent, values=agent.values + agent.fresh)
         texts[file] = before[file]
         for table, name, value in agent.values:
             texts[file] = setting(texts[file], table, name, server.fill(value))
@@ -352,7 +409,7 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
     return different
 
 
-def setting(text: str, table: str, name: str, value: str) -> str:
+def setting(text: str, table: str, name: str, value: str | bool | int) -> str:
     """Sets one value in a TOML file, and leaves everything else as it is, comments too."""
     line = f"{name} = {json.dumps(value)}"
     lines = text.splitlines()

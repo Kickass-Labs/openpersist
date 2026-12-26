@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from test_conversation import Talker
 
 import openpersist
 from openpersist.server import door
+from openpersist.server.app import Service
 from openpersist.server.door import Door, OneKey
 
 KEY = "a-key-that-is-long-enough"
@@ -94,3 +96,21 @@ async def test_a_key_that_is_too_short_stops_the_program_at_once(program, tmp_pa
     )
     assert ran.returncode
     assert "SERVER_KEY needs at least 16 characters" in ran.stderr
+
+
+async def test_a_websockets_package_that_does_not_say_the_method(store, monkeypatch):
+    """Those before 17, which Freefall insists on. They refuse everything but GET before we see it."""
+    check = Service._check
+
+    async def older(self, connection, request):
+        return await check(self, connection, SimpleNamespace(path=request.path, headers=request.headers))
+
+    monkeypatch.setattr(Service, "_check", older)
+    async with serving(Talker(["Hello."]), store=store, app="") as url:
+        async with httpx.AsyncClient(trust_env=False) as client:
+            assert (await client.get(f"{http(url)}/models")).status_code == 200
+        async with openpersist.connect("test", server=url.split("/v1/")[0]) as live:
+            await live.say("Hi")
+            async for event in live:
+                if event["type"] == "response.done":
+                    break

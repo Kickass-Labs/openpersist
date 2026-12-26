@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -40,8 +40,9 @@ jobs:
           LLAMA_ARG_DEVICE: none
           LLAMA_ARG_MMPROJ_OFFLOAD: "false"
         run: |
+          # The download alone can take more than 10 minutes here.
           openpersist up --model gemma-4-e2b --folder "$RUNNER_TEMP/op" > up.log 2>&1 &
-          for _ in $(seq 100); do grep -q "Ready at" up.log && break; kill -0 $! || break; sleep 6; done
+          for _ in $(seq 200); do grep -q "Ready at" up.log && break; kill -0 $! || break; sleep 6; done
           cat up.log
           grep -q "Ready at" up.log
           python examples/thermostat.py gemma-4-e2b | tee said.txt

@@ -293,7 +293,11 @@ async def test_a_bad_answer_never_becomes_an_action_and_can_be_tried_again(store
     assert engine.prompts[0] == engine.prompts[-1]
 
 
-async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatch):
+@pytest.mark.parametrize("long", [False, True])
+async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatch, long):
+    """Opensky ends its session at any error, so a server that is soon back is not worth one."""
+    if long:
+        monkeypatch.setattr("openpersist.server.conversation.TELL_AFTER", 0)
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
     engine = Talker([Unavailable("away")], [Unavailable("away")], ["Hello."])
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
@@ -301,7 +305,7 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
         await type_text(socket, "hi")
         await send(socket, "response.create")
         events = await until(socket, "response.done")
-    assert [e["type"] for e in events].count("error") == 1
+    assert [e["type"] for e in events].count("error") == long
     assert events[-1]["response"]["status"] == "completed"
 
 
@@ -936,7 +940,8 @@ async def test_a_model_that_does_not_hear_gets_the_words_and_never_the_sound(sto
     assert said == [[{"type": "text", "text": t}] for t in ("Open the file.", "Is it open?")]
 
 
-async def test_a_model_that_does_not_hear_waits_until_the_words_are_there(store):
+async def test_a_model_that_does_not_hear_waits_until_the_words_are_there(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TELL_AFTER", 0)
     engine = deaf(
         ["Done."], ["Pardon?"], ears=Scribe(Unavailable("away"), "Go on.", EngineError("too short"))
     )
@@ -1016,6 +1021,18 @@ async def test_a_choice_to_wait_is_not_shown_while_it_is_written(store):
         await send(socket, "response.create")
         events = await until(socket, "response.done")
         assert [e["type"] for e in events] == ["response.created", "response.done"]
+
+
+async def test_a_call_that_swallowed_the_next_one_is_asked_for_once_more(store):
+    """Ministral 3 8B did this after a click in Freefall, which then typed it into the app."""
+    wrong = [{"name": "press", "arguments": json.dumps({"button": 'OK"]}[TOOL_CALLS]find[ARGS]{'})}]
+    engine = Talker([wrong], [press("OK")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Press OK.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        assert json.loads(call["arguments"]) == {"button": "OK"}
 
 
 async def test_a_wrong_call_is_asked_for_once_more_and_never_passed_on(store):
@@ -1123,6 +1140,107 @@ async def test_an_answer_after_a_result_waits_for_the_screen_that_the_call_led_t
         assert after in json.dumps(engine.prompts[1][-1])
 
 
+async def test_a_picture_from_during_a_call_is_shown_as_older_than_its_result(store):
+    """Freefall sent the open menu while it was still clicking in it, and Gemma 4 12B then clicked there again."""
+    engine = Talker([press("Archive")], [press("Next")], ["Done."])
+    before, during, after = (IMAGE + name for name in ("before", "during", "after"))
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, before)
+        await type_text(socket, "Choose Archive in the menu.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await show_in_message(socket, during, text="Screen update:")
+        await answer(socket, call)
+        await send(socket, "response.create")
+        await show_in_message(socket, after)
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    for prompt in engine.prompts[1:]:
+        roles = [message["role"] for message in prompt]
+        start = roles.index("assistant")
+        assert roles[start - 1 : start + 3] == ["user", "assistant", "tool", "user"]
+        assert during in json.dumps(prompt[start - 1]) and before in json.dumps(prompt[start - 1])
+        assert after in json.dumps(prompt[start + 2]) and during not in json.dumps(prompt[start + 2])
+
+
+async def test_a_screen_that_the_app_deletes_leaves_a_word_in_its_place(store):
+    """Freefall deletes the older ones right after each new one. With no trace of them, a finished search began again."""
+    engine = Talker([press("Search")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(
+            socket, "conversation.item.create", item=picture_message(IMAGE + "old", text="Now:") | {"id": "a"}
+        )
+        await show_in_message(socket, IMAGE + "older")  # by itself, as only a live view is sent
+        await type_text(socket, "Search.")
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await send(socket, "conversation.item.delete", item_id="a")
+        await show_in_message(socket, IMAGE + "new")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    asked = engine.prompts[1][1]["content"]
+    assert asked[0]["text"] == "(An older frame of the screen.)"
+    assert "Now:" not in json.dumps(asked) and IMAGE + '"' not in json.dumps(asked)
+    assert "new" in json.dumps(engine.prompts[1][-1])
+
+
+async def test_a_model_decides_on_the_picture_that_came_while_it_was_thinking(store):
+    """The first one after a click can still show the menu that the click has closed."""
+    engine = Talker([press("Dark")], written("press", '{"button": ', '"Dark"}'), ["Done."])
+    go, begun, original = asyncio.Event(), asyncio.Event(), engine.stream
+
+    async def stream(*args, **options):
+        async for part in original(*args, **options):
+            if len(engine.prompts) == 2 and not begun.is_set():
+                yield part
+                begun.set()
+                await go.wait()
+            else:
+                yield part
+
+    engine.stream = stream
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "light")
+        await type_text(socket, "Choose the dark theme.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await until(socket, "conversation.item.done")
+        await show_in_message(socket, IMAGE + "menu")
+        await send(socket, "response.create")
+        await begun.wait()
+        await show_in_message(socket, IMAGE + "dark")
+        go.set()
+        events = await until(socket, "response.done")
+    assert events[-1]["response"]["status"] == "completed"
+    assert not any(e["type"] == "response.function_call_arguments.done" for e in events)
+    assert len(engine.prompts) == 3
+    call = [message["role"] for message in engine.prompts[2]].index("assistant")
+    assert "menu" in json.dumps(engine.prompts[2][call - 1])
+    assert "dark" in json.dumps(engine.prompts[2][-1]) and "menu" not in json.dumps(engine.prompts[2][-1])
+
+
+async def test_the_only_picture_after_a_step_is_soon_taken_for_the_last_one(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
+    engine = Talker([press("Cat")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "before")
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await show_in_message(socket, IMAGE + "during")
+        await answer(socket, call)
+        await send(socket, "response.create")
+        async with asyncio.timeout(5):
+            await until(socket, "response.done")
+    assert "during" in json.dumps(engine.prompts[1][-1])
+
+
 async def test_a_result_that_changed_nothing_holds_an_answer_up_only_briefly(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.2)
     engine = Talker([press("Cat")], ["Done."])
@@ -1179,3 +1297,108 @@ async def test_an_answer_that_waits_for_a_picture_can_be_stopped(store, monkeypa
         async with asyncio.timeout(5):
             done = (await until(socket, "response.done"))[-1]
         assert done["response"]["status"] == "cancelled"
+
+
+async def test_a_model_can_wait_for_a_screen_that_is_sent_as_messages(store, monkeypatch):
+    """Freefall, and most apps made for OpenAI, send their screen like this, and ask for an answer after each result."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.1)
+    engine = Talker([press("Find")], [WAIT], [WAIT], [WAIT], [press("Go")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "0")
+        await type_text(socket, "Press Go when it says Ready.")
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        for n in (1, 2, 3):  # nobody asks here
+            await show_in_message(socket, IMAGE + str(n), text="Screen update:" if n > 1 else "")
+            events = await until(socket, "response.done")
+            assert "already waiting" in engine.prompts[-1][-1]["content"][-1]["text"]
+            assert IMAGE + str(n) in json.dumps(engine.prompts[-1][-1])
+        assert the_call(events)["arguments"] == '{"button": "Go"}'
+    assert all(tools == ["press", "keep_watching"] for tools in engine.tools)
+
+
+async def test_a_model_that_waits_is_asked_again_even_if_no_picture_comes(store, monkeypatch):
+    """Gemma 4 12B clicked a file once, which only selected it, and waited. Freefall sent nothing, as nothing changed."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
+    engine = Talker([press("File")], [WAIT], [WAIT], [press("File")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Open the file.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await show_in_message(socket, IMAGE + "selected")
+        await send(socket, "response.create")
+        async with asyncio.timeout(5):
+            for _ in range(3):
+                events = await until(socket, "response.done")
+        assert the_call(events)["name"] == "press"
+    assert all("nothing has changed on the screen" in json.dumps(p[-1]) for p in engine.prompts[2:])
+    assert "nothing has changed on the screen" not in json.dumps(engine.prompts[1])
+
+
+async def test_only_the_newest_pictures_stay_while_a_model_waits(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    engine = Talker(*[[WAIT]] * 20)
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "0")
+        await type_text(socket, "Press Go when it says Ready.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        for n in range(1, 20):
+            await show_in_message(socket, IMAGE + str(n), text="Screen update:")
+            await until(socket, "response.done")
+    last = json.dumps(engine.prompts[-1])
+    assert "Press Go when it says Ready." in last
+    assert IMAGE + "19" in last
+    assert last.count("Screen update:") <= 6
+
+
+async def test_a_question_while_a_model_waits_is_answered_as_one(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    engine = Talker([WAIT], ["A cat."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Press Go when it says Ready.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await type_text(socket, "What is this?")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        assert "already waiting" not in json.dumps(engine.prompts[1])
+
+
+async def test_an_app_without_functions_that_shows_a_photo_always_gets_an_answer(store):
+    engine = Talker(["A cat."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, tools=[])
+        await show_in_message(socket, IMAGE)
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert engine.tools == [[]]
+
+
+async def test_an_app_that_only_sends_its_screen_with_a_request_is_never_kept_waiting(store):
+    """Opensky and those built on it. When an answer has nothing in it, they are done, and show nothing new."""
+    engine = Talker([press("Cat")], ["Done."], ["Still done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(
+            socket, "conversation.item.create", item=picture_message(IMAGE + "0", text="Press the cat.")
+        )
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        for n in (1, 2):
+            await send(socket, "conversation.item.create", item=picture_message(IMAGE + str(n)))
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+            await asyncio.sleep(1.1)
+    assert engine.tools == [["press"]] * 3
