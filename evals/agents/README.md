@@ -50,7 +50,7 @@ What was run is the part of each agent that talks to the model. Its window, its 
 
 TerpPilot is the exception to most of this, because its connection is ours: [`terppilot.py`](../../src/openpersist/into/terppilot.py), which `connect` puts into it. It goes on in the same session after a break, and speaks with its own voice. It was run on Linux, where TerpPilot's parts for Windows are empty.
 
-It was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The model began to answer after 0.03 s instead of 0.12 s, the median job took as long (2.2 s), and so did the card. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
+It was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The median job took as long (2.2 s), and so did the card. Where both gave the same answers, the next one began about 0.04 s later with openpersist, because it has the question read in a request of its own first. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
 
 ## These can't connect as they are
 
