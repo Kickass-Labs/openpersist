@@ -68,6 +68,10 @@ async def test_the_program_that_sees_and_hears_works_as_written(store, entry, tm
     assert (tmp_path / "notes.txt").read_text() == "Milk\n"
 
 
+def test_the_readme_has_the_same_program():
+    assert python_in("../README.md") == python_in("start.md")[1:]
+
+
 def python_in(page: str) -> list[str]:
     return re.findall(r"```python\n(.*?)```", (DOCS / page).read_text(encoding="utf-8"), re.DOTALL)
 

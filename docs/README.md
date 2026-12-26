@@ -25,4 +25,5 @@ openpersist keeps a live session open between your app and an open model. Video,
 ## Help
 
 - [Fix a problem](problems.md): What an error means, and what to do.
+- [Benchmarks](benchmarks.md): Speed, models, breaks, slow connections and speech, as we measured them.
 - [Checks with a real model](evals.md): Measure speed, recovery and speech on your own server.
