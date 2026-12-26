@@ -67,9 +67,11 @@ TELL_AFTER = (
 )
 TRY_AGAIN = 1  # second until a model server that is away is asked again; after TELL_AFTER up to 5
 LOOK_AGAIN = 5  # seconds until a model that keeps watching is asked again, even if nothing changed
+SELDOM = 60  # the most, if pictures come as messages; the time doubles until one does
 WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written down; usually it takes 0.3
 WAIT_FOR_PICTURE = 1  # second after a result in which an answer waits for a picture that came later
 WAIT_FOR_MORE = 0.3  # the same if one came while the call was still being carried out
+LOOKS_ANEW = 2  # times that an answer begins again because a newer picture came
 BY_ITSELF = 1  # second after which a picture in a message was not sent together with a request for an answer
 MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are dropped, and how many then stay
 STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
@@ -95,6 +97,14 @@ FINISHED = (
 LOOKS_AGAIN = (
     "(You are already waiting, and this is the screen now. If what the user asked for can be done or answered now, "
     f"do it at once, without explaining. Otherwise call {WAIT}.)"
+)
+# Freefall sends no picture while nothing changes. Gemma 4 12B clicked a file once, waited for it to open, and was never
+# asked again.
+# "What is still missing? Do that now" made it act where it had to wait.
+STILL_THE_SAME = (
+    "(You have waited {seconds} seconds, and nothing has changed on the screen. Compare the screen with what the user "
+    "asked for. If it is done, say so. If your last step had no effect, do a different one. If you are waiting for "
+    f"something to appear, call {WAIT}.)"
 )
 # For functions that are called once for each time that something is so. At each look the model says of all of them whether
 # they are, and is not told what it said before. Offered one by one, next to keep_watching, Qwen3.5-9B called them hardly
@@ -169,6 +179,10 @@ class NotYet(EngineError):
     """The model found nothing to do while someone is still speaking."""
 
 
+class Newer(Exception):
+    """A newer picture came before the model had decided on the last one."""
+
+
 class WrongCall(EngineError):
     """The model called a tool in a way that must not reach the developer."""
 
@@ -209,6 +223,7 @@ class Answer:
         self.id, self.item_id, self.options = _id("resp"), _id("item"), options
         self.early = early  # while someone is still speaking
         self.again = False  # whether the model chose to wait, and only the screen is new
+        self.still = 0  # seconds that not even that has changed
         self.told = False  # whether the client knows of it
         self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
         self.text, self.calls, self.output = "", [], []
@@ -328,9 +343,11 @@ class Conversation:
         self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
+        self._patience = LOOK_AGAIN  # seconds until it is asked again although no picture came as a message
         self._waits_for: list[Part] = []  # what the user had said when it chose that
         self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
         self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
+        self._newer = False  # whether one came since the model was last asked
         self._asked = False  # whether the client asked for the next answer
         self._shown_at: float | None = None  # when such a message came that no answer was asked for yet
         self._streams = False  # whether they also come by themselves, so that a model can wait for one
@@ -997,6 +1014,7 @@ class Conversation:
         if any(part["type"] == "image_url" for part in parts):
             self._live = self._live or len(parts) == 1
             self._pictures.add(id)
+            self._newer = True
             if self._calls:
                 self._meanwhile.add(id)
             self._notice_streams()
@@ -1078,12 +1096,14 @@ class Conversation:
 
     async def _answer_forever(self) -> None:
         while True:
+            still, wait = 0, LOOK_AGAIN if self._shown else self._patience if self._streams else None
             try:
-                await asyncio.wait_for(
-                    self._changed.wait(), LOOK_AGAIN if self._watching and self._shown else None
-                )
+                await asyncio.wait_for(self._changed.wait(), wait if self._watching else None)
+                self._patience = LOOK_AGAIN
             except TimeoutError:  # so that a wrong choice to wait gets another chance
-                self._due = bool(self._frame or self._shown and not self._reporting(self.options))
+                still = 0 if self._shown else wait
+                self._patience = min(2 * self._patience, SELDOM)
+                self._due = bool(still or self._frame or not self._reporting(self.options))
             self._changed.clear()
             if self._calls:  # it answers once it knows how its last actions went
                 continue
@@ -1094,7 +1114,7 @@ class Conversation:
                 self._due = self._watching = self._more = self._asked = False
                 if again:
                     self._forget_pictures()
-                await self._answer(again=again)
+                await self._answer(again=again, still=still if again else 0)
             elif self._more and self._growing:
                 self._more = self._watching = False
                 await self._answer(early=True)
@@ -1124,10 +1144,10 @@ class Conversation:
             answer.told = True
             await self._send("response.created", response=answer.describe("in_progress"))
 
-    async def _answer(self, early: bool = False, again: bool = False) -> None:
+    async def _answer(self, early: bool = False, again: bool = False, still: float = 0) -> None:
         """An early answer comes while someone is still speaking. The client only hears of it once it begins a call."""
         answer = self._now = Answer(self._once or self.options, early)
-        answer.again = again
+        answer.again, answer.still = again, still
         self._once = None
         if not early:
             await self._begin(answer)
@@ -1289,12 +1309,22 @@ class Conversation:
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
             await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
         pause, told, began, wrong_call = 0, False, time.monotonic(), []
+        # The first picture after a call can be from before the app has reacted. Gemma 4 12B then chose an entry of a menu
+        # that was closed already, and did a finished task again.
+        anew = LOOKS_ANEW if self._history and self._history[-1]["role"] == "tool" else 0
         while True:
+            self._newer = False
             try:
                 prompt = self._prompt(answer) + wrong_call
                 if self._ahead:
                     await self._ahead.make_way(prompt)
-                return await self._stream(answer, prompt)
+                return await self._stream(answer, prompt, anew > 0)
+            except Newer:
+                await self._take_back(answer)
+                anew -= 1
+                shown = {part.item_id for part in self._said[: answer.said]}
+                self._meanwhile |= shown & self._pictures  # older than what the call led to
+                continue
             except WrongCall as e:
                 await self._take_back(answer)
                 if answer.text or wrong_call:
@@ -1414,7 +1444,7 @@ class Conversation:
             nothing = NOTHING_NEW.replace(WAIT, LOOK) if looks else NOTHING_NEW
             hint = [_words(nothing if self._may_wait(answer) else GO_ON)]
         elif answer.again and self._may_wait(answer):
-            hint = [_words(LOOKS_AGAIN)]
+            hint = [_words(STILL_THE_SAME.format(seconds=answer.still) if answer.still else LOOKS_AGAIN)]
             if any(tool["name"] == LOOK for tool in self._tools(answer)[0]):
                 others = [
                     name for name in self._reporting(answer.options) if _takes(answer.options.tools[name])
@@ -1483,7 +1513,7 @@ class Conversation:
                     wait = [LOOK_TOOL | {"parameters": parameters}]
         return [{k: v for k, v in tool.items() if k != "once"} for tool in tools] + wait, must_call
 
-    async def _stream(self, answer: "Answer", messages: list[dict]) -> None:
+    async def _stream(self, answer: "Answer", messages: list[dict], anew: bool = False) -> None:
         tools, must_call = self._tools(answer)
         reporting = self._reporting(answer.options)
         plain = [tool["name"] for tool in tools if _takes_nothing(tool)]
@@ -1495,6 +1525,8 @@ class Conversation:
             if first:
                 first = False
                 metrics.time("openpersist_first_part_seconds", time.monotonic() - started, model=self.model)
+            if anew and self._newer and not answer.text:
+                raise Newer
             match part:
                 case str() if answer.early:
                     unsaid += len(part)

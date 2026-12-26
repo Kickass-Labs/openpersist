@@ -76,9 +76,13 @@ def main():
     p.add_argument("--eyes", required=True)
     p.add_argument("--model", default="gemma-4-12b", help="what to call it")
     p.add_argument("--agent", choices=["freefall", "opensky"], default="freefall")
+    p.add_argument("--app", choices=["practice", "jupyterlab"], default="practice")
+    p.add_argument("--lab-python", default=sys.executable, help="a Python that has JupyterLab")
+    p.add_argument("--browser", default="", help="a Playwright channel such as msedge, or a path")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--tasks", default="search,click,open,menu,answer")
     p.add_argument("--sides", default=",".join(SIDES))
+    p.add_argument("--timeout", type=float, default=60)
     p.add_argument("--away", type=float, default=0)
     p.add_argument("--decider", choices=["local", "model"], default="local")
     p.add_argument("--name", default="results")
@@ -142,7 +146,8 @@ def main():
                 command += ["--model", a.model]
                 command += ["--tasks", a.tasks, "--live", ports.get(name, 0), "--away", a.away]
                 if a.agent == "freefall":
-                    command += ["--decider", a.decider]
+                    command += ["--decider", a.decider, "--app", a.app, "--browser", a.browser]
+                    command += ["--lab-python", a.lab_python, "--timeout", a.timeout]
                 else:
                     command += ["--freefall", folder / "freefall", "--ws", folder / "node_modules/ws"]
                 with open(folder / "agent.log", "ab") as log:

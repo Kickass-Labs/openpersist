@@ -1187,6 +1187,43 @@ async def test_a_screen_that_the_app_deletes_leaves_a_word_in_its_place(store):
     assert "new" in json.dumps(engine.prompts[1][-1])
 
 
+async def test_a_model_decides_on_the_picture_that_came_while_it_was_thinking(store):
+    """The first one after a click can still show the menu that the click has closed."""
+    engine = Talker([press("Dark")], written("press", '{"button": ', '"Dark"}'), ["Done."])
+    go, begun, original = asyncio.Event(), asyncio.Event(), engine.stream
+
+    async def stream(*args, **options):
+        async for part in original(*args, **options):
+            if len(engine.prompts) == 2 and not begun.is_set():
+                yield part
+                begun.set()
+                await go.wait()
+            else:
+                yield part
+
+    engine.stream = stream
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "light")
+        await type_text(socket, "Choose the dark theme.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await until(socket, "conversation.item.done")
+        await show_in_message(socket, IMAGE + "menu")
+        await send(socket, "response.create")
+        await begun.wait()
+        await show_in_message(socket, IMAGE + "dark")
+        go.set()
+        events = await until(socket, "response.done")
+    assert events[-1]["response"]["status"] == "completed"
+    assert not any(e["type"] == "response.function_call_arguments.done" for e in events)
+    assert len(engine.prompts) == 3
+    call = [message["role"] for message in engine.prompts[2]].index("assistant")
+    assert "menu" in json.dumps(engine.prompts[2][call - 1])
+    assert "dark" in json.dumps(engine.prompts[2][-1]) and "menu" not in json.dumps(engine.prompts[2][-1])
+
+
 async def test_the_only_picture_after_a_step_is_soon_taken_for_the_last_one(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
     engine = Talker([press("Cat")], ["Done."])
@@ -1282,6 +1319,28 @@ async def test_a_model_can_wait_for_a_screen_that_is_sent_as_messages(store, mon
             assert IMAGE + str(n) in json.dumps(engine.prompts[-1][-1])
         assert the_call(events)["arguments"] == '{"button": "Go"}'
     assert all(tools == ["press", "keep_watching"] for tools in engine.tools)
+
+
+async def test_a_model_that_waits_is_asked_again_even_if_no_picture_comes(store, monkeypatch):
+    """Gemma 4 12B clicked a file once, which only selected it, and waited. Freefall sent nothing, as nothing changed."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
+    engine = Talker([press("File")], [WAIT], [WAIT], [press("File")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Open the file.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await answer(socket, call)
+        await show_in_message(socket, IMAGE + "selected")
+        await send(socket, "response.create")
+        async with asyncio.timeout(5):
+            for _ in range(3):
+                events = await until(socket, "response.done")
+        assert the_call(events)["name"] == "press"
+    assert all("nothing has changed on the screen" in json.dumps(p[-1]) for p in engine.prompts[2:])
+    assert "nothing has changed on the screen" not in json.dumps(engine.prompts[1])
 
 
 async def test_only_the_newest_pictures_stay_while_a_model_waits(store, monkeypatch):

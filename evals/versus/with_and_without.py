@@ -23,11 +23,12 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 HEADER = struct.Struct(">BdI")
 ACTS = {"click", "double", "type", "press", "scroll", "focus", "open"}
-AFTER = 3  # seconds to look on after a task is done, for anything that is done too much
+AFTER = 8  # seconds to look on after a task is done, for anything that is done too much
 
 # What is asked, and what the app must show in the end. The first five use the app as Freefall wrote it. In the
 # others the app changes by itself, `at` seconds after the request.
@@ -96,9 +97,11 @@ def practice_app(bench):
 class Client:
     """What Freefall's app would be: sends the screen, carries out commands, and sees what was said."""
 
+    tasks, target, after = TASKS, "FixtureSim", AFTER
+
     def __init__(self, bench, ws, task):
         self.app, self.ws = practice_app(bench), ws
-        self.asked, self.goal, self.at = TASKS[task]
+        self.asked, self.goal, self.at = TASKS.get(task, ("", {}, 0))
         self.answer = task == "answer"
         self.t0, self.seq = time.monotonic(), 0
         self.times: dict[str, float] = {}
@@ -113,6 +116,24 @@ class Client:
         self.jobs: set[asyncio.Task] = set()
         self.commands: asyncio.Queue = asyncio.Queue()
         self.bench = bench
+
+    async def open(self):
+        """The app is there already."""
+
+    async def close(self):
+        """And nothing of it stays."""
+
+    async def current(self):
+        return self.app.elements()
+
+    async def ready(self):
+        self.app.status = "Ready"
+        self.mark("ready")
+        await self.frame()
+
+    async def nearly(self):
+        self.app.status = "Working, 80 percent done"
+        await self.frame()
 
     def mark(self, what):
         self.times.setdefault(what, time.monotonic())
@@ -209,7 +230,7 @@ class Client:
                 for command in data["cmds"]:
                     self.commands.put_nowait(command)
             elif kind == "ax.query":
-                await self.event("ax.result", query_id=data.get("query_id"), elements=self.app.elements())
+                await self.event("ax.result", query_id=data.get("query_id"), elements=await self.current())
             elif kind == "confirm.request":
                 await self.event("confirm.reply", confirm_id=data["confirm_id"], approved=True)
             elif kind == "live.state":
@@ -236,16 +257,26 @@ class Client:
                 self.ended["error"] = data
 
 
-async def once(bench, hub, port, task, a, ask):
+def practice_client(bench):
+    class Practice(Client):
+        def __init__(self, ws, task):
+            super().__init__(bench, ws, task)
+
+    return Practice
+
+
+async def once(kind, hub, port, task, a, ask):
     from websockets.asyncio.client import connect
 
     before = set(hub.sessions)
+    c = kind(None, task)
+    await c.open()
     async with connect(f"ws://127.0.0.1:{port}/v1/session", max_size=8 << 20) as ws:
-        c = Client(bench, ws, task)
+        c.ws = ws
         listening, working = asyncio.create_task(c.listen()), asyncio.create_task(c.work())
         about = {"client": "bench", "displays": [], "modes": ["dry-run", "background"], "mode": "background"}
         await c.event(
-            "session.create", **about, input_backend="sim", target_app="FixtureSim", capabilities=["ax.query"]
+            "session.create", **about, input_backend="sim", target_app=c.target, capabilities=["ax.query"]
         )
         if c.at:
             c.app.status = "Working, please wait"
@@ -262,19 +293,10 @@ async def once(bench, hub, port, task, a, ask):
         c.mark("asked")
         await ask(session, c.asked)
 
-        async def ready():
-            c.app.status = "Ready"
-            c.mark("ready")
-            await c.frame()
-
-        async def nearly():
-            c.app.status = "Working, 80 percent done"
-            await c.frame()
-
         if c.at:
-            c.later(c.at, ready)
+            c.later(c.at, c.ready)
         if task == "wait on":
-            c.later(c.at / 2, nearly)
+            c.later(c.at / 2, c.nearly)
         if a.away:
             c.later(a.away_after, away(a))
         waits = {asyncio.create_task(c.done.wait())}
@@ -282,12 +304,13 @@ async def once(bench, hub, port, task, a, ask):
             waits.add(asyncio.create_task(c.stopped.wait()))
         await asyncio.wait(waits, timeout=a.timeout + c.at, return_when=asyncio.FIRST_COMPLETED)
         until = time.time()
-        await asyncio.sleep(AFTER)
+        await asyncio.sleep(c.after)
         if session.live is not None:
             c.ended["errors"] = list(session.live.metrics.errors)
             c.ended["trace"] = session.live.trace
         for w in (listening, working, beating, *waits, *c.jobs):
             w.cancel()
+    await c.close()
     await asyncio.sleep(0.5)  # until the meter has written down what the end of the session broke off
     since = c.times["ready"] if c.at and "ready" in c.times else c.times["asked"]
     late = lambda what: round(c.times[what] - since, 3) if what in c.times else None
@@ -303,7 +326,7 @@ async def once(bench, hub, port, task, a, ask):
         "too much": c.too_much,
         "said": c.said[-1:] if a.side == "openpersist" else c.said[-3:],
         "how it ended": c.ended,
-        **taken(a.meter, began, until + AFTER),
+        **taken(a.meter, began, until + c.after),
     }
 
 
@@ -346,9 +369,9 @@ async def main(a):
     from freefall.config import load_config
     from freefall.server import Hub
     from freefall.server import session as sessions
-    from websockets.asyncio.server import serve
 
     scratch = Path(tempfile.mkdtemp())
+    home = os.environ.get("USERPROFILE")  # Edge does not start with the scratch one
     empty = bench.isolate(scratch)
     os.environ["OPENAI_API_KEY"] = os.environ["OPENAI_COMPATIBLE_API_KEY"] = "none"
     settings = {
@@ -377,13 +400,30 @@ async def main(a):
         else:
             await session.live.backend.send_text(text)
 
-    names = [t.strip() for t in a.tasks.split(",")] if a.tasks else [*TASKS]
+    async with AsyncExitStack() as stack:
+        kind = practice_client(bench)
+        if a.app == "jupyterlab":
+            import real
+            from playwright.async_api import async_playwright
+
+            chromium = (await stack.enter_async_context(async_playwright())).chromium
+            which = {"executable_path" if Path(a.browser).is_file() else "channel": a.browser or None}
+            env = os.environ | ({"USERPROFILE": home} if home else {})  # its profile is still a throwaway one
+            browser = await chromium.launch(**which, env=env)
+            kind = real.client(bench, Client, browser, a.lab_python)
+        await run(a, hub, kind, ask)
+
+
+async def run(a, hub, kind, ask):
+    from websockets.asyncio.server import serve
+
+    names = [t.strip() for t in a.tasks.split(",")] if a.tasks else [*kind.tasks]
     async with serve(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
         port = server.sockets[0].getsockname()[1]
         with open(a.out, "a", encoding="utf-8", buffering=1) as out:  # noqa: ASYNC230
             for n in range(a.rounds):
                 for task in names:
-                    result = {"round": n} | await once(bench, hub, port, task, a, ask)
+                    result = {"round": n} | await once(kind, hub, port, task, a, ask)
                     out.write(json.dumps(result, default=str) + "\n")
                     short = {
                         k: v
@@ -406,6 +446,9 @@ if __name__ == "__main__":
     p.add_argument("--live", type=int, default=8080, help="openpersist's port")
     p.add_argument("--meter", required=True, help="the file that meter.py writes")
     p.add_argument("--out", required=True)
+    p.add_argument("--app", choices=["practice", "jupyterlab"], default="practice")
+    p.add_argument("--lab-python", default=sys.executable, help="a Python that has JupyterLab")
+    p.add_argument("--browser", default="", help="a Playwright channel such as msedge, or a path")
     p.add_argument("--tasks", default="")
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--timeout", type=float, default=60)

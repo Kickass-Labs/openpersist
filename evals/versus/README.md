@@ -28,6 +28,10 @@ python ../evals/versus/run.py . --freefall-python py-freefall/bin/python --llama
 
 `--tasks wait` and `--tasks "long wait"` ask for something that is only possible later. `--decider model` has the model do Freefall's safety check, on both sides, instead of rules without a model.
 
+### A real app
+
+`--app jupyterlab` uses [JupyterLab](https://github.com/jupyterlab/jupyterlab) instead of the practice app, for Freefall only. It runs in a headless browser with files and settings of its own, so no window, mouse or keyboard of the computer is touched, and its kernel runs only the notebook that the task is about. Freefall's Python needs `playwright`, and `--lab-python` names a Python with `jupyterlab` and `ipykernel`. `--browser msedge` or `chrome` uses the browser that is there. The tasks are in `real.py`: `read,folder,rename,delete,run,dark,wait`.
+
 ### Opensky
 
 `--agent opensky` compares [Opensky](https://github.com/saadkamal/opensky) in the same way. Alone, it asks "your own server" over HTTP, and with openpersist it uses its live mode. Both send one new picture for each step and point at places in it, but Opensky's own instructions differ between the two. The app is a window on a 1440 x 810 desktop. Of the checks that the real app does between steps, the test has the two that the model hears of: a call ends before a click that needs a newer picture, and a step that changed nothing is reported and can't be repeated. It needs `node`, and in the folder:
