@@ -1,0 +1,130 @@
+# Benchmarks
+
+What we measured, on which computer, and how to repeat it. Everything is from December 2026.
+
+## Speed
+
+One session, everything on one computer, medians. `evals/speed.py`
+
+| What you wait for | Gemma 4 12B on an RTX 4080 | Gemma 4 E4B on a MacBook, M2 Pro with 16 GB |
+| --- | --- | --- |
+| After a new picture and a request, a function call begins | 0.2 s | 1.1 s |
+| The function call is complete | 0.33 s | 1.3 s |
+| After a spoken question, the answer is complete | 0.6 s | 1.5 s |
+
+openpersist's own part of that is about 2 milliseconds. The rest is the model.
+
+### Reading pictures ahead
+
+Median time until the answer begins, if the model [reads each picture as it arrives](server.md#answers-that-start-sooner). `evals/ahead.py`
+
+| | Without | Reading ahead |
+| --- | --- | --- |
+| RTX 4080, `gemma-4-12b`, the picture has been there for a second or two | 0.21 s | 0.12 s |
+| The same, with a new picture every second | 0.15 s | 0.05 s |
+| MacBook, M2 Pro, 16 GB, `gemma-4-e4b`, the picture has been there for a second or two | 1.08 s | 0.21 s |
+| The same, with a new picture every second | 0.94 s | 0.22 s |
+
+It costs work: with a new picture every second, the RTX 4080 was busy for 19% of the time, and the MacBook for 86%.
+
+## Models
+
+The model gets a new screen with a button on it and has to call a function with the button's colour, 20 times. Then it gets 12 spoken requests in a computer's voice. Both are easy on purpose: they show whether a model works with openpersist, and how fast, not how clever it is. `evals/speed.py` and `evals/spoken.py`
+
+| Model | Graphics card | Right calls | A call begins | Spoken requests right |
+| --- | --- | --- | --- | --- |
+| Nemotron 3.5 Bolt E4B | RTX 4080 | 20 of 20 | 0.16 s | 12 of 12 |
+| Gemma 4 12B | RTX 4080 | 20 of 20 | 0.2 s | 12 of 12 |
+| Ministral 3 8B | RTX 4080 | 20 of 20 | 0.33 s | 11 of 12 |
+| Gemma 4 26B | RTX 4080 | 20 of 20 | 0.98 s | 12 of 12 |
+| Inkling 2 Mini | RTX 4080 | 20 of 20 | 1.5 s | 12 of 12 |
+| Qwen4 35B A3B | RTX 4080 | 39 of 40 | 2.8 to 4 s | 12 of 12 |
+| Qwen4 35B A3B | L40S | 20 of 20 | 0.5 s | 12 of 12 |
+| Gemma 4 31B | L40S | 20 of 20 | 0.61 s | 12 of 12 |
+| Inkling 2 Mini | L40S | 20 of 20 | 0.9 s | 10 of 12 |
+| Qwen3.8 27B | L40S | 20 of 20 | 1.24 s | 12 of 12 |
+| Nemotron 3.5 Super | RTX PRO 6000 | 20 of 20 | 0.48 s | 12 of 12 |
+| Muse Glimmer 1.5 | RTX PRO 6000 | 20 of 20 | 2.83 s | 12 of 12 |
+
+llama.cpp on the RTX 4080, vLLM on the other two. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times.
+
+## Using a computer
+
+The [browser agent](browser.md) on our practice flight site, `evals/flights.html`: fill in the form, close a pop-up, and choose the cheapest nonstop flight, which sells out just then. A run is right if the page to review the right flight is showing at the end. RTX 4080, up to 90 seconds.
+
+| Model | | Right | Time |
+| --- | --- | --- | --- |
+| Qwen3.5 9B, in vLLM | | 4 of 4 | 26 to 28 s |
+| Qwen3.5 9B, in vLLM | The connection is cut for 2 seconds | 5 of 5 | 24 to 25 s |
+| Qwen3.5 9B, in vLLM | A shorter request, which doesn't say when the task is complete | 0 of 5 | Stopped at the list of flights |
+| Qwen3.5 4B, in llama.cpp | The same shorter request | 1 of 5 | Time ran out |
+
+This is one task, and the runs of a row are much alike. Say what "done" looks like: it made the difference here. Gemma 4 12B, with four functions of our own in place of the browser agent and the shorter request, missed the page's menus in 3 of 3 runs.
+
+The recording in the README is one of the five runs with a cut. It is drawn again from the logged actions and their times, and begins 4 seconds in, after a few presses that led nowhere.
+
+## Breaks
+
+Three sessions of 20 minutes each, on version 0.5.0. The network, openpersist and the model server failed in turn, every 15 to 30 seconds. The model is a script that counts, so that nothing can go missing unseen. `evals/pipes.py`
+
+| | |
+| --- | --- |
+| Breaks | 167 |
+| Function calls | 8,389, none lost, doubled or out of order |
+| Messages | 1,079, each reached the model once |
+| Time to go on, once a break was over | 0.7 s median, 9.5 s at most |
+
+| What broke | Times | Goes on after, median |
+| --- | --- | --- |
+| The connection is cut | 16 | 0.7 s |
+| The network is silent for 3 to 25 s | 16 | 0.3 s |
+| openpersist crashes | 17 | 1.0 s |
+| openpersist is away for 8 s | 17 | 1.8 s |
+| The model server is away for 8 s | 17 | 0.5 s |
+| The model server is too busy for 8 s | 16 | 0.6 s |
+| The model server breaks off or ends early | 35 | 0.3 s |
+| The model server hangs, or sends nothing useful | 33 | 3.9 s |
+
+## Slow connections
+
+The time from the end of a function until the model is asked with the new screen, on a made-up line, for a web page with a 1280x720 screen full of text. `evals/lines.py`
+
+| Upload | What changed | WebSocket | WebRTC |
+| --- | --- | --- | --- |
+| 5 Mbit/s | One line | 0.24 s | 0.05 s |
+| | The whole screen | 0.23 s | 0.12 s |
+| 2 Mbit/s, 1% lost | One line | 0.55 s | 0.08 s |
+| | The whole screen | 0.54 s | 0.28 s |
+| 1 Mbit/s, 3% lost | One line | 1.06 s | 0.12 s |
+| | The whole screen | 1.05 s | 0.65 s |
+
+## Speech
+
+How many words are wrong, on 60 English recordings of people reading aloud from LibriSpeech, on an i5-13600K. `evals/writing.py`
+
+| Written down by | Words wrong | Ready after the pause | Processor time for a second of speech |
+| --- | --- | --- | --- |
+| Nemotron 3.5 ASR, which `openpersist up` uses | 3.8% | at once | 0.19 s |
+| FastConformer, `--ears fastconformer` | 3.4% | 0.02 s | 0.15 s |
+| Gemma 4 12B itself, on an RTX 4080 | 4.4% | 0.3 s | on the graphics card |
+
+In other languages, with 50 harder recordings each, Nemotron got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French.
+
+### Acting before the sentence ends
+
+A model can [call functions while someone is still speaking](protocol.md#acting-while-someone-speaks). 24 spoken requests, Gemma 4 12B on an RTX 4080. `evals/spoken.py`
+
+| | Right | First call |
+| --- | --- | --- |
+| Waits for the pause, the default | 24 of 24 | 1.1 s after the last word |
+| Acts while someone speaks | 22 of 24 | 2.3 s before the last word |
+
+## Agents
+
+[Fourteen open source agents](agents.md) and [six frameworks](frameworks.md) held a session with their own live connection, and called their functions. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
+
+TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
+
+## Repeat it
+
+[Checks with a real model](evals.md) says how. Tell us [what you get](https://github.com/Kickass-Labs/openpersist/discussions) on your own computer.
