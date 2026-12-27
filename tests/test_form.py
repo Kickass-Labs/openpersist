@@ -110,7 +110,7 @@ class Server:
             called.append({"index": len(called), "function": {"name": name, "arguments": arguments}})
         if body.get("verbose"):
             self.shown += 1
-            message = {"tool_calls": called} if raw[0] == "@" else {"content": raw}
+            message = {"tool_calls": called} if "@" in raw else {"content": raw}
             return httpx.Response(
                 200,
                 json={
@@ -120,7 +120,7 @@ class Server:
                 },
             )
         self.full += 1
-        delta = {"tool_calls": called} if raw[0] == "@" else {"content": raw}
+        delta = {"tool_calls": called} if "@" in raw else {"content": raw}
         event = {"choices": [{"delta": delta, "finish_reason": "stop"}]}
         return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
 
@@ -207,6 +207,62 @@ async def test_the_model_still_chooses_between_functions():
     assert server.full == 2
     assert (await says(engine, [CLICK, WAIT]))[0] == [("click_nothing", {})]
     assert server.full == 2
+
+
+async def test_functions_without_arguments_share_a_form():
+    server = Server("@left()")
+    engine, moves = await engine_with(server), [tool(name) for name in ("left", "right", "up", "down")]
+    await says(engine, moves)
+    for name in ("right", "up", "down", "left"):
+        server.writes = [f"@{name}()"]
+        assert (await says(engine, moves))[0] == [(name, {})]
+    assert (server.full, server.shown) == (1, 1)
+
+
+async def test_a_model_may_begin_its_call_in_two_ways():
+    """Gemma 4 writes an empty thought before one that follows on a function's result."""
+    server = Server("@left()")
+    engine, moves = await engine_with(server), [tool(name) for name in ("left", "right")]
+    await says(engine, moves)
+    server.writes = ["<thought></thought>@right()"]
+    assert (await says(engine, moves))[0] == [("right", {})]
+    assert server.full == 2
+    for writes in ("<thought></thought>@left()", "@right()", "<thought></thought>@right()"):
+        server.writes = [writes]
+        await says(engine, moves)
+    assert (server.full, server.shown) == (2, 2)
+
+
+async def test_if_there_has_to_be_one_call_the_name_is_all_that_is_asked_for():
+    server = Server("@left()")
+    engine, moves = await engine_with(server), [tool(name) for name in ("left", "right", "up", "down")]
+    talk = [{"role": "user", "content": "Do it"}]
+
+    async def move(**options):
+        server.asked = []
+        parts = [part async for part in engine.stream(talk, moves, **options)]
+        for making in list(engine._making):
+            await making
+        return next(part for part in parts if isinstance(part, list))[0]["name"], server.asked
+
+    await move(must_call=True, one_call=True)
+    server.writes = ["@up()"]
+    assert await move(must_call=True, one_call=True) == ("up", ["@"])
+    assert await move(one_call=True) == ("up", ["", "@"])
+    assert await move() == ("up", ["", "@", "@up()"])
+    talk.append({"role": "tool", "content": "ok"})  # what comes before a call may be another there
+    assert await move(must_call=True, one_call=True) == ("up", ["", "@"])
+
+
+async def test_functions_that_come_up_one_by_one_do_not_end_it():
+    server = Server("@f0(x=1)")
+    engine, tools = await engine_with(server), [tool(f"f{n}", x="integer") for n in range(8)]
+    for n in range(8):
+        server.writes = [f"@f{n}(x=1)"]
+        await says(engine, tools)
+    assert server.full == 8
+    await says(engine, tools)
+    assert server.full == 8
 
 
 @pytest.mark.parametrize("instead", ["Hello", "@click(x=7,y=8)@click(x=1,y=2)"])

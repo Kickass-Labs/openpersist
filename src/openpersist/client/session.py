@@ -85,6 +85,7 @@ async def connect(
     pause: float | None = 0.5,
     early: float | None = None,
     language: str = "",
+    one_at_a_time: bool = False,
     transport: str = "websocket",
 ) -> AsyncIterator["LiveSession"]:
     """Opens a session, or picks up an earlier one if you give its id as `session`.
@@ -94,7 +95,8 @@ async def connect(
     rate of what you give to `hear`. A `pause` in speech of this many seconds starts an answer; with None, only
     `answer` does. With `early`, the model can also call your functions while someone is still speaking: it is asked
     again after this many seconds of new speech, such as 0.3. `language`, such as "de", helps to write speech down;
-    without it, the server finds out which one is spoken.
+    without it, the server finds out which one is spoken. With `one_at_a_time`, the model calls one function, sees what
+    came of it, and only then calls the next. Each call then begins sooner.
     """
     if transport not in ("websocket", "webrtc"):
         raise ValueError('transport must be "websocket" or "webrtc"')
@@ -116,6 +118,8 @@ async def connect(
         settings["audio"]["input"]["transcription"] = {"language": language}
     if instructions is not None:
         settings["instructions"] = instructions
+    if one_at_a_time:
+        settings["parallel_tool_calls"] = False
     live = LiveSession(
         server.rstrip("/"),
         key or os.environ.get("OPENPERSIST_KEY", ""),
@@ -345,7 +349,11 @@ class LiveSession:
         session = json.loads(await socket.recv())["session"]
         self.id, self.model = session["id"], session["model"]
         self._hears = "audio" in session.get("input_modalities", ["audio"])  # an older server doesn't say
-        changed = {k: v for k, v in self._settings.items() if k in ("instructions", "tools", "audio")}
+        changed = {
+            k: v
+            for k, v in self._settings.items()
+            if k in ("instructions", "tools", "parallel_tool_calls", "audio")
+        }
         if any(session.get(k) != v for k, v in changed.items()):
             await _send_on(socket, "session.update", session=self._settings)
             event = json.loads(await socket.recv())

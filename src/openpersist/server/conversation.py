@@ -144,7 +144,14 @@ NOTHING_NEW = (
 GO_ON = "(Go on.)"
 RECALLED = "recalled"  # why an answer is stopped: something was seen before, and is to be reported at once
 MAX_EARLY_TEXT = 200  # letters after which a model that talks instead of calling something is not listened to
-OPTIONS = ("instructions", "output_modalities", "tools", "tool_choice", "max_output_tokens")
+OPTIONS = (
+    "instructions",
+    "output_modalities",
+    "tools",
+    "tool_choice",
+    "parallel_tool_calls",
+    "max_output_tokens",
+)
 NOT_WRITTEN = "(The user said something here that could not be written down.)"
 GOES_ON = "(The same recording goes on.)"
 DELETED = "(The app deleted this result.)"
@@ -173,7 +180,6 @@ OPENAIS = {
     *(
         "include",
         "model",
-        "parallel_tool_calls",
         "reasoning",
         "speed",
         "temperature",
@@ -224,6 +230,7 @@ class Options:
     tools: dict[str, dict] = field(default_factory=dict)
     choice: str | dict = "auto"  # the client's tool_choice
     most: int | None = None  # tokens in one answer
+    parallel: bool = True  # the client's parallel_tool_calls: whether one answer may have several calls
     metadata: dict | None = None
 
     def usable(self) -> tuple[list[dict], bool]:
@@ -452,6 +459,7 @@ class Conversation:
             "instructions": self.options.instructions,
             "tools": [{"type": "function", **tool} for tool in self.options.tools.values()],
             "tool_choice": self.options.choice,
+            "parallel_tool_calls": self.options.parallel,
             "max_output_tokens": self.options.most or "inf",
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
             "output_modalities": ["text"],
@@ -468,7 +476,8 @@ class Conversation:
                 case "settings":
                     tools = {tool["name"]: tool for tool in data["tools"]}
                     choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
-                    self.options = Options(data["instructions"], tools, choice, most)
+                    parallel = data.get("parallel_tool_calls", True)
+                    self.options = Options(data["instructions"], tools, choice, most, parallel)
                     self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
                     self._writes_down = data["listening"]["transcription"] is not None
                     self._language = (data["listening"]["transcription"] or {}).get("language", "")
@@ -720,6 +729,7 @@ class Conversation:
             "instructions": options.instructions,
             "tools": list(options.tools.values()),
             "tool_choice": options.choice,
+            "parallel_tool_calls": options.parallel,
             "max_output_tokens": options.most,
         }
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
@@ -758,7 +768,7 @@ class Conversation:
             tools = {tool["name"]: tool for tool in (_tool(t) for t in asked["tools"] if t not in others)}
             if tools and not self.engine.calls_tools:
                 raise BadEvent(f"{self.model} can't call tools")
-        choice, most = now.choice, now.most
+        choice, most, parallel = now.choice, now.most, now.parallel
         if isinstance(choice, dict) and choice["name"] not in tools:
             choice = "auto"
         if asked.get("tool_choice") is not None:
@@ -769,7 +779,11 @@ class Conversation:
                 most = None
             elif type(most) is not int or not 1 <= most <= 4096:
                 raise BadEvent('max_output_tokens must be 1 to 4096, or "inf"')
-        return Options(instructions, tools, choice, most)
+        if asked.get("parallel_tool_calls") is not None:
+            parallel = asked["parallel_tool_calls"]
+            if not isinstance(parallel, bool):
+                raise BadEvent("parallel_tool_calls must be true or false")
+        return Options(instructions, tools, choice, most, parallel)
 
     def _see(self, image) -> None:
         frame = Frame(_image(image))
@@ -1720,9 +1734,10 @@ class Conversation:
         reporting = self._reporting(answer.options)
         plain = [tool["name"] for tool in tools if _takes_nothing(tool)]
         most, calls, unsaid = answer.options.most, [], 0
+        single = {} if answer.options.parallel else {"one_call": True}
         started, first = time.monotonic(), True
         async for part in self.engine.stream(
-            messages, tools, self.customer, self.id, must_call=must_call, max_tokens=most
+            messages, tools, self.customer, self.id, must_call=must_call, max_tokens=most, **single
         ):
             if first:
                 first = False
@@ -1764,7 +1779,7 @@ class Conversation:
                     self.used += part
                     self._last = part
                 case _:
-                    calls = part
+                    calls = part if answer.options.parallel else part[:1]
         kept = {answer.call_id(i) for i in range(len(calls))}
         if left := [id for id in answer.begun if id not in kept]:  # a model that repeated its call
             await self._break_off(answer, [answer.begun.pop(id) for id in left])
@@ -1841,7 +1856,10 @@ class Conversation:
             0 if new_frame or _count(turns[asked:], "frame") else 1,
             lambda _: OLD_FRAME,
         )
-        _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
+        # Without one, all that came after it has to be read again. In a game, an RTX 4080 read three
+        # small pictures at each step, and took 0.21 s for that. So several go at once, when there is no room for another.
+        if _count(turns[asked:], "frame") + new_frame > max(1, self.max_frames - _count(turns, "image_url")):
+            _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
         frames = _count(turns, "frame") + new_frame  # the model server's limit on images counts these too
         if _count(turns, "image_url") + frames > self.max_frames:
             _drop(turns, "image_url", max(0, self.keep_frames - frames), lambda _: FORGOTTEN["image_url"])

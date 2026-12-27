@@ -108,7 +108,9 @@ class Perfect(engines.ModelServer):
         self.so = {base64.b64encode(picture).decode(): so for picture, so in shown}
         self.asked = 0
 
-    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+    async def stream(
+        self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None, one_call=False
+    ):
         self.asked += 1
         pictures = [part for part in messages[-1]["content"] if part["type"] == "image_url"]
         await asyncio.sleep(self.takes)

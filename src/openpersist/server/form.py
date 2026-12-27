@@ -8,7 +8,7 @@ it would have written by itself.
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 NUMBER = set("+-.0123456789eE")
 SAYS = {"type", "description", "title", "examples", "default"}
@@ -23,7 +23,6 @@ class Form:
     opening: str  # up to the name
     printed: tuple[str, ...]  # from there up to the first value, between two values, and behind the last
     blanks: tuple[tuple[str, str], ...]  # the name and the kind of each value
-    start: int = -1  # the token that it begins with
 
     @property
     def only_says_what_is_so(self) -> bool:
@@ -44,11 +43,27 @@ class Forms:
 
     def __init__(self, tools: list[dict]):
         self.made: dict[str, Form | None] = {}  # None: it can't have one, or not yet
+        # What stands before the name, by the token that it begins with. Gemma 4 writes an empty thought before a call
+        # that follows on a function's result, and none before others.
+        self.openings: dict[int, str] = {}
+        self.after: dict[str, str] = {}  # the same by the role of the message before
+        self.missing = False  # whether the model just began in another way
+        self._plain = [tool["name"] for tool in tools if kinds(tool) == {}]
         self.trust = 3 if all(kinds(tool) is not None for tool in tools) else 0
 
     @property
     def usable(self) -> bool:
         return bool(self.trust and self.made and all(self.made.values()))
+
+    def add(self, new: Form, start: int, after: str) -> None:
+        self.after[after] = self.openings.setdefault(start, new.opening)
+        self.made[new.name] = new
+        if not new.blanks:  # the others without arguments are written alike
+            for name in self._plain:
+                if not self.made.get(name):
+                    self.made[name] = replace(
+                        new, name=name, printed=(new.printed[0].replace(new.name, name),)
+                    )
 
     def used(self, well: bool) -> None:
         self.trust = min(self.trust + 1, 5) if well else self.trust - 1

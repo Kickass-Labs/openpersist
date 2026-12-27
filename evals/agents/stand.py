@@ -34,7 +34,9 @@ class Scripted(ModelServer):
     async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
         return Reply(SAID)  # what the recording says, written down
 
-    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+    async def stream(
+        self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None, one_call=False
+    ):
         answer = self.answers[self.asked] if self.asked < len(self.answers) else ["Done."]
         self.asked += 1
         await asyncio.sleep(0.05)
