@@ -14,7 +14,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import ClassVar
 from urllib.parse import urlsplit
 
@@ -365,10 +365,10 @@ class ModelServer:
     def _is_strict(self, tool: dict) -> bool:
         return self.strict_tools and bool(tool["parameters"].get("properties"))
 
-    def _with_tools(self, body: dict, tools: list[dict], must_call: bool) -> dict:
+    def _with_tools(self, body: dict, tools: list[dict], must_call: bool, one_call: bool = False) -> dict:
         """The request of an answer that may call these, or has to."""
         required = {"tool_choice": "required"} if must_call else {}
-        single = {"parallel_tool_calls": False} if self.one_call else {}
+        single = {"parallel_tool_calls": False} if one_call or self.one_call else {}
         return body | {"tools": self._tools(tools)} | required | single
 
     async def read_ahead(
@@ -400,8 +400,10 @@ class ModelServer:
         *,
         must_call: bool = False,
         max_tokens: int | None = None,
+        one_call: bool = False,
     ) -> AsyncIterator[str | Piece | list[dict] | Usage]:
-        """Answers in the model's own way of calling tools. With `must_call`, it can't answer in words alone.
+        """Answers in the model's own way of calling tools. With `must_call`, it can't answer in words alone, and with
+        `one_call` it makes no more than one.
 
         Yields text and calls as they are written, then a list of the whole calls if there are any, and what it used
         if the server says.
@@ -416,7 +418,7 @@ class ModelServer:
             "stream_options": {"include_usage": True},
         }
         if tools:
-            body = self._with_tools(body, tools, must_call)
+            body = self._with_tools(body, tools, must_call, one_call)
         calls: dict[int, dict] = {}
         thoughts = Thoughts()
         used, too_long, complete, thought = None, False, False, False
@@ -664,7 +666,17 @@ class LlamaCpp(ModelServer):
             else ""
         )
 
-    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+    async def stream(
+        self,
+        messages,
+        tools,
+        customer="",
+        session="",
+        *,
+        must_call=False,
+        max_tokens=None,
+        one_call=False,
+    ):
         fills = self.fills_in and tools and max_tokens is None and not self.thoughts
         key = json.dumps([self._ways[0], self._tools(tools)]) if fills else ""
         if fills and key not in self._forms:
@@ -673,28 +685,38 @@ class LlamaCpp(ModelServer):
             self._forms[key] = Forms(tools)
         forms = self._forms[key] if fills else None
         if forms and forms.usable:
-            filled = await self._filled_in(forms.made, messages, tools, customer, session)
-            forms.used(well=bool(filled))
+            filled = await self._filled_in(forms, messages, tools, customer, session, must_call, one_call)
+            forms.used(well=filled is not None)
             for part in filled or ():
                 yield part
             if filled:
                 return
         calls = []
         async with aclosing(
-            super().stream(messages, tools, customer, session, must_call=must_call, max_tokens=max_tokens)
+            super().stream(
+                messages,
+                tools,
+                customer,
+                session,
+                must_call=must_call,
+                max_tokens=max_tokens,
+                one_call=one_call,
+            )
         ) as parts:
             async for part in parts:
                 calls = part if isinstance(part, list) else calls
                 yield part
-        if forms and forms.trust and len(calls) == 1 and calls[0]["name"] not in forms.made:
-            forms.made[calls[0]["name"]] = None
+        new = forms and len(calls) == 1 and (forms.missing or calls[0]["name"] not in forms.made)
+        if new and forms.trust:
+            forms.missing = False
+            forms.made.setdefault(calls[0]["name"], None)
             making = asyncio.create_task(
-                self._make_form(forms.made, messages, tools, customer, session, must_call)
+                self._make_form(forms, messages, tools, customer, session, must_call)
             )
             self._making.add(making)
             making.add_done_callback(self._making.discard)
 
-    async def _make_form(self, made, messages, tools, customer, session, must_call) -> None:
+    async def _make_form(self, forms, messages, tools, customer, session, must_call) -> None:
         """Asks for the same call once more, because llama.cpp only shows what a model really wrote in a whole answer."""
         body = self._request(messages, None, customer, session) | {"max_tokens": MAX_REPLY, "verbose": True}
         try:
@@ -711,12 +733,15 @@ class LlamaCpp(ModelServer):
             if new := form(answer["__verbose"]["content"], call["function"], tool):
                 whole = new.opening + new.printed[0]
                 r = await self._http.post("/tokenize", json={"content": whole, "parse_special": True})
-                made[new.name] = replace(new, start=r.raise_for_status().json()["tokens"][0])
+                forms.add(new, r.raise_for_status().json()["tokens"][0], after=messages[-1]["role"])
         except (httpx.HTTPError, ValueError, LookupError) as e:
             log.info("%s: its calls are written in full: %s", self.model, type(e).__name__)
 
-    async def _filled_in(self, forms, messages, tools, customer, session) -> list | None:
-        """A call and what it took, or None if the model doesn't want to make one that it has a form for."""
+    async def _filled_in(
+        self, forms, messages, tools, customer, session, must_call=False, one_call=False
+    ) -> list | None:
+        """A call and what it took. None if the model wants something else than one call, and nothing in the list if the
+        function has no form yet."""
         media, used = _all_media(messages), Usage()
 
         async def more(text: str, kind: str = "", ends: str = "") -> tuple[str, list[int], bool]:
@@ -767,23 +792,29 @@ class LlamaCpp(ModelServer):
             if not prompt:
                 self.fills_in = False  # an older llama.cpp, or a template that leaves something out
                 return None
-            _, tokens, _ = await more(prompt)
-            known = [form for form in forms.values() if form and tokens[:1] == [form.start]]
-            if not known:
+            # If it has to call something, only the name is open. Each request takes some 30 ms beside the tokens.
+            opening = forms.after.get(messages[-1]["role"]) if must_call and len(tools) > 1 else None
+            if not opening:
+                _, tokens, _ = await more(prompt)
+                opening = forms.openings.get(tokens[0]) if tokens else None
+            if not opening:
+                forms.missing = True
                 return None
+            name = tools[0]["name"]
             if len(tools) > 1:
-                known = [form for form in known if form.opening == known[0].opening]
                 name = ""
                 while len(near := [t["name"] for t in tools if _may_be(t["name"], name)]) > 1:
-                    text, _, stops = await more(prompt + known[0].opening + name)
+                    text, _, stops = await more(prompt + opening + name)
                     if stops or not text:
                         return None
                     name += text
-                known = [form for form in known if [form.name] == near]
-                if not known:
+                if not near:
                     return None
-            [filled] = known
-            text, given = prompt + filled.opening + filled.printed[0], {}
+                name = near[0]
+            filled = forms.made.get(name)
+            if not filled:
+                return []
+            text, given = prompt + opening + filled.printed[0], {}
             for i, (key, kind) in enumerate(filled.blanks):
                 ends = filled.ends(i) if kind == "string" else ""
                 wrote, _, stops = await more(text, kind, ends)
@@ -791,7 +822,7 @@ class LlamaCpp(ModelServer):
                 if given[key] is None or (ends and not stops):
                     return None
                 text += (wrote if ends else wrote.strip()) + filled.printed[i + 1]
-            alone = len(tools) == 1 and filled.only_says_what_is_so
+            alone = one_call or len(tools) == 1 and filled.only_says_what_is_so
             if not alone and not (await more(text))[2]:
                 return None  # it wants to say or do more
         except httpx.HTTPStatusError:  # the whole request says what is wrong, if it goes wrong too
@@ -1038,8 +1069,10 @@ class InklingOnVLLM(VLLM):
         effort = {"chat_template_kwargs": {"reasoning_effort": "none"}}
         return kept_apart | effort | _held_to(_says(pattern))
 
-    def _with_tools(self, body: dict, tools: list[dict], must_call: bool) -> dict:
-        calls = {"type": "plus", "content": {"type": "or", "elements": [_calls(tool) for tool in tools]}}
+    def _with_tools(self, body: dict, tools: list[dict], must_call: bool, one_call: bool = False) -> dict:
+        calls = {"type": "or", "elements": [_calls(tool) for tool in tools]}
+        if not one_call:
+            calls = {"type": "plus", "content": calls}
         reply = {"type": "sequence", "elements": [{"type": "optional", "content": _says(None)}, calls]}
         if not must_call:
             reply = {"type": "or", "elements": [_says(None), reply]}

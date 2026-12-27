@@ -129,7 +129,9 @@ class Asker(ModelServer):
     def __init__(self, steps: int):
         self.steps, self.asked = steps, []
 
-    async def stream(self, messages, tools, customer="", session="", must_call=False, max_tokens=None):
+    async def stream(
+        self, messages, tools, customer="", session="", must_call=False, max_tokens=None, one_call=False
+    ):
         pictures = [p for m in messages if isinstance(m["content"], list) for p in m["content"]]
         pictures = [p["image_url"]["url"] for p in pictures if p["type"] == "image_url"]
         self.asked.append((time.monotonic(), pictures[-1] if pictures else None))

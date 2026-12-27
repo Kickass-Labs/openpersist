@@ -36,6 +36,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
 | `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself |
+| `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
 
 ## Give it functions
 

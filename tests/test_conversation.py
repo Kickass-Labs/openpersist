@@ -58,7 +58,9 @@ class Talker(ModelServer):
         self.recordings += 1
         return Reply(f"Words {self.recordings}")
 
-    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+    async def stream(
+        self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None, one_call=False
+    ):
         self.asked.append((must_call, max_tokens))
         self.prompts.append(json.loads(json.dumps(messages)))
         self.tools.append([tool["name"] for tool in tools])
@@ -749,22 +751,44 @@ async def test_a_silent_answer_is_followed_by_another_look(store):
 
 async def test_the_model_sees_what_its_own_steps_changed_but_no_screen_from_before_the_request(store):
     """With only the newest screen, Gemma 4 12B went on pressing after its job was done."""
-    engine = Talker(["Hello."], *[[press(x)] for x in "abcd"], ["Done."])
+    engine = Talker(["Hello."], *[[press(x)] for x in "abcdefg"], ["Done."])
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "before.")
         await send(socket, "response.create")
         await until(socket, "response.done")
-        await type_text(socket, "Press all four.")
-        for i in range(5):
+        await type_text(socket, "Press them all.")
+        for i in range(8):
             await show(socket, f"step{i}.")
             await send(socket, "response.create")
             events = await until(socket, "response.done")
-            if i < 4:
+            if i < 7:
                 await answer(socket, the_call(events))
-    names = ["before.", *(f"step{i}." for i in range(5))]
+    names = ["before.", *(f"step{i}." for i in range(8))]
     seen = [[name for name in names if IMAGE + name in json.dumps(prompt)] for prompt in engine.prompts]
-    assert seen == [names[:1], names[1:2], names[1:3], names[1:4], names[2:5], names[3:6]]
+    assert seen[0] == names[:1]
+    # Taking one away makes the model read all that came after it again. So several go at once, when six are there.
+    assert [(steps[0], len(steps)) for steps in seen[1:]] == [
+        *(("step0.", n) for n in range(1, 7)),
+        *(("step4.", n) for n in (3, 4)),
+    ]
+
+
+async def test_an_app_can_have_one_call_at_a_time(store):
+    engine = Talker([[press("a")[0], press("b")[0]]], [press("c")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "session.update", session={"parallel_tool_calls": False})
+        session = (await until(socket, "session.updated"))[-1]["session"]
+        assert (session["parallel_tool_calls"], session["not_supported"]) == (False, [])
+        await type_text(socket, "Press a and b.")
+        await send(socket, "response.create")
+        [call] = [
+            item
+            for item in (await until(socket, "response.done"))[-1]["response"]["output"]
+            if item["type"] == "function_call"
+        ]
+        assert json.loads(call["arguments"]) == json.loads(press("a")[0]["arguments"])
 
 
 async def test_steps_make_room_for_the_users_pictures(store):
