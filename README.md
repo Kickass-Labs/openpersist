@@ -146,6 +146,8 @@ And the connection around the model:
 | Speech written down | 3.8% of the words wrong, ready as soon as the pause is noticed |
 | First function call while someone still speaks, if you turn that on | 2.3 s before the last word, 22 of 24 right |
 
+And with an agent: Freefall got 40 of 40 small tasks right with openpersist, and 20 alone. In a real app, JupyterLab, it was a tie, and Opensky did worse. [The whole comparison](docs/benchmarks.md#with-and-without-openpersist)
+
 [All benchmarks](docs/benchmarks.md), and [how to run them yourself](docs/evals.md).
 
 ## Roadmap

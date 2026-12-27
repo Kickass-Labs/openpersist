@@ -511,6 +511,7 @@ async def running(
     free: float = 0,
     ears: Callable[[], Words | None] | None = None,
     ahead: bool = False,
+    reflexes: bool = False,
 ):
     """The service with a model in our own llama.cpp, ready to take sessions. With `ahead`, the model reads new pictures
     before anyone asks for an answer, which only always helps if llama.cpp keeps everything that it has read."""
@@ -522,7 +523,7 @@ async def running(
     )
     engine = LlamaCpp(url, name)
     engine.hears, engine.context, engine.ahead = bool(model.hears), CONTEXT, ahead
-    engine.thoughts = model.thoughts
+    engine.thoughts, engine.reflexes = model.thoughts, reflexes
     try:
         # The port first: if another one is running already, this says so before a long download.
         async with serving(engine, port, home, origins, ears) as listening:
@@ -674,7 +675,7 @@ async def up(a: argparse.Namespace) -> None:
                 )
             if not engine.hears and a.ears == "none":
                 print("It takes no sound. Leave out --ears to have speech written down for it.", flush=True)
-            engine.ahead = bool(a.ahead) and engine.keeps_prompts
+            engine.ahead, engine.reflexes = bool(a.ahead) and engine.keeps_prompts, a.reflexes
             if a.ahead and not engine.ahead:
                 print("--ahead does nothing here: it needs llama.cpp or vLLM.", flush=True)
             if downloads := _speech_download(a.ears, a.folder):
@@ -697,9 +698,8 @@ async def up(a: argparse.Namespace) -> None:
             flush=True,
         )
     ahead = reads_ahead(computer, model) if a.ahead is None else a.ahead
-    await _serve(
-        running(chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead), a.port, name
-    )
+    session = running(chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead, a.reflexes)
+    await _serve(session, a.port, name)
 
 
 async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
@@ -802,6 +802,12 @@ def main(arguments: list[str]) -> None:
         action=argparse.BooleanOptionalAction,
         help="let the model read each new picture at once, so that answers start sooner. Keeps the graphics card"
         " busier. On if you leave it out and an NVIDIA card with 16 GB or more has room for it",
+    )
+    p.add_argument(
+        "--reflexes",
+        action="store_true",
+        help="for functions marked with openpersist.once: when a screen comes back that the model has judged, act at once"
+        " instead of asking it again. An experiment",
     )
     p.add_argument(
         "--port", type=int, default=8080, help="where your program connects; 8080 if you leave it out"

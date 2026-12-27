@@ -46,6 +46,14 @@ def ready(url: str, seconds: float = 180) -> None:
     sys.exit(f"{url} did not answer")
 
 
+def warm_up(model: str) -> None:
+    """The first answer of a server is slow, whoever asks for it."""
+    ask = {"model": model, "max_tokens": 8, "messages": [{"role": "user", "content": "Say hello."}]}
+    url = f"http://127.0.0.1:{MODEL}/v1/chat/completions"
+    request = urllib.request.Request(url, json.dumps(ask).encode(), {"Content-Type": "application/json"})
+    urllib.request.urlopen(request, timeout=180).read()
+
+
 def table(rows: list[dict]) -> str:
     names = list(dict.fromkeys((r["name"], r["task"]) for r in rows))
     lines = [
@@ -95,23 +103,22 @@ def main():
     def start(command, log):
         with open(folder / log, "wb") as file:
             started.append(subprocess.Popen([str(c) for c in command], stdout=file, stderr=subprocess.STDOUT))
+        return started[-1]
 
+    server = [
+        a.llama_server,
+        "-m",
+        a.weights,
+        "--mmproj",
+        a.eyes,
+        "--alias",
+        a.model,
+        "--port",
+        MODEL,
+        *FLAGS,
+    ]
     try:
-        start(
-            [
-                a.llama_server,
-                "-m",
-                a.weights,
-                "--mmproj",
-                a.eyes,
-                "--alias",
-                a.model,
-                "--port",
-                MODEL,
-                *FLAGS,
-            ],
-            "model.log",
-        )
+        model = start(server, "model.log")
         start([sys.executable, HERE / "meter.py", f"http://127.0.0.1:{MODEL}", METER, meter], "meter.log")
         ready(f"http://127.0.0.1:{MODEL}/health")
         ready(f"http://127.0.0.1:{METER}/health")
@@ -134,8 +141,15 @@ def main():
                     f"openpersist{n}.log",
                 )
                 ready(f"http://127.0.0.1:{ports[name]}/health")
-        for n in range(a.rounds):  # the sides take turns, so that a slower minute hits them all
-            for name in sides:
+        for n in range(a.rounds):
+            if n:  # once a server went wrong in a way that lasted, and every later answer had a wrong form
+                model.terminate()
+                model.wait()
+                model = start(server, f"model{n}.log")
+                ready(f"http://127.0.0.1:{MODEL}/health")
+            warm_up(a.model)
+            turn = n % len(sides)  # the sides take turns, so that a slower minute hits them all
+            for name in sides[turn:] + sides[:turn]:
                 side = SIDES[name][0]
                 clone = folder / (a.agent if side == "alone" else f"{a.agent}-op")
                 one = folder / "one.jsonl"

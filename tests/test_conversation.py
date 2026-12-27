@@ -1402,3 +1402,108 @@ async def test_an_app_that_only_sends_its_screen_with_a_request_is_never_kept_wa
             await until(socket, "response.done")
             await asyncio.sleep(1.1)
     assert engine.tools == [["press"]] * 3
+
+
+async def test_a_model_is_told_that_its_step_changed_nothing_and_stopped_if_it_goes_on(store, monkeypatch):
+    """Ministral 3 8B told the user that a folder was made. Gemma 4 12B did the same two steps for a minute."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.05)
+    steps = ["File", "New", "File", "Cat", "File", "File", "New", "File"]
+    engine = Talker(*([press(step)] for step in steps), ["I can't open it."], [press("File")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Open the file.")
+        await send(socket, "response.create")
+        for step in steps:
+            await answer(socket, the_call(await until(socket, "response.done")))
+            if step == "Cat":
+                await show_in_message(socket, IMAGE + "new")
+            await send(socket, "response.create")
+        assert "I can't open it." in json.dumps(await until(socket, "response.done"))
+        await type_text(socket, "Once more.")
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    last = [json.dumps(prompt[-1]) for prompt in engine.prompts]
+    told = [False, True, True, True, False, True, True, True, False, False, True]
+    assert ["last call. If" in words for words in last] == told
+    assert ["the same thing 5 times" in words for words in last] == [n == 8 for n in range(11)]
+    assert [n for n, tools in enumerate(engine.tools) if not tools] == [8]
+
+
+async def test_a_picture_that_comes_late_after_a_step_is_an_effect(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.05)
+    engine = Talker([press("Cat")], written("press", '{"button": ', '"Dog"}'), ["Done."])
+    begun, go, original = asyncio.Event(), asyncio.Event(), engine.stream
+
+    async def stream(*args, **options):
+        async for part in original(*args, **options):
+            yield part
+            if len(engine.prompts) == 2 and not begun.is_set():
+                begun.set()
+                await go.wait()
+
+    engine.stream = stream
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Press the cat.")
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await until(socket, "conversation.item.done")
+        await send(socket, "response.create")
+        await begun.wait()
+        await show_in_message(socket, IMAGE + "late")
+        go.set()
+        await until(socket, "response.done")
+    assert "had no effect" in json.dumps(engine.prompts[1][-1])
+    assert "late" in json.dumps(engine.prompts[2][-1]) and "had no effect" not in json.dumps(
+        engine.prompts[2][-1]
+    )
+
+
+async def test_a_function_that_never_changes_the_screen_is_not_said_to_have_no_effect(store, monkeypatch):
+    """Freefall's `say` shows the user a message. Told that it had no effect, Gemma 4 12B said it again and again."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.05)
+    say = {"name": "say", "arguments": '{"text": "Done."}'}
+    tools = [PRESS, PRESS | {"name": "say", "parameters": {"type": "object", "properties": {"text": {}}}}]
+    engine = Talker([press("New")], *([[say]] for _ in range(6)), [press("New")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, tools=tools)
+        await show_in_message(socket, IMAGE)
+        await type_text(socket, "Make a folder.")
+        await send(socket, "response.create")
+        for n in range(8):
+            await answer(socket, the_call(await until(socket, "response.done")))
+            if n == 0:
+                await until(socket, "conversation.item.done")
+                await show_in_message(socket, IMAGE + "new")
+            await send(socket, "response.create")
+        await until(socket, "response.done")
+    last = [json.dumps(prompt[-1]) for prompt in engine.prompts]
+    assert ["no effect" in words for words in last] == [False] * 8 + [True]
+    assert all(engine.tools)
+
+
+async def test_a_model_is_told_which_rule_its_call_broke_however_long_the_call_was(store):
+    """OpenDive takes one step per call, and Gemma 4 12B gave it four, twice in a row."""
+    steps = {"type": "array", "maxItems": 1, "items": {"type": "object"}}
+    tool = PRESS | {"name": "desktop", "parameters": {"type": "object", "properties": {"steps": steps}}}
+
+    def click(times):
+        many = [
+            {"action": "click", "x": 100 + n, "y": 200, "why": "The button is here."} for n in range(times)
+        ]
+        return [{"name": "desktop", "arguments": json.dumps({"steps": many})}]
+
+    engine = Talker([click(4)], [click(1)])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, tools=[tool])
+        await type_text(socket, "Press them all.")
+        await send(socket, "response.create")
+        assert len(json.loads(the_call(await until(socket, "response.done"))["arguments"])["steps"]) == 1
+    assert 'steps must keep to {"maxItems": 1}' in engine.prompts[1][-1]["content"][0]["text"]

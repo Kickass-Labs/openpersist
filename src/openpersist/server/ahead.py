@@ -9,12 +9,18 @@ would without it.
 import asyncio
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 
 from openpersist.server.engine import EngineError
 from openpersist.server.metrics import metrics
 
 log = logging.getLogger(__name__)
 
+FREELY = 2  # readings after an answer that follow each other at once, if they are to be few
+AT_ONCE = (
+    0.01  # seconds in which an app that has said something also asks for the answer, if it wants one now
+)
+LONGEST = 16  # seconds between later ones; the pause doubles from one second on
 Start = tuple[list[dict], list[dict]]  # messages and tools
 
 
@@ -22,8 +28,11 @@ class Ahead:
     def __init__(self, engine, customer: str, session: str, start: Callable[[], Start | None]):
         """`start` says how the next prompt will begin as far as anyone knows now, or None if that isn't clear."""
         self._engine, self._customer, self._session, self._start = engine, customer, session, start
+        self.patient = False  # whether to read less and less while nobody asks for an answer
+        self._readings = 0  # since the last answer
         self._news = asyncio.Event()
         self._answering = False
+        self._rested = asyncio.Event()
         self._reading: asyncio.Task | None = None
         self._last: Start | None = None  # what is being read, or was read last
 
@@ -31,15 +40,23 @@ class Ahead:
         """Something is new, so the next prompt may begin in another way."""
         self._news.set()
 
+    def hurry(self) -> None:
+        """An answer will be wanted soon."""
+        self._readings = 0
+        self._rested.set()
+        self.look()
+
     async def run(self) -> None:
         """Reads one thing at a time, and always the newest, so that frames never pile up."""
         try:
             while True:
                 await self._news.wait()
+                await asyncio.sleep(AT_ONCE)  # reading for an answer that is due already only holds it up
                 self._news.clear()
                 if self._answering or not (start := self._start()) or not self._worth_it(start):
                     continue
                 self._last = start
+                self._readings += 1
                 self._reading = asyncio.create_task(
                     self._engine.read_ahead(*start, self._customer, self._session), name="read ahead"
                 )
@@ -51,9 +68,17 @@ class Ahead:
                     if not isinstance(error, EngineError):
                         raise error
                     log.info("session %s: not read ahead: %s", self._session, error)
+                await self._rest()
         finally:
             if self._reading:
                 self._reading.cancel()
+
+    async def _rest(self) -> None:
+        """Freefall sends a picture for each blink of a text cursor. Reading them all took a third of the GPU's time."""
+        if self.patient and self._readings >= FREELY and not self._answering:
+            self._rested.clear()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._rested.wait(), min(2 ** (self._readings - FREELY), LONGEST))
 
     def _worth_it(self, start: Start) -> bool:
         """A few more words are read faster than another request takes."""
@@ -81,7 +106,7 @@ class Ahead:
     def answered(self) -> None:
         self._answering = False
         self._last = None  # what the answer wrote is new to the next prompt, and may have pushed this out
-        self.look()
+        self.hurry()
 
 
 def _begins(messages: list[dict], start: list[dict]) -> bool:
