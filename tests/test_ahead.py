@@ -6,11 +6,23 @@ import json
 import httpx
 import pytest
 from service import answer, serving, show
-from test_conversation import FOREVER, PRESS, Talker, begin, press, sound, speak, the_call, type_text, until
+from test_conversation import (
+    FOREVER,
+    PRESS,
+    Talker,
+    begin,
+    press,
+    show_in_message,
+    sound,
+    speak,
+    the_call,
+    type_text,
+    until,
+)
 from websockets.asyncio.client import connect
 
 from openpersist.server.ahead import _begins
-from openpersist.server.engine import VLLM, LlamaCpp, Reply, Unavailable
+from openpersist.server.engine import VLLM, EngineError, LlamaCpp, Reply, Unavailable
 
 
 class Reader(Talker):
@@ -222,3 +234,66 @@ async def test_typed_words_alone_are_not_worth_another_request(store):
         await socket.send('{"type": "response.create"}')
         await until(socket, "response.done")
         assert _begins(engine.prompts[0], engine.starts[0][0])
+
+
+async def test_a_screen_that_blinks_by_itself_is_read_less_and_less(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    engine = Reader(["Done."], ["Yes."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, "data:image/png;base64,0")
+        await type_text(socket, "Write it.")
+        await socket.send('{"type": "response.create"}')
+        await until(socket, "response.done")
+        engine.starts.clear()
+        for n in range(1, 11):
+            await show_in_message(socket, f"data:image/png;base64,{n}")
+            await asyncio.sleep(0.05)
+        assert 1 <= len(engine.starts) <= 2
+        await type_text(socket, "Is it on?")
+        await socket.send('{"type": "response.create"}')
+        await until(socket, "response.done")
+        assert "10" in frames(engine.prompts[-1])
+        engine.starts.clear()
+        await show_in_message(socket, "data:image/png;base64,new")  # after an answer it is read at once again
+        async with asyncio.timeout(0.8):
+            await have(lambda: engine.starts and "new" in frames(engine.starts[-1][0]))
+
+
+async def test_nothing_is_read_ahead_for_an_answer_that_is_asked_for_at_once(store):
+    """The answer would wait for another request that saves it nothing: 0.04 s with llama.cpp."""
+    engine = Reader(["Yes."], ["No."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for turn in (1, 2):
+            engine.log.clear()
+            await type_text(socket, f"Question {turn}?")
+            await asyncio.sleep(0.002)  # about what lies between two messages of an app
+            await socket.send('{"type": "response.create"}')
+            await until(socket, "response.done")
+            assert engine.log[0] == "asked"
+            await asyncio.sleep(0.05)  # what follows the answer is read
+
+
+async def test_a_llama_cpp_that_was_started_again_is_read_ahead_by_again():
+    """It takes only its own marker, which is another one after each start."""
+    marker, answers = "<__media_one__>", []
+
+    def reply(request):
+        if request.url.path == "/props":
+            return httpx.Response(200, json={"media_marker": marker})
+        if request.url.path == "/apply-template":
+            return httpx.Response(200, json={"prompt": "<__media_Xy12__><end>"})
+        answers.append(400 if marker not in json.loads(request.content)["prompt"]["prompt_string"] else 200)
+        return httpx.Response(answers[-1], json={})
+
+    engine = LlamaCpp("http://127.0.0.1:1", "m")
+    engine._http._transport, engine._http._mounts = httpx.MockTransport(reply), {}
+    content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    messages = [{"role": "user", "content": content}]
+    await engine.read_ahead(messages, [])
+    marker = "<__media_two__>"
+    with pytest.raises(EngineError):
+        await engine.read_ahead(messages, [])
+    await engine.read_ahead(messages, [])
+    assert answers == [200, 400, 200]

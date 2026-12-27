@@ -16,6 +16,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
 | `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
 | `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
+| `--reflexes` | [Acts at once on a screen that the model has judged before](#reactions-without-the-model). An experiment |
 | `--port 8080` | Where programs connect |
 | `--folder PATH` | Where downloads and saved sessions go |
 | `--llama-server PROGRAM` | Your own llama.cpp, instead of a download |
@@ -73,6 +74,7 @@ These are its settings:
 | `ENGINE_SESSION_HEADER` | A header that keeps a session on the same one of several model servers | none |
 | `ENGINE_SLEEPS` | `1` if its GPU stops while nobody uses it. Each new connection then wakes it | no |
 | `ENGINE_AHEAD` | `1` [reads each picture as it arrives](#answers-that-start-sooner) | no |
+| `ENGINE_REFLEXES` | `1` [acts at once on a screen that the model has judged before](#reactions-without-the-model) | no |
 | `MODEL` | The model's name, for the model server and for apps | needed |
 | `HEARS` | `1` if the model takes sound | no |
 | `MODELS` | A file with [several models](#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |
@@ -167,6 +169,7 @@ MODELS=models.toml openpersist-server
 | `company` | Who else gets the pictures and words, if it isn't you. Apps see it under `sent_to` in `/v1/models` |
 | `session_header` | A header that keeps a session on the same one of several model servers |
 | `ahead` | `true` [reads each picture as it arrives](#answers-that-start-sooner) |
+| `reflexes` | `true` [acts at once on a screen that the model has judged before](#reactions-without-the-model) |
 | `sleeps` | `true` if its GPU stops while nobody uses it. Each new connection then wakes it |
 | `thoughts` | Tokens that the model may think before it answers, on top of the answer. Set it to 60 for Qwen4, which otherwise sometimes says that it did something and didn't. A model that always thinks gets room for it by itself |
 
@@ -223,6 +226,19 @@ Median time until the answer begins:
 | The same, with a new picture every second | 0.94 s | 0.22 s |
 
 It also reads pictures that no answer needs. With one every second, that kept the RTX 4080 busy for 19% of the time, and the MacBook for 86%. On a computer that is short of memory, it takes about 2 GB more than `openpersist up` otherwise does. A picture that arrives together with the question gains nothing.
+
+## Reactions without the model
+
+An experiment, and off unless you turn it on: `openpersist up --reflexes`, `ENGINE_REFLEXES=1`, or `reflexes = true` for a model in `MODELS`.
+
+It is for functions marked with [`once`](python.md#let-it-speak-up-by-itself). The session remembers what the model said about each screen. When the same screen comes back, your function is called without asking the model again. A screen that is new still goes to the model.
+
+- **The first time takes as long as ever.** So does a camera, whose pictures are never quite the same.
+- **Mistakes are remembered too.** If the model misjudges a screen, the same mistake comes back with it, only faster.
+- **A clock doesn't get in the way.** If only a small spot differs that has kept changing before, your function is called at once, and the model checks that screen afterwards. If it disagrees, the session forgets what it had learned. The call has been made by then, so don't use this for something that can't be taken back.
+- **It is forgotten** when you change the instructions or the functions, when someone says something, and when the session ends or reconnects.
+
+On an RTX 4080 with `gemma-4-12b`, a call came 0.36 to 0.55 s after the screen changed, and less than 0.02 s after it when that screen came back. With a clock on the screen, that took until the fourth time. The model was asked 22 to 84% less, and as often as before with the clock. `evals/again.py` measures it.
 
 ## WebRTC
 

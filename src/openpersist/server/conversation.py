@@ -29,13 +29,15 @@ import re
 import time
 import uuid
 import wave
+from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 
+import numpy as np
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
 
 from openpersist.server import older
 from openpersist.server.ahead import Ahead, Start
@@ -51,6 +53,7 @@ from openpersist.server.engine import (
     Usage,
 )
 from openpersist.server.metrics import metrics
+from openpersist.server.reflex import Known, Likely, Reflexes, read
 from openpersist.server.session import MAX_IMAGE_CHARS, BadEvent
 from openpersist.server.store import SavedSession
 from openpersist.server.words import Following
@@ -106,6 +109,19 @@ STILL_THE_SAME = (
     "asked for. If it is done, say so. If your last step had no effect, do a different one. If you are waiting for "
     f"something to appear, call {WAIT}.)"
 )
+# After a call. Freefall says that a click went well, and sends no picture if nothing came of it. Ministral 3 8B then told
+# the user that it was done.
+NO_EFFECT = (
+    "(The screen looks the same as before your last call. If that call should have changed something on it, it had no "
+    "effect.)"
+)
+# Told only that, Gemma 4 12B did the same again for a minute, and counting the times for it didn't help. So it may then call
+# nothing, and the user hears of it.
+STUCK = (
+    "(You have now tried the same thing {times} times, and it had no effect. Stop trying. You can't call anything now. "
+    "Tell the user in one or two sentences what you couldn't do and what is in the way. Don't say that it is done.)"
+)
+TOO_OFTEN = 5  # times that the same call may have no effect until then
 # For functions that are called once for each time that something is so. At each look the model says of all of them whether
 # they are, and is not told what it said before. Offered one by one, next to keep_watching, Qwen3.5-9B called them hardly
 # ever, and with its earlier calls in sight Gemma 4 12B repeated them. Those that take arguments still stand by themselves.
@@ -126,6 +142,7 @@ NOTHING_NEW = (
     f"(Nothing is new since your last answer. If there is nothing more to do or say yet, call {WAIT}.)"
 )
 GO_ON = "(Go on.)"
+RECALLED = "recalled"  # why an answer is stopped: something was seen before, and is to be reported at once
 MAX_EARLY_TEXT = 200  # letters after which a model that talks instead of calling something is not listened to
 OPTIONS = ("instructions", "output_modalities", "tools", "tool_choice", "max_output_tokens")
 NOT_WRITTEN = "(The user said something here that could not be written down.)"
@@ -224,6 +241,7 @@ class Answer:
         self.early = early  # while someone is still speaking
         self.again = False  # whether the model chose to wait, and only the screen is new
         self.still = 0  # seconds that not even that has changed
+        self.no_effect = False  # whether an app that shows its screen sent no picture after the last call
         self.told = False  # whether the client knows of it
         self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
         self.text, self.calls, self.output = "", [], []
@@ -231,6 +249,9 @@ class Answer:
         self.call_ids: list[str] = []
         self.begun: dict[str, dict] = {}  # the calls that the client saw begin, by their ids
         self.usage: Usage | None = None
+        self.known: Known | None = None  # what is so, if that is known without the model
+        self.check: Likely | None = None  # what was acted on already, and the model is asked about now
+        self.so: dict[str, bool] | None = None  # what the model said is so
 
     def place(self) -> int:
         """Where the next item stands in the output."""
@@ -347,6 +368,12 @@ class Conversation:
         self._waits_for: list[Part] = []  # what the user had said when it chose that
         self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
         self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
+        self._in_vain: Counter[str] = (
+            Counter()
+        )  # steps that changed nothing, since the user last said something
+        # Functions that the screen has changed after. Others, such as one that shows the user a message, never change it, and
+        # Gemma 4 12B said the same thing four times when it read that this had no effect.
+        self._acts: set[str] = set()
         self._newer = False  # whether one came since the model was last asked
         self._asked = False  # whether the client asked for the next answer
         self._shown_at: float | None = None  # when such a message came that no answer was asked for yet
@@ -354,6 +381,10 @@ class Conversation:
         self._so: dict[str, float | None] = {}  # what was reported, and since when it is no longer so
         self._reports: dict[str, dict] = {}  # calls that report something, until their result comes
         self._changed = asyncio.Event()
+        self._reflexes = Reflexes() if engine.reflexes else None
+        self._framed = asyncio.Event()  # whether there is a frame that they have not seen
+        self._recalled: tuple[dict, Known] | None = None  # the frame that they know, until that is dealt with
+        self._check: tuple[dict, Likely] | None = None  # what was acted on, until the model has looked too
         self._ahead = Ahead(engine, customer, self.id, self._next_start) if engine.ahead else None
 
     async def run(self) -> None:
@@ -364,6 +395,8 @@ class Conversation:
         tasks = {answering, receiving, asyncio.create_task(self._write_down_forever())}
         if self._ahead:
             tasks.add(asyncio.create_task(self._ahead.run()))
+        if self._reflexes:
+            tasks.add(asyncio.create_task(self._recall_forever()))
         try:
             finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in finished:
@@ -724,7 +757,9 @@ class Conversation:
             return
         self._shown, self._frame = image, frame
         self.engine.get_ready(frame, self.id, frame=True)
-        if self._watching:
+        if self._reflexes and self._shows_what_is_so():
+            self._framed.set()
+        elif self._watching:
             self._want_answer()
 
     async def _hear(self, audio) -> None:
@@ -1017,6 +1052,7 @@ class Conversation:
             self._newer = True
             if self._calls:
                 self._meanwhile.add(id)
+                self._acts |= {call["name"] for call in self._calls.values()}
             self._notice_streams()
             if self._speech is None:  # some apps send one or two while someone speaks, and then no more
                 self._shown_at = self._shown_at or time.monotonic()
@@ -1030,21 +1066,34 @@ class Conversation:
         if self._shown_at is not None and time.monotonic() - self._shown_at > BY_ITSELF:
             self._streams = True
         self._shown_at = None
+        if self._ahead:
+            self._ahead.patient = self._streams and not self._shown
 
     def _show_result(self) -> None:
         """A picture came, so the model can see what its last calls did."""
+        if self._result_at is not None or self._now and self._now.no_effect:
+            self._acts |= self._last_names()
         self._result_at = None
         self._pictured.set()
+        if self._now and self._now.no_effect:
+            self._now.no_effect = False
+            self._in_vain[self._last_step()] -= 1
 
-    async def _wait_for_picture(self) -> None:
+    async def _wait_for_picture(self, answer: Answer) -> None:
         """Apps made for other services ask for the next step together with a result, and send the screen a moment later.
         The model would then decide on the screen from before its own click. Over WebRTC, `Call` waits for the video."""
         if self._result_at is None or getattr(self.socket, "films", False):
             return
         wait = min(WAIT_FOR_MORE, WAIT_FOR_PICTURE) if self._meanwhile else WAIT_FOR_PICTURE
         left = self._result_at + wait - time.monotonic()
-        with suppress(TimeoutError):  # nothing changed, or the app shows nothing now
+        try:
             await asyncio.wait_for(self._pictured.wait(), max(0, left))
+        except TimeoutError:  # nothing changed, or the app shows nothing now
+            names = self._last_names()
+            acts = not self._acts or bool(names & self._acts)
+            answer.no_effect = acts and self._streams and not self._shown and not self._meanwhile
+            if answer.no_effect:
+                self._in_vain[self._last_step()] += 1
         self._result_at = None
 
     async def _send_item(self, item: dict, before: str | None) -> None:
@@ -1114,7 +1163,12 @@ class Conversation:
                 self._due = self._watching = self._more = self._asked = False
                 if again:
                     self._forget_pictures()
-                await self._answer(again=again, still=still if again else 0)
+                known, self._recalled, check, self._check = self._recalled, None, self._check, None
+                if not again or known and known[0] is not self._frame:
+                    known = None
+                await self._answer(
+                    again=again, still=still if again else 0, known=known, check=check if again else None
+                )
             elif self._more and self._growing:
                 self._more = self._watching = False
                 await self._answer(early=True)
@@ -1144,10 +1198,74 @@ class Conversation:
             answer.told = True
             await self._send("response.created", response=answer.describe("in_progress"))
 
-    async def _answer(self, early: bool = False, again: bool = False, still: float = 0) -> None:
+    async def _recall_forever(self) -> None:
+        """Compares each frame with those that the model judged. If one of them shows something to report, that doesn't
+        wait for the answer that the model is writing about an older frame."""
+        while True:
+            await self._framed.wait()
+            self._framed.clear()
+            if not (frame := self._frame):
+                continue
+            about, picture = self._asked_about(), await asyncio.to_thread(_pixels, frame)
+            if self._framed.is_set():  # there is a newer one
+                continue
+            known = None
+            if picture is not None and self._shows_what_is_so() and about == self._asked_about():
+                self._reflexes.about(about)
+                known = self._reflexes.recall(picture)
+            new = known and any(
+                so and self._so.get(_report(name), 0) is not None for name, so in known.so.items()
+            )
+            if type(known) is Likely and not new:
+                known = None  # nothing to do at once, so the model may as well look first
+            self._recalled = known and (frame, known)
+            if new and self._now and not self._now.known:
+                self._stop(RECALLED)
+            if self._watching or self._stopped == RECALLED:
+                self._want_answer()
+
+    def _shows_what_is_so(self) -> bool:
+        """Whether the model is asked about each frame by itself, and nothing else is going on."""
+        watching = self._now.again if self._now else self._watching
+        return watching and not (self._calls or self._once) and self._judges(self.options)
+
+    def _judges(self, options: Options) -> bool:
+        """Whether the model is asked at each look what is so."""
+        return any(tool.get("once") and not _takes(tool) for tool in options.usable()[0])
+
+    def _asked_about(self) -> tuple:
+        """All that the model is told besides the newest frame."""
+        said = (*(m.item_id for m in self._history), *(p.item_id for p in self._said))
+        return self.options.instructions, json.dumps(self.options.tools), *said
+
+    async def _learn(self, answer: Answer) -> None:
+        if answer.so is None or not answer.frames or answer.said != len(self._said):
+            return  # with something said since, it would be asked something else now
+        about, picture = self._asked_about(), await asyncio.to_thread(_pixels, answer.frames[0])
+        if picture is None or about != self._asked_about():
+            return
+        self._reflexes.about(about)
+        if answer.check and answer.check.so != answer.so:
+            log.info("session %s: the model sees it differently than before", self.id)
+            metrics.add("openpersist_reflexes_wrong_total", model=self.model)
+            self._reflexes.forget(answer.check.look)
+        self._reflexes.learn(picture, answer.so)
+
+    async def _answer(
+        self,
+        early: bool = False,
+        again: bool = False,
+        still: float = 0,
+        known: tuple[dict, Known] | None = None,
+        check: tuple[dict, Likely] | None = None,
+    ) -> None:
         """An early answer comes while someone is still speaking. The client only hears of it once it begins a call."""
         answer = self._now = Answer(self._once or self.options, early)
         answer.again, answer.still = again, still
+        if known:
+            answer.frames, answer.known = [known[0]], known[1]
+        elif check:
+            answer.frames, answer.check = [check[0]], check[1]
         self._once = None
         if not early:
             await self._begin(answer)
@@ -1168,7 +1286,8 @@ class Conversation:
             return await self._end_early(answer)
         if self._writing.cancelled():
             answer.calls.clear()
-            status, details = "cancelled", {"type": "cancelled", "reason": self._stopped}
+            reason = "turn_detected" if self._stopped == RECALLED else self._stopped
+            status, details = "cancelled", {"type": "cancelled", "reason": reason}
         elif isinstance(error := self._writing.exception(), TooLong):
             status, details = "incomplete", {"type": "incomplete", "reason": "max_output_tokens"}
             most = (answer.options.most or MAX_REPLY) + self.engine.thoughts
@@ -1195,8 +1314,11 @@ class Conversation:
         reports_later = any(tool.get("once") for tool in answer.options.usable()[0])
         on_watch = reports_later and free and status != "cancelled"
         waits = answer.calls and self._may_wait(answer) or silent and free and self._shown
-        self._watching = not actions and bool(on_watch or waits)
-        self._waits_for = self._said[: answer.said]
+        if status == "cancelled" and self._stopped == RECALLED:
+            self._watching = True  # it still waits for the same
+        else:
+            self._watching = not actions and bool(on_watch or waits)
+            self._waits_for = self._said[: answer.said]
         before = self._last_item()
         if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
             reports = []  # it didn't judge the picture
@@ -1227,6 +1349,15 @@ class Conversation:
         for call in reports:
             self._add_report(call)
             await self._save("report", call)
+        if known:
+            metrics.add(
+                "openpersist_reflexes_total", model=self.model, kind=type(answer.known).__name__.lower()
+            )
+            if type(answer.known) is Likely and status == "completed":
+                self._check = known
+                self._want_answer()  # from the model this time
+        elif self._reflexes and status == "completed" and not answer.text and not actions:
+            await self._learn(answer)
         for call in actions + reports:
             item = _call_item(call)
             answer.output.append(item)
@@ -1301,11 +1432,19 @@ class Conversation:
 
     async def _write(self, answer: "Answer") -> None:
         """Waits for a model server that is away, for as long as it takes. The client is told once."""
-        await self._wait_for_picture()
+        if answer.known:
+            answer.said = len(self._said)
+            answer.calls = _told(
+                {"name": LOOK, "call_id": answer.call_id(0), "arguments": json.dumps(answer.known.so)}
+            )
+            return
+        if any(map(self._is_new, self._said)):  # whatever it tried before was for something else
+            self._in_vain.clear()
+        await self._wait_for_picture(answer)
         if answer.early:
             return await self._write_early(answer)
         if self._ahead:  # the time until the words are there is enough to read a picture
-            self._ahead.look()
+            self._ahead.hurry()
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
             await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
         pause, told, began, wrong_call = 0, False, time.monotonic(), []
@@ -1422,7 +1561,8 @@ class Conversation:
             answer.said = len(self._said) - len(speech)
         else:
             answer.said = len(self._said)
-        answer.frames = [self._frame] if self._frame else []
+        if not answer.check:
+            answer.frames = [self._frame] if self._frame else []
         self._trim(bool(answer.frames))
         instructions = answer.options.instructions
         messages = [{"role": "system", "content": instructions}] if instructions else []
@@ -1451,11 +1591,42 @@ class Conversation:
                 ]
                 more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
                 hint = [_words(REPORTS.format(others=more))]
+        elif self._history and self._history[-1]["role"] == "tool" and not any(map(self._is_new, said)):
+            if self._is_stuck(answer):
+                hint = [_words(STUCK.format(times=self._in_vain[self._last_step()]))]
+            elif answer.no_effect:
+                hint = [_words(NO_EFFECT)]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             content = answer.frames + self._with_words(said) + hint
             messages.append({"role": "user", "content": content})
         return messages
+
+    def _last_step(self) -> str:
+        """What the model called last, and what came of it."""
+        step = []
+        for message in reversed(self._history):
+            if calls := message.get("tool_calls"):
+                step.append([call["function"] for call in calls])
+                break
+            step.append(message["content"])
+        return json.dumps(step, default=str)
+
+    def _last_names(self) -> set[str]:
+        calls = next((m["tool_calls"] for m in reversed(self._history) if m.get("tool_calls")), [])
+        return {call["function"]["name"] for call in calls}
+
+    def _is_stuck(self, answer: Answer) -> bool:
+        """Whether the model does the same thing over and over, and nothing comes of it."""
+        return (
+            answer.no_effect
+            and answer.options.choice == "auto"
+            and self._in_vain[self._last_step()] >= TOO_OFTEN
+        )
+
+    def _is_new(self, part: Part) -> bool:
+        """Whether this came from the user, and is not the screen."""
+        return _is_asked(part) and part.item_id not in self._pictures
 
     def _has_said_all(self) -> bool:
         """Whether the last thing in the history is an answer of the model, and not one that it should finish."""
@@ -1485,12 +1656,14 @@ class Conversation:
 
     def _may_wait(self, answer: Answer) -> bool:
         """Whether the model can choose to do nothing yet: there is something to look at, or more to hear."""
-        able = self.engine.calls_tools and answer.options.choice == "auto"
+        able = self.engine.calls_tools and answer.options.choice == "auto" and not self._is_stuck(answer)
         sees = self._shown or self._streams and answer.options.usable()[0]  # a chat may also show a photo
         return able and bool(sees or self._turns.get(EARLY))
 
     def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
         """What the model may call now, and whether it must."""
+        if self._is_stuck(answer):
+            return [], False
         tools, must_call = answer.options.usable()
         wait = [WAIT_TOOL] * self._may_wait(answer)
         if wait and (reporting := self._reporting(answer.options)):
@@ -1570,6 +1743,8 @@ class Conversation:
             {"call_id": answer.call_id(i)} | _checked(call, [*tools, WAIT_TOOL])
             for i, call in enumerate(calls)
         ]
+        if [call["name"] for call in answer.calls] == [LOOK]:
+            answer.so = json.loads(answer.calls[0]["arguments"])
         answer.calls = [told for call in answer.calls for told in _told(call)]
         metrics.time("openpersist_answer_seconds", time.monotonic() - started, model=self.model)
 
@@ -1763,8 +1938,16 @@ def _checked(call: dict, tools: list[dict]) -> dict:
     ):  # Ministral 3 forgot to end a text, and Freefall typed all of this
         raise WrongCall(f"the arguments of {name} hold another call, because a quotation mark is missing")
     if wrong := next(Draft202012Validator(tool["parameters"]).iter_errors(arguments), None):
-        raise WrongCall(f"the model called {name} with wrong arguments: {wrong.message[:200]}")
+        raise WrongCall(f"the model called {name} with wrong arguments: {_rule(wrong)}")
     return {"name": name, "arguments": call["arguments"] or "{}"}  # as written, which is what the client saw
+
+
+def _rule(wrong: ValidationError) -> str:
+    """What is wrong, in few words. Gemma 4 12B put four clicks into a list for one, and the message was cut off after the
+    clicks, before the rule that they broke. So it did the same again."""
+    if len(wrong.message) <= 200:
+        return wrong.message
+    return f"{wrong.json_path[2:] or 'they'} must keep to {json.dumps({wrong.validator: wrong.validator_value})[:200]}"
 
 
 def _takes(tool: dict) -> bool:
@@ -1784,6 +1967,17 @@ def _told(call: dict) -> list[dict]:
     so = [name for name, value in json.loads(call["arguments"]).items() if value]
     calls = [{"call_id": _id("call"), "name": name, "arguments": "{}"} for name in so]
     return calls or [{"call_id": call["call_id"], "name": WAIT, "arguments": "{}"}]
+
+
+def _report(name: str) -> str:
+    return _what({"name": name, "arguments": "{}"}, {})
+
+
+def _pixels(frame: dict) -> np.ndarray | None:
+    try:
+        return read(base64.b64decode(frame["image_url"]["url"].partition(",")[2]))
+    except (OSError, ValueError):  # the model server may still be able to read it
+        return None
 
 
 def _what(call: dict, tool: dict) -> str:

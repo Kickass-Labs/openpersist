@@ -125,6 +125,38 @@ A model can [call functions while someone is still speaking](protocol.md#acting-
 
 TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
 
+### With and without openpersist
+
+The same agent, model, model server and tasks on both sides. Alone, the agent sends its own requests, one for each step. With openpersist, it uses its live mode after `openpersist connect`. Each task ran 5 times. RTX 4080, llama.cpp, openpersist shortly before version 0.6.0, December 2026. `evals/versus`
+
+| Agent, app and model | Right alone | Right with openpersist | Graphics card alone | With openpersist |
+| --- | --- | --- | --- | --- |
+| Freefall, practice app, Gemma 4 12B | 20 of 40 | 40 of 40 | 74 s | 53 s |
+| Freefall, practice app, Ministral 3 8B | 17 of 40 | 28 of 40 | 84 s | 61 s |
+| Freefall, while the model server is away for 5 s, both models | 0 of 20 | 20 of 20 | | |
+| Freefall, JupyterLab, Gemma 4 12B | 17 of 35 | 19 of 35 | 151 s | 130 s |
+| Freefall, JupyterLab, Ministral 3 8B | 14 of 35 | 17 of 35 | 135 s | 182 s |
+| Opensky, practice app, Gemma 4 12B | 25 of 35 | 10 of 35 | 111 s | 61 s |
+
+- **Better:** Freefall in the practice app, most of all when it has to wait for something, and when the model server goes away.
+- **The same:** Freefall in JupyterLab, a real app. The small lead can be chance.
+- **Worse:** Opensky. Its instructions for live models leave out that a field has to be clicked before typing, and its other instructions have it. For each task done right, it also kept the graphics card busy longer: 6.1 s against 4.4 s.
+
+The steps themselves are about as fast. Medians of the right runs of Freefall with Gemma, in seconds:
+
+| Task in the practice app | Right of 5, alone | With openpersist | Seconds alone | With openpersist |
+| --- | --- | --- | --- | --- |
+| Search | 5 | 5 | 0.97 | 1.05 |
+| Click | 5 | 5 | 0.47 | 0.58 |
+| Open a result | 5 | 5 | 2.92 | 2.03 |
+| Choose in a menu | 0 | 5 | | 0.92 |
+| Answer a question | 5 | 5 | 0.62 | 0.61 |
+| Wait 6 s for a sign, then click | 0 | 5 | | 0.39 after the sign |
+| The same after 25 s | 0 | 5 | | 0.62 after the sign |
+| Wait while something else changes first | 0 | 5 | | 0.41 after the sign |
+
+What to keep in mind: 5 runs are few, and many are nearly the same run again. The practice app is small, so JupyterLab says more about real work. We improved openpersist after seeing earlier results of these tests. Freefall alone usually stops after 6 requests, and with openpersist it can go on for 60 seconds. Half of the runs with the model server away are the menu task, which Freefall alone fails without that too.
+
 ## Repeat it
 
 [Checks with a real model](evals.md) says how. Tell us [what you get](https://github.com/Kickass-Labs/openpersist/discussions) on your own computer.

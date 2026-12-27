@@ -199,6 +199,9 @@ class ModelServer:
     follow = None  # writes speech down while it is being spoken, if it can; see words.py
     context: int | None = None  # tokens that a prompt and its answer can take, if we know
     ahead = False  # whether it is given frames to read before anyone asks for an answer; see ahead.py
+    reflexes = (
+        False  # whether what it said is so is remembered for when the same picture comes back; see reflex.py
+    )
     keeps_prompts = False  # whether it can do that, and it costs nobody money
     fewest = 1  # tokens that an answer must at least be allowed to have
     thoughts = 0  # tokens that it may think, on top of an answer; some models can't be kept from it
@@ -643,6 +646,7 @@ class LlamaCpp(ModelServer):
         except httpx.HTTPError as e:
             raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
         if r.is_error:
+            self._marker = None  # a server that was started again has another one
             raise self.refusal(r.status_code, r.text)
 
 
