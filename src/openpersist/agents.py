@@ -58,6 +58,7 @@ class Change:
     file: str
     old: str  # a regular expression that is there exactly once
     new: str
+    unless: str = ""  # what the file has in it when the agent already does this itself
 
 
 @dataclass(frozen=True)
@@ -99,11 +100,13 @@ FREEFALL = (
         "src/freefall/live/openai.py",
         r'self\.base_url\.replace\("http(s://", "wss://|", "ws)", 1\)',
         'self.base_url.replace("http", "ws", 1)',
+        unless="_validated_ws_url(self.base_url",
     ),
     Change(
         "src/freefall/live/openai.py",
         r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
         'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
+        unless='if url.startswith("wss://") else None',
     ),
     # Its `check` has a second model look at the screen. Without one (`decider` below) it says yes to every question.
     # The model here sees the screen itself, and can wait for something on it, so it does without.
@@ -377,6 +380,8 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
             )
         if file not in texts:
             texts[file] = before[file] = file.read_bytes().decode("utf-8")
+        if c.unless and c.unless in before[file]:
+            continue
         new = server.fill(c.new).replace("\\", r"\\")
         texts[file], times = re.subn(c.old, new, texts[file])
         if times != 1:

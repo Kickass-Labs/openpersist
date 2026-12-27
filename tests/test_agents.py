@@ -197,6 +197,22 @@ session = {
 """
 
 
+def test_an_agent_that_takes_an_address_here_by_itself_keeps_its_own_way(tmp_path, home):
+    """StarDive does since 1a36bd1."""
+    file = tmp_path / "src/freefall/live/openai.py"
+    file.parent.mkdir(parents=True)
+    own = FREEFALL.replace(
+        'self.base_url.replace("https://", "wss://", 1)', "_validated_ws_url(self.base_url, self.model)"
+    )
+    own = own.replace("where()),", 'where()) if url.startswith("wss://") else None,')
+    file.write_text(own)
+    for _ in range(2):
+        connect(find("stardive", tmp_path), HERE, tmp_path)
+        text = file.read_text()
+        assert text[: text.index("session")] == own[: own.index("session")]
+        assert 'if t.name != "check"' in text
+
+
 @pytest.mark.parametrize("end", ["\n", "\r\n"])  # git on Windows makes the second of the first
 def test_freefall_does_without_a_check_that_always_says_yes(tmp_path, home, end):
     """With its offline decider, `check` answers every question about the screen with yes."""
