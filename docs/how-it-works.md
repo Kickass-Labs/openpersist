@@ -41,6 +41,8 @@ Measured with everything on one computer and one session. These are medians.
 | The function call is complete | 330 ms | 1,300 ms |
 | After a spoken question, the answer is complete | about 600 ms | about 1,500 ms |
 
+With llama.cpp, the model writes only the parts of a call that can differ, once it has made such a call. Saying yes or no about a new picture then takes 160 ms on the RTX 4080 instead of 340. For everything else, Gemma 4 12B and E4B get a small model beside them on NVIDIA cards, which guesses the next few words, so that a click takes 220 ms instead of 360. With your own llama.cpp, `--spec-type draft-mtp` turns that on. After a few seconds without work, a graphics card slows itself down, and the next look takes up to 270 ms longer.
+
 Nearly all of that is the model, and most of it is reading the new picture. So a faster model or GPU makes it faster. If the server is somewhere else, add the way there and back. [Measure your own](evals.md#check-speed).
 
 ## When something breaks

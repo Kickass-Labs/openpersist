@@ -82,6 +82,7 @@ def main():
     p.add_argument("--llama-server", required=True)
     p.add_argument("--weights", required=True)
     p.add_argument("--eyes", required=True)
+    p.add_argument("--helper", help="the small model that guesses for it, for both sides")
     p.add_argument("--model", default="gemma-4-12b", help="what to call it")
     p.add_argument("--agent", choices=["freefall", "opensky"], default="freefall")
     p.add_argument("--app", choices=["practice", "jupyterlab"], default="practice")
@@ -116,6 +117,7 @@ def main():
         "--port",
         MODEL,
         *FLAGS,
+        *(["-md", a.helper, "--spec-type", "draft-mtp", "--spec-draft-n-max", "4"] if a.helper else []),
     ]
     try:
         model = start(server, "model.log")

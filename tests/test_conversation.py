@@ -1321,6 +1321,55 @@ async def test_a_model_can_wait_for_a_screen_that_is_sent_as_messages(store, mon
     assert all(tools == ["press", "keep_watching"] for tools in engine.tools)
 
 
+async def test_a_model_still_waits_when_the_app_deletes_older_pictures(store, monkeypatch):
+    """Freefall does so right after each new one. If that was noticed first, Gemma 4 12B was no longer told that it was
+    waiting, and never pressed the button. With Python 3.11 that was each time, in "wait on" of evals/versus."""
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    engine = Talker([WAIT], [WAIT], [press("Go")])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "0")
+        await type_text(socket, "Press Go when it says Ready.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        item = picture_message(IMAGE + "1", text="Screen update:") | {"id": "update"}
+        await send(socket, "conversation.item.create", item=item)
+        await until(socket, "response.done")
+        await send(socket, "conversation.item.delete", item_id="update")
+        await show_in_message(socket, IMAGE + "2")
+        events = await until(socket, "response.done")
+    assert "already waiting" in engine.prompts[-1][-1]["content"][-1]["text"]
+    assert the_call(events)["arguments"] == '{"button": "Go"}'
+
+
+async def test_an_answer_sees_the_pictures_that_are_deleted_right_after_it_is_asked_for(store):
+    """Freefall sends the result, the new screen and the deletes at once. Without the screens before its call, Gemma 4 12B
+    made the same call six times."""
+    engine = Talker([press("Archive")], ["Done."], ["Yes."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, IMAGE + "0")
+        item = picture_message(IMAGE + "old", text="Screen update:") | {"id": "old"}
+        await send(socket, "conversation.item.create", item=item)
+        await type_text(socket, "Choose Archive.")
+        await send(socket, "response.create")
+        await answer(socket, the_call(await until(socket, "response.done")))
+        await send(socket, "response.create")  # it waits for a picture of what the call did
+        await until(socket, "response.created")
+        await send(socket, "conversation.item.delete", item_id="old")
+        await until(socket, "conversation.item.deleted")
+        await send(socket, "conversation.item.retrieve", item_id="old")
+        await until(socket, "error")
+        await show_in_message(socket, IMAGE + "new")
+        await until(socket, "response.done")
+        await type_text(socket, "Is it done?")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    then, later = (json.dumps(prompt) for prompt in engine.prompts[1:])
+    assert IMAGE + "old" in then and IMAGE + "new" in then
+    assert IMAGE + "old" not in later and "Screen update:" not in later and "(An older frame" in later
+
+
 async def test_a_model_that_waits_is_asked_again_even_if_no_picture_comes(store, monkeypatch):
     """Gemma 4 12B clicked a file once, which only selected it, and waited. Freefall sent nothing, as nothing changed."""
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)

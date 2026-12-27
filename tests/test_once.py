@@ -56,6 +56,29 @@ async def test_something_that_is_reported_at_each_look_is_told_once_each_time_it
     assert "Call tell_what_is_so with what is so in it." in json.dumps(engine.prompts[-1])
 
 
+async def test_how_long_something_was_gone_does_not_depend_on_how_fast_the_model_is(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.GONE", 0.3)
+    here, empty = [reports("tell_what_is_so", arrived=True)], [reports("tell_what_is_so", arrived=False)]
+    engine, tools = watched(empty, here, empty, here, tools=["arrived"])
+    stream, took = engine.stream, iter([0, 0, 0.35, 0])
+
+    async def slowly(*args, **options):
+        await asyncio.sleep(next(took))
+        async for part in stream(*args, **options):
+            yield part
+
+    engine.stream = slowly
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket, tools=tools)
+        await type_text(socket, "Tell me each time someone comes.")
+        await show(socket, "0")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        assert await look(socket, "1") == [("arrived", {})]
+        assert await look(socket, "2") == []
+        assert await look(socket, "3") == [("arrived", {})]
+
+
 async def test_what_is_reported_differs_by_its_fixed_choices(store):
     step = {"type": "object", "properties": {"step": {"enum": ["pour", "stir"]}, "why": {"type": "string"}}}
     engine, tools = watched(

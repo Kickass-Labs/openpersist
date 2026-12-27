@@ -14,6 +14,8 @@ marked with `openpersist.once` has to be called each time that it becomes "Ready
 - both:      two statuses, and only both of them count. Each is "Ready" by itself first
 - percent:   the status is a number that goes up, and sometimes "Failed", before it is "Ready"
 - alike:     the status is often "Ready?" too, which doesn't count
+
+`--recordings` plays real apps instead, which `screens.py` has recorded.
 """
 
 import argparse
@@ -114,6 +116,12 @@ class Perfect(engines.ModelServer):
         yield [{"name": "tell_what_is_so", "arguments": json.dumps({"ready": so})}]
 
 
+def recorded(folder: Path) -> tuple[str, list[tuple[bytes, bool]]]:
+    about = json.loads((folder / "so.json").read_text())
+    pictures = [(folder / f"{i:04}.jpg").read_bytes() for i in range(len(about["so"]))]
+    return about["what"], list(zip(pictures, about["so"], strict=True))
+
+
 async def play(server: str, shown: list[tuple[bytes, bool]], what: str) -> dict:
     calls, at, now = [], [], 0
 
@@ -161,14 +169,22 @@ async def main() -> None:
     p.add_argument("--kind", choices=["llama.cpp", "vllm"], default="llama.cpp")
     p.add_argument("--model", default="model", help="what the model server calls it")
     p.add_argument("--scenes", default=",".join(SCENES))
+    p.add_argument(
+        "--recordings", type=Path, help="a folder that screens.py has filled, instead of the scenes"
+    )
     p.add_argument("--rounds", type=int, default=5)
+    p.add_argument("--in-full", action="store_true", help="llama.cpp writes each call in full")
     a = p.parse_args()
 
     async def one(scene: str, reflexes: bool, folder: str) -> dict:
         random.seed(1)
-        shown = script(scene, a.rounds)
+        what, shown = (
+            recorded(a.recordings / scene) if a.recordings else (SCENES[scene], script(scene, a.rounds))
+        )
         engine = engines.ENGINES[a.kind](a.url, a.model) if a.url else Perfect(shown)
         engine.hears, engine.reflexes = False, reflexes
+        if a.in_full:
+            engine.fills_in = False
         asked, stream = 0, engine.stream
 
         def counted(*args, **options):
@@ -181,7 +197,7 @@ async def main() -> None:
         await store.open()
         async with Service([engine], store).serve("127.0.0.1", 0) as server:
             address = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-            how = await play(address, shown, SCENES[scene])
+            how = await play(address, shown, what)
         await store.close()
         first, *later = how["seconds after"]
         return {
@@ -196,7 +212,7 @@ async def main() -> None:
         }
 
     with tempfile.TemporaryDirectory() as folder:
-        for scene in a.scenes.split(","):
+        for scene in sorted(f.name for f in a.recordings.iterdir()) if a.recordings else a.scenes.split(","):
             both = [one(scene, reflexes, folder) for reflexes in (False, True)]
             # A real model would slow itself down.
             for row in [await r for r in both] if a.url else await asyncio.gather(*both):

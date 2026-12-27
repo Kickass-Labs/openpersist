@@ -4,8 +4,9 @@ A model that watches says at each look which of a few things are so. It isn't sh
 picture gets the same answer, and asking again only costs time. Three things can happen with a new picture:
 
 - `Known`: it looks like one that the model judged, everywhere. That answer holds again.
-- `Likely`: the same, except in spots that keep changing without changing the answer, such as a clock. It can be acted on
-  at once, but the model still has to look: what it waits for may be in one of these spots.
+- `Likely`: all that the screens had in common each time that something was so, is there again. The rest may differ: a
+  clock, a counter, a list. It can be acted on at once, but the model still has to look: what it waits for may be in the
+  rest.
 - `None`: something is new, and only the model can tell.
 
 It compares pictures and nothing else, so it never judges something that the model has not seen.
@@ -24,16 +25,30 @@ SPOT = 4  # pixels of these on each side of a spot
 # to 60, and a full stop 18 to 42. A camera in an empty room makes 6 to 12, so there the model mostly has to look.
 SAME = 8
 MOST = 64  # looks that are remembered
-OFTEN = 3  # times that a spot changed while the answer didn't, after which it doesn't count for `Likely`
-# The most of the picture that may be such spots. A clock is 0.003 of it. In front of a camera with people it is far more,
-# and what was left to compare made 9 of 20 wrong.
-FEW = 0.02
+TIMES = 2  # that something has to have become so, before what these times had in common says anything
+SHARE = 0.9  # of the looks in which it was so, that have to agree on a spot. The others were caught between two screens
+ODD = 0.05  # of the looks in which it was not so, that may still have all of it, for the same reason
+LEAST = 0.1  # of the picture has to be in common. Two looks at different screens agree on 0.004
 
 
 @dataclass(eq=False)
 class Look:
     picture: np.ndarray
     so: dict[str, bool]
+    times: set[int] = field(default_factory=set)  # which times it was so. The answer changed in between
+    refutes: bool = False  # it was `Likely` to be otherwise
+
+
+@dataclass(frozen=True)
+class Common:
+    """What the pictures have in common in which the same is so."""
+
+    so: dict[str, bool]
+    picture: np.ndarray
+    spots: np.ndarray  # where they agree
+
+    def fits(self, picture: np.ndarray) -> bool:
+        return not (_spots(_differs(picture, self.picture)) & self.spots).any()
 
 
 @dataclass(frozen=True)
@@ -43,7 +58,7 @@ class Known:
 
 @dataclass(frozen=True)
 class Likely(Known):
-    look: Look = field(compare=False)
+    pass
 
 
 class Reflexes:
@@ -58,39 +73,60 @@ class Reflexes:
             self._start((0, 0, 3))
 
     def _start(self, size: tuple) -> None:
-        self._size, self._last = size, None
+        self._size, self._last, self._times = size, None, 0
         self._looks: deque[Look] = deque(maxlen=MOST)
-        self._changes = np.zeros((size[0] // SPOT, size[1] // SPOT), np.uint32)
+        self._commons: list[Common] = []
 
-    def learn(self, picture: np.ndarray, so: dict[str, bool]) -> None:
+    def learn(self, picture: np.ndarray, so: dict[str, bool], guess: Likely | None = None) -> None:
+        """`guess` is what was acted on, if the model looked only then."""
         if picture.shape != self._size:
             self._start(picture.shape)
+        if self._last != so:
+            self._times += 1
+        self._last = dict(so)
+        look = Look(picture, dict(so), {self._times}, guess is not None and guess.so != so)
+        others = []
+        for old in self._looks:
+            if _differs(picture, old.picture).any():
+                others.append(old)
+            elif old.so == so:
+                look.times |= old.times
+                look.refutes |= old.refutes
         # The newest answer to the same picture counts.
-        others = [look for look in self._looks if _differs(picture, look.picture).any()]
-        look = Look(picture, dict(so))
         self._looks = deque([*others, look], MOST)
-        if self._last and self._last.so == look.so:
-            self._changes += _spots(_differs(picture, self._last.picture))
-        self._last = look
+        self._commons = [c for so in self._answers() if (c := self._common(so))]
 
-    def forget(self, look: Look) -> None:
-        self._looks = deque((known for known in self._looks if known is not look), MOST)
+    def _answers(self) -> list[dict[str, bool]]:
+        """In which something is so. Nothing has to happen at once when nothing is."""
+        answers = []
+        for look in self._looks:
+            if any(look.so.values()) and look.so not in answers:
+                answers.append(look.so)
+        return answers
+
+    def _common(self, so: dict[str, bool]) -> Common | None:
+        """If it tells the pictures in which this is so from the others."""
+        looks = [look for look in self._looks if look.so == so]
+        others = [look for look in self._looks if look.so != so]
+        if not others or len(set().union(*(look.times for look in looks))) < TIMES:
+            return None
+        some = np.stack([look.picture for look in looks[:: len(looks) // 16 + 1]])  # all of them take 0.1 s
+        middle = np.sort(some, axis=0)[len(some) // 2]
+        agree = sum((~_spots(_differs(look.picture, middle))).astype(int) for look in looks)
+        common = Common(so, middle, agree >= SHARE * len(looks))
+        if common.spots.mean() < LEAST:
+            return None
+        odd = [look for look in others if common.fits(look.picture)]
+        return None if len(odd) > ODD * len(others) or any(look.refutes for look in odd) else common
 
     def recall(self, picture: np.ndarray) -> Known | None:
         if picture.shape != self._size:
             return None
-        often = self._changes >= OFTEN
-        some = often.any() and often.mean() <= FEW
-        likely = []
         for look in reversed(self._looks):
-            differs = _differs(picture, look.picture)
-            if not differs.any():
+            if not _differs(picture, look.picture).any():
                 return Known(look.so)
-            if some and not (_spots(differs) & ~often).any():
-                likely.append(look)
-        if likely and all(look.so == likely[0].so for look in likely):
-            return Likely(likely[0].so, likely[0])
-        return None
+        likely = [common for common in self._commons if common.fits(picture)]
+        return Likely(likely[0].so) if len(likely) == 1 else None
 
 
 def read(picture: bytes) -> np.ndarray:

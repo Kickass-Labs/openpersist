@@ -109,6 +109,7 @@ class Model:
     memory: int | None = None  # GB that belong on the graphics card, if it isn't all of the download
     flags: tuple[str, ...] = ()  # what llama.cpp needs for this model alone
     thoughts: int = 0  # tokens that it may think before each answer
+    helper: float = 0  # GB of the small model that guesses its next words
 
     @property
     def size(self) -> float:
@@ -126,6 +127,7 @@ MODELS = {
         about.get("memory"),
         tuple(about.get("flags", ())),
         about.get("thoughts", 0),
+        about.get("helper", 0),
     )
     for name, about in LISTED.items()
 }
@@ -318,6 +320,16 @@ def _unpack(archive: Path, to: Path) -> None:
 FAST = ["--swa-full", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
 
 
+# Gemma 4 comes with a small model that guesses the next few words, and the big one only checks them, all at once. On an RTX 4080 a click took 0.22 s instead of 0.36. llama.cpp finds the file beside the model's.
+HELPED = ["--spec-type", "draft-mtp", "--spec-draft-n-max", "4"]
+
+
+def helps(computer: Computer, model: Model) -> bool:
+    """Whether to load the small model too. We only measured it on NVIDIA cards, and it needs room beside the rest."""
+    card = computer.system != "Darwin" and bool(computer.gpu)
+    return card and bool(model.helper) and computer.free >= _fast_from(model) + model.helper
+
+
 def _fast_from(model: Model) -> float:
     """The GB that have to be free for it."""
     return model.size + ROOM
@@ -330,7 +342,7 @@ def reads_ahead(computer: Computer, model: Model) -> bool:
     return big and computer.free >= _fast_from(model)
 
 
-def command(program: Path | str, model: Model, port: int, free: float) -> list[str]:
+def command(program: Path | str, model: Model, port: int, free: float, helped: bool = False) -> list[str]:
     if isinstance(model.weights, Path):
         eyes = next(iter(sorted(model.weights.parent.glob("*mmproj*.gguf"))), None)
         if eyes is None:
@@ -344,6 +356,7 @@ def command(program: Path | str, model: Model, port: int, free: float) -> list[s
         # The second place is for writing down speech. In the only one, that would make the model forget the session.
         *("--ctx-size", str(CONTEXT), "--parallel", "2", "--kv-unified"),
         *(FAST if free >= _fast_from(model) else []),
+        *(HELPED if helped else []),
         *("--cache-ram", "0"),  # it would keep old prompts in the computer's own memory, up to 8 GB
         "--no-ui",
     ]
@@ -378,6 +391,14 @@ class ModelProcess:
                     if (await http.get("/health", timeout=5)).status_code == 200:
                         return
                 if self._process.poll() is not None:
+                    if (
+                        HELPED[0] in self.command
+                    ):  # its file can't be downloaded now, or the card is fuller than it said
+                        print("Starting again without the small model that makes answers faster.", flush=True)
+                        at = self.command.index(HELPED[0])
+                        self.command = self.command[:at] + self.command[at + len(HELPED) :]
+                        self._start()
+                        continue
                     raise Problem(f"The model could not be started:\n{self.last_words()}")
                 await asyncio.sleep(1)
                 waited += 1
@@ -425,6 +446,11 @@ def _is_here(model: Model, place: Path) -> bool:
     parts = list(snapshots.glob(f"*/**/*{kind}-*-of-*.gguf"))  # a big one comes in several files
     whole = parts and len({file.name for file in parts}) == int(parts[0].stem.rpartition("-")[2])
     return bool(whole) or any(snapshots.glob(f"*/**/*{kind}.gguf"))
+
+
+def _helper_is_here(model: Model, place: Path) -> bool:
+    repository = model.weights.split(":")[0]
+    return any(place.glob(f"models--{repository.replace('/', '--')}/snapshots/*/mtp-*.gguf"))
 
 
 def _size(place: Path) -> int:
@@ -512,15 +538,15 @@ async def running(
     ears: Callable[[], Words | None] | None = None,
     ahead: bool = False,
     reflexes: bool = False,
+    helped: bool = False,
 ):
     """The service with a model in our own llama.cpp, ready to take sessions. With `ahead`, the model reads new pictures
     before anyone asks for an answer, which only always helps if llama.cpp keeps everything that it has read."""
     home.mkdir(parents=True, exist_ok=True)
     url = f"http://127.0.0.1:{_free_port()}"
     name, model = find(name)
-    process = ModelProcess(
-        command(program, model, int(url.rsplit(":", 1)[1]), inf if ahead else free), url, home
-    )
+    port_of_model = int(url.rsplit(":", 1)[1])
+    process = ModelProcess(command(program, model, port_of_model, inf if ahead else free, helped), url, home)
     engine = LlamaCpp(url, name)
     engine.hears, engine.context, engine.ahead = bool(model.hears), CONTEXT, ahead
     engine.thoughts, engine.reflexes = model.thoughts, reflexes
@@ -688,7 +714,11 @@ async def up(a: argparse.Namespace) -> None:
         print("No NVIDIA card found. Another card is used if it can be; without one, answers take very long.")
     program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
     new = model.download and not _is_here(model, _weights(a.folder))
-    downloads = [(model.download, "the model itself")] * bool(new) + _speech_download(a.ears, a.folder)
+    helped = helps(computer, model)
+    downloads = [(model.download, "the model itself")] * bool(new)
+    if helped and not _helper_is_here(model, _weights(a.folder)):
+        downloads.append((model.helper, "a small one that makes its answers faster"))
+    downloads += _speech_download(a.ears, a.folder)
     print(f"Starting {name}.{_said(downloads)}", flush=True)
     needed = _fast_from(model)
     if computer.system != "Darwin" and computer.free < needed <= computer.memory:  # on a Mac we only guess
@@ -698,7 +728,9 @@ async def up(a: argparse.Namespace) -> None:
             flush=True,
         )
     ahead = reads_ahead(computer, model) if a.ahead is None else a.ahead
-    session = running(chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead, a.reflexes)
+    session = running(
+        chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead, a.reflexes, helped
+    )
     await _serve(session, a.port, name)
 
 

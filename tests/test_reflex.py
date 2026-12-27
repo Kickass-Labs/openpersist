@@ -58,27 +58,44 @@ def test_two_things_that_were_so_one_by_one_are_not_known_to_be_so_together():
     assert reflexes.recall(read(screen(200, 200))) is None
 
 
-def test_a_spot_that_keeps_changing_makes_an_answer_likely_and_not_known():
-    reflexes = learned(*[(screen(0, clock), NO) for clock in (0, 50, 100, 150)], (screen(200, 200), YES))
-    known = reflexes.recall(read(screen(200, 250)))
-    assert type(known) is Likely
-    assert known.so == YES
-    reflexes.forget(known.look)
+def test_what_every_time_had_in_common_makes_it_likely_and_not_known():
+    twice = [(screen(0, 0), NO), (screen(200, 50), YES), (screen(0, 100), NO), (screen(200, 150), YES)]
+    once = learned(twice[0], twice[1], (screen(200, 150), YES))
+    assert once.recall(read(screen(200, 250))) is None
+    reflexes = learned(*twice)
+    assert reflexes.recall(read(screen(200, 250))) == Likely(YES)
+    assert reflexes.recall(read(screen(0, 250))) is None
+    assert reflexes.recall(read(screen(100, 250))) is None
+
+
+def test_one_look_between_two_screens_does_not_spoil_it():
+    reflexes = learned(
+        *[(screen(so * 200, 10 * i + 5 * so), {"ready": so}) for i in range(10) for so in (False, True)]
+    )
+    reflexes.learn(read(screen(0, 120)), YES)
+    assert reflexes.recall(read(screen(200, 250))) == Likely(YES)
+
+
+def test_a_guess_that_was_wrong_is_not_made_again():
+    looks = [(screen(so * 200, 10 * i + 5 * so), {"ready": so}) for i in range(20) for so in (False, True)]
+    reflexes = learned(*looks)
+    guess = reflexes.recall(read(screen(200, 230)))
+    assert guess == Likely(YES)
+    reflexes.learn(read(screen(200, 230)), NO, guess)
     assert reflexes.recall(read(screen(200, 250))) is None
 
 
-def test_what_differs_only_in_such_a_spot_is_left_to_the_model():
-    reflexes = learned(*[(screen(status), NO) for status in (0, 50, 100, 150)], (screen(200), YES))
-    assert reflexes.recall(read(screen(250))) is None
-
-
-def test_nothing_is_likely_when_much_of_the_picture_keeps_changing():
+def test_screens_that_have_little_in_common_say_nothing():
+    """Two that differ nearly everywhere agree on a few spots by chance."""
     noise = np.random.default_rng(1)
+    pictures = noise.integers(0, 255, (5, 180, 320, 3), np.uint8)
+    pictures[1:, :12, :40] = 0  # a spot that shows it, but is 0.008 of the picture
+    pictures[2, :12, :40] = 200
     reflexes = Reflexes()
     reflexes.about("a job")
-    for so in (NO, NO, NO, NO, NO, YES):
-        reflexes.learn(noise.integers(0, 255, (180, 320, 3), np.uint8), so)
-    assert reflexes.recall(noise.integers(0, 255, (180, 320, 3), np.uint8)) is None
+    for picture, so in zip(pictures[:4], (NO, YES, NO, YES), strict=True):
+        reflexes.learn(picture, so)
+    assert reflexes.recall(pictures[4]) is None
 
 
 async def see(socket, picture: bytes) -> None:
@@ -137,18 +154,14 @@ async def test_it_does_not_wait_for_an_answer_about_an_older_picture(store, monk
 
 async def test_the_model_checks_what_was_only_likely_and_is_believed(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.GONE", 0)
-    looks = [look(False)] * 4 + [look(True), look(False), look(False), look(True)]
+    looks = [look(False), look(True), look(False), look(True), look(False), look(False), look(True)]
     engine, tools = watched(*looks, tools=["ready"])
     engine.reflexes = True
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await watching(socket, tools)
-        for clock in (50, 100, 150):
-            await see(socket, screen(0, clock))
-            assert await called(socket) == []
-        await see(socket, screen(200, 200))
-        assert await called(socket) == ["ready"]
-        await see(socket, screen(0, 220))
-        assert await called(socket) == []
+        for status, clock, calls in ((200, 50, ["ready"]), (0, 100, []), (200, 150, ["ready"]), (0, 200, [])):
+            await see(socket, screen(status, clock))
+            assert await called(socket) == calls
         await see(socket, screen(200, 250))
         assert await called(socket) == ["ready"]  # at once
         assert await called(socket) == []  # and then the model says that it is not so
@@ -156,7 +169,7 @@ async def test_the_model_checks_what_was_only_likely_and_is_believed(store, monk
         assert checked.endswith(base64.b64encode(screen(200, 250)).decode())
         await see(socket, screen(200, 230))
         assert await called(socket) == ["ready"]
-    assert len(engine.prompts) == 8
+    assert len(engine.prompts) == 7
 
 
 async def test_new_words_make_the_model_look_again(store, monkeypatch):
