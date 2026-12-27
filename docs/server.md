@@ -235,10 +235,20 @@ It is for functions marked with [`once`](python.md#let-it-speak-up-by-itself). T
 
 - **The first time takes as long as ever.** So does a camera, whose pictures are never quite the same.
 - **Mistakes are remembered too.** If the model misjudges a screen, the same mistake comes back with it, only faster.
-- **A clock doesn't get in the way.** If only a small spot differs that has kept changing before, your function is called at once, and the model checks that screen afterwards. If it disagrees, the session forgets what it had learned. The call has been made by then, so don't use this for something that can't be taken back.
+- **The rest of the screen may change.** From about the third time, the session knows what the screens had in common when something was so. If all of that is there again, your function is called at once, even with another time on the clock or more rows in a table, and the model checks that screen afterwards. If it disagrees, the session won't act on the same grounds again. The call has been made by then, so don't use this for something that can't be taken back.
 - **It is forgotten** when you change the instructions or the functions, when someone says something, and when the session ends or reconnects.
 
-On an RTX 4080 with `gemma-4-12b`, a call came 0.36 to 0.55 s after the screen changed, and less than 0.02 s after it when that screen came back. With a clock on the screen, that took until the fourth time. The model was asked 22 to 84% less, and as often as before with the clock. `evals/again.py` measures it.
+On an RTX 4080 with `gemma-4-12b`, on screens drawn for the test, a call came 0.36 to 0.55 s after the screen changed, and less than 0.02 s after it when that screen came back. The model was asked 22 to 84% less, but as often as before with a clock on the screen. `evals/again.py` measures it.
+
+Real apps gain less. The same on recordings of 1.5 to 2 minutes, median time until the call:
+
+| | Without | With | Calls in less than 0.02 s | Model asked |
+| --- | --- | --- | --- | --- |
+| A dialog in JupyterLab | 0.36 s | 0.02 s | 6 of 11 | 41% less |
+| An error in a notebook | 0.36 s | 0.53 s | 0 of 8 | 30% less |
+| A load test in Locust | 0.55 s | 0.39 s | 3 of 12 | 2% less |
+
+The model made as many mistakes with it as without. The error came later because this card takes about 0.15 s longer for a look after 2 seconds without work, and it rests more when it is asked less.
 
 ## WebRTC
 

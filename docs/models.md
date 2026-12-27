@@ -29,7 +29,7 @@ A session stays with the model it started on. To switch, start another session.
 | `inkling-2-mini` | no | NVIDIA card with 16 GB | Thinks a moment before it acts |
 | `qwen3.5-9b` | no | NVIDIA card with 16 GB | [The browser agent](browser.md) |
 
-On an NVIDIA card, `gemma-4-12b` takes 10.4 GB. With less than 11 GB free when it starts, `openpersist up` says so and takes a slower way that needs 9 GB.
+On an NVIDIA card, `gemma-4-12b` takes 10.4 GB. With less than 11 GB free when it starts, `openpersist up` says so and takes a slower way that needs 9 GB. With 11.5 GB free, it also loads a small model that makes clicks and texts faster.
 
 All of them see and call your functions. A model that doesn't hear needs a second one that writes down what is said, and `openpersist up` [brings one](#write-speech-down-while-it-is-spoken).
 

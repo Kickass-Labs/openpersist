@@ -8,7 +8,7 @@ Video, audio and text stream in over one open connection. Text and calls to your
 [![Tests](https://github.com/Kickass-Labs/openpersist/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Kickass-Labs/openpersist/actions/workflows/test.yml)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://www.apache.org/licenses/LICENSE-2.0)
 
-[Quick start](#quick-start) · [Agents](#connect-your-agent) · [How it works](#how-it-works) · [Benchmarks](#benchmarks) · [Roadmap](#roadmap) · [Documentation](docs/README.md) · [Manifesto](MANIFESTO.md)
+[Website](https://openpersist.dev) · [Quick start](#quick-start) · [Agents](#connect-your-agent) · [How it works](#how-it-works) · [Benchmarks](#benchmarks) · [Roadmap](#roadmap) · [Documentation](https://openpersist.dev/docs) · [Manifesto](MANIFESTO.md)
 
 ![A model works its way through a flight site: the connection is lost and comes back in the same session, it fills in the form, the cheapest flight sells out, and it takes the next one.](docs/computer-use.gif)
 

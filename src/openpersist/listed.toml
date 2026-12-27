@@ -5,6 +5,7 @@
 #   download    GB, with the file that lets it see
 #   memory      GB of it that belong on the graphics card, if that is less
 #   hears       whether it takes sound
+#   helper      GB of the small model that comes with it and guesses its next words, if that was measured to be faster
 #   flags       what llama.cpp needs for this model alone
 #   thoughts    tokens that it may think before each answer; without any, some don't do what they say
 
@@ -13,6 +14,7 @@ name = "Gemma 4 12B"
 maker = "Google"
 weights = "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL"
 download = 8
+helper = 0.5
 hears = true
 
 ["gemma-4-e4b"]
@@ -20,6 +22,7 @@ name = "Gemma 4 E4B"
 maker = "Google"
 weights = "unsloth/gemma-4-E4B-it-GGUF:UD-Q4_K_XL"
 download = 6
+helper = 0.1
 hears = true
 
 ["gemma-4-e2b"]

@@ -126,6 +126,22 @@ def test_the_fast_way_is_only_taken_with_room_for_it(free, fast):
 
 
 @pytest.mark.parametrize(
+    ("computer", "name", "helped"),
+    [
+        (Computer("Windows", False, "RTX 4080", 15.99, free=13.2), "gemma-4-12b", True),
+        (Computer("Windows", False, "RTX 4080", 15.99, free=11.2), "gemma-4-12b", False),  # enough without it
+        (Computer("Windows", False, "RTX 4080", 15.99, free=13.2), "qwen3.5-9b", False),  # has none
+        (Computer("Darwin", True, "Apple M4 Max", 64, free=32), "gemma-4-12b", False),  # not measured
+        (Computer("Linux", False), "gemma-4-e4b", False),
+    ],
+)
+def test_the_small_model_that_guesses_needs_a_card_with_room(computer, name, helped):
+    model = local.MODELS[name]
+    assert local.helps(computer, model) == helped
+    assert ("draft-mtp" in local.command("llama-server", model, 1, computer.free, helped)) == helped
+
+
+@pytest.mark.parametrize(
     ("computer", "ahead"),
     [
         (Computer("Windows", False, "RTX 4080", 15.99, free=13.2), True),
@@ -142,6 +158,9 @@ def test_pictures_are_read_ahead_by_default_only_on_a_big_card_with_room(compute
 LLAMA = """
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+if os.path.exists("no-helper") and "draft-mtp" in sys.argv:
+    sys.exit("model doesn't contain MTP layers")
 
 class Model(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -194,6 +213,17 @@ async def test_a_session_works_and_is_still_there_next_time(program, tmp_path):
         openpersist.connect("gemma-4-e2b", server=server, session=session) as live,
     ):
         assert await live.ask("Still there?") == "Hello."
+
+
+async def test_a_model_starts_without_its_small_one_if_that_is_missing(program, tmp_path, capsys):
+    (tmp_path / "no-helper").touch()  # as when the computer is offline
+    port = local._free_port()
+    async with (
+        local.running("gemma-4-12b", port, tmp_path, program, [], helped=True),
+        openpersist.connect("gemma-4-12b", server=f"ws://127.0.0.1:{port}") as live,
+    ):
+        assert await live.ask("Hi") == "Hello."
+    assert "without the small model" in capsys.readouterr().out
 
 
 async def test_a_model_file_that_is_already_here_is_used(program, tmp_path):

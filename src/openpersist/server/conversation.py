@@ -213,6 +213,8 @@ class Part(dict):
 class Frame(Part):
     """A frame of the live view, and not a picture that the user sent."""
 
+    seen = 0.0  # when it came
+
 
 @dataclass(frozen=True)
 class Options:
@@ -249,6 +251,7 @@ class Answer:
         self.call_ids: list[str] = []
         self.begun: dict[str, dict] = {}  # the calls that the client saw begin, by their ids
         self.usage: Usage | None = None
+        self.asked = False  # whether the model has been given what there is
         self.known: Known | None = None  # what is so, if that is known without the model
         self.check: Likely | None = None  # what was acted on already, and the model is asked about now
         self.so: dict[str, bool] | None = None  # what the model said is so
@@ -365,6 +368,7 @@ class Conversation:
         self._due = False  # whether an answer is wanted
         self._watching = False  # whether the model wants to look again when the screen changes
         self._patience = LOOK_AGAIN  # seconds until it is asked again although no picture came as a message
+        self._leaving: list[str] = []  # deleted pictures that the next answer still sees
         self._waits_for: list[Part] = []  # what the user had said when it chose that
         self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
         self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
@@ -588,19 +592,29 @@ class Conversation:
                 if message.item_id == id:
                     message["content"] = ""
         else:
-            left = [_words(OLD_FRAME, id)] if was_screen else []
-            if self._now and (gone := sum(part.item_id == id for part in self._said[: self._now.said])):
-                self._now.said += len(left) - gone
-            for parts in (
-                self._said,
-                self._earlier,
-                *(m["content"] for m in self._history if m["role"] == "user"),
-            ):
-                if place := [i for i, part in enumerate(parts) if part.item_id == id]:
-                    parts[place[0] : place[-1] + 1] = left
+            self._take_out(id, [_words(OLD_FRAME, id)] if was_screen else [])
         self._history = [
             m for m in self._history if m["content"] or m.get("tool_calls") or m["role"] == "tool"
         ]
+
+    def _take_out(self, id: str, left: list[Part]) -> None:
+        """Puts these in the place of what the user said or showed."""
+        if self._now and (gone := sum(part.item_id == id for part in self._said[: self._now.said])):
+            self._now.said += len(left) - gone
+        for parts in (
+            self._said,
+            self._waits_for,
+            self._earlier,
+            *(m["content"] for m in self._history if m["role"] == "user"),
+        ):
+            if place := [i for i, part in enumerate(parts) if part.item_id == id]:
+                parts[place[0] : place[-1] + 1] = left
+
+    def _let_go(self) -> None:
+        """Older pictures of the screen that were deleted while an answer was about to look at them."""
+        while self._leaving:
+            id = self._leaving.pop()
+            self._take_out(id, [_words(OLD_FRAME, id)])
 
     # Receiving
 
@@ -654,7 +668,13 @@ class Conversation:
                 # Freefall deletes its old screens as soon as it has sent a new one. Without a trace of them, Gemma 4 12B
                 # did a finished search again.
                 was_screen = bool(self._live and self.options.tools and id in self._pictures)
-                self._remove(id, was_screen)
+                if was_screen and (self._due or self._now and not self._now.asked):
+                    # It does so right after each new one. Whether the next answer still sees them must not depend on what
+                    # comes first: without them, Gemma 4 12B chose the same entry of a menu again and again.
+                    self._leaving.append(id)
+                    del self._items[id]
+                else:
+                    self._remove(id, was_screen)
                 await self._save("deleted", {"id": id, "was_screen": was_screen})
                 await self._send("conversation.item.deleted", item_id=id)
             case "response.create":
@@ -755,6 +775,7 @@ class Conversation:
         frame = Frame(_image(image))
         if image == self._shown:
             return
+        frame.seen = time.monotonic()
         self._shown, self._frame = image, frame
         self.engine.get_ready(frame, self.id, frame=True)
         if self._reflexes and self._shows_what_is_so():
@@ -1248,8 +1269,10 @@ class Conversation:
         if answer.check and answer.check.so != answer.so:
             log.info("session %s: the model sees it differently than before", self.id)
             metrics.add("openpersist_reflexes_wrong_total", model=self.model)
-            self._reflexes.forget(answer.check.look)
-        self._reflexes.learn(picture, answer.so)
+        reflexes = copy.copy(self._reflexes)  # which can be asked in the meantime
+        await asyncio.to_thread(reflexes.learn, picture, answer.so, answer.check)
+        if about == self._asked_about():
+            self._reflexes = reflexes
 
     async def _answer(
         self,
@@ -1275,6 +1298,8 @@ class Conversation:
             await asyncio.wait({self._writing})
         finally:
             self._writing.cancel()
+        answer.asked = True
+        self._let_go()
         status, details = "completed", None
         if self._writing.cancelled() or self._writing.exception():
             await self._take_back(answer)
@@ -1323,7 +1348,7 @@ class Conversation:
         if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
             reports = []  # it didn't judge the picture
         elif reporting:
-            reports = self._new(reports)
+            reports = self._new(reports, answer.frames[0].seen)
         if answer.text or actions:
             await self._keep(answer, actions, status)
             self._waits_for = []
@@ -1378,9 +1403,11 @@ class Conversation:
         tools = options.usable()[0] if self._shown else ()
         return tuple(tool["name"] for tool in tools if tool.get("once"))
 
-    def _new(self, calls: list[dict]) -> list[dict]:
-        """Those that report something that wasn't so before. The model says at each look what is so."""
-        now, new = time.monotonic(), []
+    def _new(self, calls: list[dict], now: float) -> list[dict]:
+        """Those that report something that wasn't so before. The model says at each look what is so.
+
+        `now` is when the picture came. By the time of the answer, something that was gone may be back."""
+        new = []
         seen = {_what(call, self.options.tools.get(call["name"], {})): call for call in calls}
         for what, gone in self._so.items():
             if gone is None and what not in seen:
@@ -1455,6 +1482,8 @@ class Conversation:
             self._newer = False
             try:
                 prompt = self._prompt(answer) + wrong_call
+                answer.asked = True
+                self._let_go()
                 if self._ahead:
                     await self._ahead.make_way(prompt)
                 return await self._stream(answer, prompt, anew > 0)

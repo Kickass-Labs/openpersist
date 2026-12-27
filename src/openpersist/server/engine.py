@@ -13,7 +13,8 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from contextlib import aclosing
+from dataclasses import dataclass, replace
 from typing import ClassVar
 from urllib.parse import urlsplit
 
@@ -21,6 +22,7 @@ import httpx
 
 from openpersist import actions
 from openpersist.server.early import Early
+from openpersist.server.form import NUMBER, Forms, form, kinds, value
 
 log = logging.getLogger(__name__)
 
@@ -595,7 +597,13 @@ class LlamaCpp(ModelServer):
     ways = QUIETER
     keeps_prompts = True
     fewest = 0
+    fills_in = True  # whether it only writes what differs in a call that it has written before; see form.py
     _marker: str | None = None  # what stands for a picture or sound in a prompt that is given as text
+
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self._forms: dict[str, Forms] = {}  # of each set of tools
+        self._making: set[asyncio.Task] = set()
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
@@ -624,23 +632,11 @@ class LlamaCpp(ModelServer):
 
         Some models, such as Qwen3.5, can't forget the last few words again, and would read the picture a second time.
         """
-        body = self._request(messages, None, customer, session)
-        if tools:
-            body["tools"] = self._tools(tools)
         try:
-            if self._marker is None:
-                props = await self._http.get("/props", timeout=self.silence)
-                self._marker = props.json().get("media_marker", "") if props.is_success else ""
-            prompt = ""
-            if self._marker:
-                r = await self._http.post("/apply-template", json=body, timeout=self.silence)
-                prompt = _until_the_end(r.json()["prompt"], messages) if r.is_success else ""
+            prompt = _until_the_end(await self._as_text(messages, tools, customer, session), messages)
             if not prompt:
                 return await super().read_ahead(messages, tools, customer, session)
-            given = {
-                "prompt_string": MARKER.sub(self._marker, prompt),
-                "multimodal_data": [data for message in messages for data in _media(message)],
-            }
+            given = {"prompt_string": prompt, "multimodal_data": _all_media(messages)}
             body = {"prompt": given, "n_predict": 0, "cache_prompt": True}
             r = await self._http.post("/completion", json=body, timeout=self.silence)
         except httpx.HTTPError as e:
@@ -648,6 +644,182 @@ class LlamaCpp(ModelServer):
         if r.is_error:
             self._marker = None  # a server that was started again has another one
             raise self.refusal(r.status_code, r.text)
+
+    async def _as_text(self, messages: list[dict], tools: list[dict], customer: str, session: str) -> str:
+        """The prompt that llama.cpp makes of this, with its mark where each picture or sound goes. Empty if it can't."""
+        body = self._request(messages, None, customer, session)
+        if tools:
+            body["tools"] = self._tools(tools)
+        if self._marker is None:
+            props = await self._http.get("/props", timeout=self.silence)
+            self._marker = props.json().get("media_marker", "") if props.is_success else ""
+        if not self._marker:
+            return ""
+        body["messages"] = [_without_pictures(message) for message in body["messages"]]
+        r = await self._http.post("/apply-template", json=body, timeout=self.silence)
+        prompt = r.json()["prompt"] if r.is_success else ""
+        return (
+            MARKER.sub(self._marker, prompt)
+            if len(MARKER.findall(prompt)) == len(_all_media(messages))
+            else ""
+        )
+
+    async def stream(self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None):
+        fills = self.fills_in and tools and max_tokens is None and not self.thoughts
+        key = json.dumps([self._ways[0], self._tools(tools)]) if fills else ""
+        if fills and key not in self._forms:
+            if len(self._forms) >= MOST_FORMS:
+                self._forms.clear()
+            self._forms[key] = Forms(tools)
+        forms = self._forms[key] if fills else None
+        if forms and forms.usable:
+            filled = await self._filled_in(forms.made, messages, tools, customer, session)
+            forms.used(well=bool(filled))
+            for part in filled or ():
+                yield part
+            if filled:
+                return
+        calls = []
+        async with aclosing(
+            super().stream(messages, tools, customer, session, must_call=must_call, max_tokens=max_tokens)
+        ) as parts:
+            async for part in parts:
+                calls = part if isinstance(part, list) else calls
+                yield part
+        if forms and forms.trust and len(calls) == 1 and calls[0]["name"] not in forms.made:
+            forms.made[calls[0]["name"]] = None
+            making = asyncio.create_task(
+                self._make_form(forms.made, messages, tools, customer, session, must_call)
+            )
+            self._making.add(making)
+            making.add_done_callback(self._making.discard)
+
+    async def _make_form(self, made, messages, tools, customer, session, must_call) -> None:
+        """Asks for the same call once more, because llama.cpp only shows what a model really wrote in a whole answer."""
+        body = self._request(messages, None, customer, session) | {"max_tokens": MAX_REPLY, "verbose": True}
+        try:
+            r = await self._http.post(self.path, json=self._with_tools(body, tools, must_call))
+            answer = r.raise_for_status().json()
+            message = answer["choices"][0]["message"]
+            [call] = message.get("tool_calls") or [None]
+            if call is None or message.get("content"):
+                return
+            [tool] = [tool for tool in tools if tool["name"] == call["function"]["name"]]
+            only_yes_or_no = set((kinds(tool) or {}).values()) <= {"boolean"}
+            if (answer.get("timings") or {}).get("draft_n") and not only_yes_or_no:
+                return  # a small model guesses most of the call, and that saves more time for numbers and texts
+            if new := form(answer["__verbose"]["content"], call["function"], tool):
+                whole = new.opening + new.printed[0]
+                r = await self._http.post("/tokenize", json={"content": whole, "parse_special": True})
+                made[new.name] = replace(new, start=r.raise_for_status().json()["tokens"][0])
+        except (httpx.HTTPError, ValueError, LookupError) as e:
+            log.info("%s: its calls are written in full: %s", self.model, type(e).__name__)
+
+    async def _filled_in(self, forms, messages, tools, customer, session) -> list | None:
+        """A call and what it took, or None if the model doesn't want to make one that it has a form for."""
+        media, used = _all_media(messages), Usage()
+
+        async def more(text: str, kind: str = "", ends: str = "") -> tuple[str, list[int], bool]:
+            """What the model writes behind this: one token, or a whole value. And whether it stops there."""
+            nonlocal used
+            stops = False
+            body = {
+                "prompt": {"prompt_string": text, "multimodal_data": media},
+                "n_predict": {"": 1, "boolean": 1, "string": MAX_REPLY}.get(kind, 24),
+                "temperature": 0,
+                "cache_prompt": True,
+                "return_tokens": True,
+                "stream": True,
+            }
+            if kind == "boolean":  # held to these two, as in a whole call. Qwen would rather write "False"
+                body["grammar"] = 'root ::= "true" | "false"'
+            elif kind == "string":
+                body["stop"] = [ends]
+            elif kind:  # reading on until it is broken off could cost the prompt its place
+                body["stop"] = ["\n", " ", ",", "}", "]", "<"]
+            wrote, tokens = "", []
+            async with self._http.stream("POST", "/completion", json=body, timeout=self.silence) as r:
+                r.raise_for_status()
+                async for data in _events(r, self.silence, self.marks_data):
+                    event = json.loads(data)
+                    if event.get("error"):
+                        raise EngineError("the model server broke off")
+                    if event.get("stop"):
+                        timings = event.get("timings") or {}
+                        read, new = event.get("tokens_evaluated") or 0, timings.get("prompt_n") or 0
+                        used = Usage(
+                            used.input or read,
+                            used.cached if used.input else read - new,
+                            used.output + (event.get("tokens_predicted") or 0),
+                        )
+                        stops = event.get("stop_type") == ("word" if ends else "eos")
+                        break
+                    wrote, tokens = wrote + event["content"], tokens + (event.get("tokens") or [])
+                    if kind in ("integer", "number") and not set(wrote.strip()) <= NUMBER:
+                        break  # what is printed next has begun
+            if kind in ("integer", "number"):
+                wrote = wrote.strip()
+                wrote = wrote[: next((i for i, letter in enumerate(wrote) if letter not in NUMBER), None)]
+            return wrote, tokens, stops
+
+        try:
+            prompt = await self._as_text(messages, tools, customer, session)
+            if not prompt:
+                self.fills_in = False  # an older llama.cpp, or a template that leaves something out
+                return None
+            _, tokens, _ = await more(prompt)
+            known = [form for form in forms.values() if form and tokens[:1] == [form.start]]
+            if not known:
+                return None
+            if len(tools) > 1:
+                known = [form for form in known if form.opening == known[0].opening]
+                name = ""
+                while len(near := [t["name"] for t in tools if _may_be(t["name"], name)]) > 1:
+                    text, _, stops = await more(prompt + known[0].opening + name)
+                    if stops or not text:
+                        return None
+                    name += text
+                known = [form for form in known if [form.name] == near]
+                if not known:
+                    return None
+            [filled] = known
+            text, given = prompt + filled.opening + filled.printed[0], {}
+            for i, (key, kind) in enumerate(filled.blanks):
+                ends = filled.ends(i) if kind == "string" else ""
+                wrote, _, stops = await more(text, kind, ends)
+                given[key] = value(kind, wrote)
+                if given[key] is None or (ends and not stops):
+                    return None
+                text += (wrote if ends else wrote.strip()) + filled.printed[i + 1]
+            alone = len(tools) == 1 and filled.only_says_what_is_so
+            if not alone and not (await more(text))[2]:
+                return None  # it wants to say or do more
+        except httpx.HTTPStatusError:  # the whole request says what is wrong, if it goes wrong too
+            self._marker = None
+            return None
+        except TimeoutError as e:
+            raise Unavailable("model server went silent") from e
+        except httpx.HTTPError as e:
+            raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
+        return [[{"name": filled.name, "arguments": json.dumps(given)}], used]
+
+    async def close(self) -> None:
+        for making in self._making:
+            making.cancel()
+        await super().close()
+
+
+MOST_FORMS = 100  # sets of tools that are remembered
+
+
+def _may_be(name: str, begun: str) -> bool:
+    """Whether this can be the name of which so much is written. More than the name may be there already."""
+    return (
+        name.startswith(begun)
+        or begun.startswith(name)
+        and not begun[len(name)].isalnum()
+        and begun[len(name)] not in "_-"
+    )
 
 
 # Gemma 4 opens and closes an empty thought before most of what it says. Behind some pictures it wrote only that, again and
@@ -670,9 +842,28 @@ def _media(message: dict) -> list[str]:
     ]
 
 
+def _all_media(messages: list[dict]) -> list[str]:
+    return [data for message in messages for data in _media(message)]
+
+
+# A dot. The chat template only says where a picture goes, and sending a whole one there and back takes time.
+DOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+
+
+def _without_pictures(message: dict) -> dict:
+    if not _media(message):
+        return message
+    return message | {
+        "content": [
+            part | {"image_url": {"url": DOT}} if part["type"] == "image_url" else part
+            for part in message["content"]
+        ]
+    }
+
+
 def _until_the_end(prompt: str, messages: list[dict]) -> str:
     """The prompt as far as the last thing that the messages say. Empty if that can't be found."""
-    if len(MARKER.findall(prompt)) != sum(len(_media(message)) for message in messages):
+    if not prompt:
         return ""
     last = messages[-1].get("content")
     if isinstance(last, list):

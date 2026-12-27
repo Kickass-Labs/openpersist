@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.6.1"
+version = "0.7.0"
 dynamic = ["readme"]
 description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
 license = "Apache-2.0"
@@ -38,7 +38,8 @@ dependencies = [
 ]
 
 [project.urls]
-Documentation = "https://github.com/Kickass-Labs/openpersist/blob/main/docs/README.md"
+Homepage = "https://openpersist.dev"
+Documentation = "https://openpersist.dev/docs"
 Source = "https://github.com/Kickass-Labs/openpersist"
 Issues = "https://github.com/Kickass-Labs/openpersist/issues"
 Changelog = "https://github.com/Kickass-Labs/openpersist/releases"

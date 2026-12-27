@@ -162,4 +162,5 @@ def test_the_package_holds_both():
     }
     for recipe in ROOT.glob("**/Dockerfile"):
         text = recipe.read_text(encoding="utf-8")
-        assert all(f"COPY {folder} " in text for folder in packed), recipe
+        if "COPY src " in text:  # it builds the package, and doesn't take it from PyPI
+            assert all(f"COPY {folder} " in text for folder in packed), recipe
