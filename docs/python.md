@@ -37,6 +37,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself |
 | `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
+| `screens` | How many of the last screens the model sees while it works through several steps. Up to 6 if you leave it out. With `1`, Gemma 4 12B clicks more exactly and each step is sooner, but it forgets what is no longer on the screen |
 
 ## Give it functions
 

@@ -774,6 +774,27 @@ async def test_the_model_sees_what_its_own_steps_changed_but_no_screen_from_befo
     ]
 
 
+async def test_an_app_can_have_the_model_see_only_the_newest_screen(store):
+    engine = Talker(*[[press("a")]] * 4, ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for wrong in (0, True, "1"):
+            await send(socket, "session.update", session={"screens": wrong})
+            assert "screens" in (await until(socket, "error"))[-1]["error"]["message"]
+        await send(socket, "session.update", session={"screens": 1})
+        session = (await until(socket, "session.updated"))[-1]["session"]
+        assert (session["screens"], session["not_supported"]) == (1, [])
+        await type_text(socket, "Press a until it is done.")
+        for i in range(5):
+            await show(socket, f"step{i}.")
+            await send(socket, "response.create")
+            events = await until(socket, "response.done")
+            if i < 4:
+                await answer(socket, the_call(events))
+    seen = [[i for i in range(5) if f"{IMAGE}step{i}." in json.dumps(prompt)] for prompt in engine.prompts]
+    assert seen == [[0], [1], [2], [3], [4]]
+
+
 async def test_an_app_can_have_one_call_at_a_time(store):
     engine = Talker([[press("a")[0], press("b")[0]]], [press("c")])
     async with serving(engine, store=store, app="") as url, connect(url) as socket:

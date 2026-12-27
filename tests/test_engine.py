@@ -486,6 +486,35 @@ async def test_a_model_that_repeats_its_call_may_write_only_one():
     assert len(parts) == 2  # the second time it wrote only one
 
 
+@pytest.mark.parametrize("ask", ["stream", "read_ahead", "complete"])
+async def test_a_picture_gets_the_room_of_a_session_that_has_ended(ask):
+    """As llama.cpp b13636 behaves with `--kv-unified`: it clears an idle place for text, but not for a picture."""
+    ended = [True]
+
+    def crowded(request):
+        body = json.loads(request.content or "{}")
+        if request.url.path == "/completion" and isinstance(body["prompt"], str):
+            ended.clear()  # this prompt is now in the place of the ended session
+        elif ended and request.method == "POST" and request.url.path != "/apply-template":
+            error = {"code": 500, "message": "failed to process mtmd chunk", "type": "server_error"}
+            return httpx.Response(500, json={"error": error})
+        if body.get("stream"):
+            return httpx.Response(200, text=lines(delta("stop", content="Hi.")))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi."}}]})
+
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), crowded)
+
+    async def tried():
+        if ask == "stream":
+            return [part async for part in engine.stream([], [])]
+        return await (engine.read_ahead([], []) if ask == "read_ahead" else engine.complete([], 9))
+
+    with pytest.raises(Unavailable):  # and a session then asks again at once
+        await tried()
+    await tried()
+    assert not ended
+
+
 async def test_an_answer_that_ends_like_a_thought_is_none():
     """GLM-4.6V-Flash closes a thought at the end of some answers, although it had none."""
     stray = httpx.Response(200, text=lines(delta(content="Done."), delta("stop", content="</think>")))

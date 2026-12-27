@@ -6,7 +6,7 @@ import re
 import httpx
 import pytest
 
-from openpersist.server.engine import LlamaCpp, Usage
+from openpersist.server.engine import LlamaCpp, Unavailable, Usage
 from openpersist.server.form import Form, form, value
 
 
@@ -169,6 +169,28 @@ async def test_the_second_time_only_what_differs_is_written():
     assert server.asked == ["", "@look(ready="]
     assert used == Usage(9, 7, 2)
     assert server.full == 1
+
+
+async def test_an_error_while_filling_in_is_tried_again():
+    """llama.cpp begins its answer before it reads a picture, so what goes wrong comes as an event."""
+    server = Server("@look(ready=true)")
+    engine, look = await engine_with(server), tool("look", ready="boolean")
+    await says(engine, [look])
+    error = {"code": 500, "message": "failed to process mtmd chunk", "type": "server_error"}
+    server._goes_on = lambda body: httpx.Response(200, text=f"data: {json.dumps({'error': error})}\n\n")
+    with pytest.raises(Unavailable):
+        await says(engine, [look])
+    del server._goes_on
+    room = server._goes_on
+    asked = []
+
+    def goes_on(body):
+        asked.append(body["prompt"])
+        return room(body) if isinstance(body["prompt"], dict) else httpx.Response(200, json={})
+
+    server._goes_on = goes_on
+    assert (await says(engine, [look]))[0] == [("look", {"ready": True})]
+    assert isinstance(asked[0], str)  # first, room for the picture
 
 
 async def test_with_a_small_model_that_guesses_only_yes_or_no_is_filled_in():

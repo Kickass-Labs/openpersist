@@ -4,11 +4,13 @@ because all that came after it is read again.
     python evals/steps.py http://127.0.0.1:8106                    # llama.cpp
     python evals/steps.py http://127.0.0.1:8106 --most 3,6 --rounds 10
 
-It works through three kinds of tasks, with real sessions and the pictures that `watch` sends:
+It works through five kinds of tasks, with real sessions and the pictures that `watch` sends:
 
 - game:  2048, 40 moves. Good is a move that changes the board
 - ticks: tick eight boxes of a list, one at a time, and stop. A second press takes a tick away again
 - pages: press "Next" 12 times. The button is somewhere else after each press. Good is a press that hits it
+- count: press "+" until the number is right, and stop. Good is a round that ends at that number, without a press too many
+- carry: type a number on a later page that was shown on the first. Good is the right number
 
 `--most 3` takes the oldest screen away at each step, and 6 takes several at once when there are six.
 """
@@ -196,7 +198,114 @@ After each press, the new screen follows, and the button is somewhere else."""
         return {"good": self.good, "of": self.steps}
 
 
-TASKS = {"game": Game, "ticks": Ticks, "pages": Pages}
+class Count:
+    instructions = "You use the app that you see. After each press, the new screen follows."
+
+    def __init__(self, seed: int):
+        self.random, self.steps, self.over = random.Random(seed), 0, asyncio.Event()
+        self.number, self.goal = self.random.randrange(0, 4), self.random.randrange(7, 12)
+        self.asks = f"Press plus until the number is {self.goal}. Then say done and stop."
+        self.most = self.number
+
+    def tools(self):
+        def button(name, by):
+            async def press():
+                self.steps, self.number = self.steps + 1, self.number + by
+                self.most = max(self.most, self.number)
+                return "pressed"
+
+            press.__name__, press.__doc__ = name, f"Press the {name} button."
+            return press
+
+        return [button("plus", 1), button("minus", -1)]
+
+    def picture(self) -> bytes:
+        image = Image.new("RGB", (960, 600), "#fafafa")
+        draw = ImageDraw.Draw(image)
+        draw.text((480, 180), str(self.number), "#111", FONT(120), "mm")
+        for x, sign in ((360, "-"), (600, "+")):
+            draw.rounded_rectangle((x - 60, 340, x + 60, 430), 8, "#1f5fd0")
+            draw.text((x, 385), sign, "white", FONT(60), "mm")
+        return png(image)
+
+    def result(self) -> dict:
+        good = self.number == self.most == self.goal
+        return {"good": int(good), "of": 1, "steps": self.steps, "goal": self.goal, "ended at": self.number}
+
+
+class Carry:
+    asks = "The first page shows an order number. Go to the page with the field, and type that number there. Then say done."
+    instructions = "You use the app that you see. After each press, the new screen follows."
+
+    def __init__(self, seed: int):
+        self.random, self.steps, self.over = random.Random(seed), 0, asyncio.Event()
+        self.code, self.page, self.last = str(self.random.randrange(10_000, 99_999)), 0, 1 + seed % 3
+        self.typed = None
+
+    def tools(self):
+        async def next_page():
+            """Press Next, which shows the next page."""
+            self.steps, self.page = self.steps + 1, min(self.page + 1, self.last)
+            return "pressed"
+
+        async def type_text(text: str):
+            """Type into the field."""
+            self.steps += 1
+            if self.page < self.last:
+                return "there is no field on this page"
+            self.typed = text
+            return "typed"
+
+        return [next_page, type_text]
+
+    def picture(self) -> bytes:
+        image = Image.new("RGB", (960, 600), "#fafafa")
+        draw = ImageDraw.Draw(image)
+        draw.text((40, 30), f"Page {self.page + 1}", "#111", FONT(40))
+        if self.page == 0:
+            draw.text((40, 160), f"Order number: {self.code}", "#111", FONT(36))
+        elif self.page < self.last:
+            draw.text((40, 160), "Thank you for your order.", "#111", FONT(36))
+        else:
+            draw.text((40, 160), "Your order number:", "#111", FONT(36))
+            draw.rectangle((40, 220, 500, 280), outline="#333", width=3)
+            draw.text((56, 232), self.typed or "", "#111", FONT(36))
+        if self.page < self.last:
+            draw.rounded_rectangle((760, 500, 920, 560), 8, "#1f5fd0")
+            draw.text((840, 530), "Next", "white", FONT(28), "mm")
+        return png(image)
+
+    def result(self) -> dict:
+        good = self.typed == self.code
+        return {"good": int(good), "of": 1, "pages back": self.last, "number": self.code, "typed": self.typed}
+
+
+TASKS = {"game": Game, "ticks": Ticks, "pages": Pages, "count": Count, "carry": Carry}
+LABELS = {  # words before older screens, and before the newest one
+    "same": ("(The screen after this step:)", "(The screen after this step:)"),
+    "now": ("(An older screen:)", "(The screen now:)"),
+}
+
+
+def labelled(messages: list[dict], older: str, newest: str) -> list[dict]:
+    shown = [
+        (m, p)
+        for m in messages
+        if isinstance(m["content"], list)
+        for p in m["content"]
+        if p["type"] == "image_url"
+    ]
+    last, out = shown[-1][1] if shown else None, []
+    for message in messages:
+        if isinstance(message["content"], list):
+            content = []
+            for part in message["content"]:
+                if part["type"] == "image_url":
+                    content.append({"type": "text", "text": newest if part is last else older})
+                content.append(part)
+            message = message | {"content": content}
+        out.append(message)
+    return out
 
 
 async def one(address: str, task, single: bool) -> dict:
@@ -214,8 +323,13 @@ async def one(address: str, task, single: bool) -> dict:
         for t in (asking, over):
             t.cancel()
         failed = [repr(t.exception()) for t in done if t.exception()]
+        said = asking.result() if asking in done and not failed else ""
     took = time.monotonic() - began
-    return task.result() | {"seconds a step": round(took / max(1, task.steps), 2), "failed": failed}
+    return task.result() | {
+        "seconds a step": round(took / max(1, task.steps), 2),
+        "said": said,
+        "failed": failed,
+    }
 
 
 async def main() -> None:
@@ -225,6 +339,7 @@ async def main() -> None:
     p.add_argument("--model", default="model")
     p.add_argument("--tasks", default=",".join(TASKS))
     p.add_argument("--most", default="3,6")
+    p.add_argument("--label", choices=LABELS, help="put words before each screen")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument(
         "--several", action="store_true", help="let the model make more than one call in an answer"
@@ -237,6 +352,11 @@ async def main() -> None:
                 for most in map(int, a.most.split(",")):
                     engine = ENGINES[a.kind](a.url, a.model)
                     engine.hears = False
+                    if a.label:
+                        stream, words = engine.stream, LABELS[a.label]
+                        engine.stream = lambda messages, *args, _s=stream, _w=words, **more: _s(
+                            labelled(messages, *_w), *args, **more
+                        )
                     store = FileStore(Path(folder) / f"{seed}-{name}-{most}.db")
                     await store.open()
                     async with Service([engine], store, max_frames=most).serve("127.0.0.1", 0) as server:
