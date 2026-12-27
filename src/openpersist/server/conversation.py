@@ -232,6 +232,7 @@ class Options:
     most: int | None = None  # tokens in one answer
     parallel: bool = True  # the client's parallel_tool_calls: whether one answer may have several calls
     metadata: dict | None = None
+    screens: int | None = None  # how many of the last screens the model sees; None leaves it to us
 
     def usable(self) -> tuple[list[dict], bool]:
         """The tools that the model may call now, and whether it must."""
@@ -461,6 +462,7 @@ class Conversation:
             "tool_choice": self.options.choice,
             "parallel_tool_calls": self.options.parallel,
             "max_output_tokens": self.options.most or "inf",
+            "screens": self.options.screens,
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
             "output_modalities": ["text"],
             "audio": {"input": listening},
@@ -477,7 +479,10 @@ class Conversation:
                     tools = {tool["name"]: tool for tool in data["tools"]}
                     choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
                     parallel = data.get("parallel_tool_calls", True)
-                    self.options = Options(data["instructions"], tools, choice, most, parallel)
+                    screens = data.get("screens")
+                    self.options = Options(
+                        data["instructions"], tools, choice, most, parallel, screens=screens
+                    )
                     self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
                     self._writes_down = data["listening"]["transcription"] is not None
                     self._language = (data["listening"]["transcription"] or {}).get("language", "")
@@ -698,10 +703,15 @@ class Conversation:
 
     async def _configure(self, session: dict) -> None:
         """Checks everything before it changes anything. What we don't have is named, and the rest still applies."""
-        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio"})
+        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio", "screens"})
         if session.get("model", self.model) != self.model:
             ignored.append("model")
         options = self._changed_options(session, ignored)
+        if "screens" in session:
+            screens = session["screens"]
+            if screens is not None and (type(screens) is not int or screens < 1):
+                raise BadEvent("screens must be a whole number from 1, or null")
+            options = replace(options, screens=screens)
         ear, turns, writes_down, language = self._ear, self._turns, self._writes_down, self._language
         audio = _dict(session.get("audio") or {}, "audio")
         if audio.get("input"):  # audio.output is about speech out, which there is none of
@@ -731,6 +741,7 @@ class Conversation:
             "tool_choice": options.choice,
             "parallel_tool_calls": options.parallel,
             "max_output_tokens": options.most,
+            "screens": options.screens,
         }
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
         known = [name for name in ignored if name.split(",")[0] in OPENAIS]
@@ -783,7 +794,7 @@ class Conversation:
             parallel = asked["parallel_tool_calls"]
             if not isinstance(parallel, bool):
                 raise BadEvent("parallel_tool_calls must be true or false")
-        return Options(instructions, tools, choice, most, parallel)
+        return Options(instructions, tools, choice, most, parallel, screens=now.screens)
 
     def _see(self, image) -> None:
         frame = Frame(_image(image))
@@ -1848,7 +1859,10 @@ class Conversation:
         turns = [m["content"] for m in self._history if m["role"] == "user"] + [self._said]
         # Frames from before the last request go: with them, Gemma 4 12B pressed where things used to be. Those since
         # then stay, as they show what its own steps changed. With only the newest, it went on pressing when it was done.
-        steps = max(1, min(STEPS, self.max_frames - _count(turns, "image_url")))
+        # An app can ask for fewer. With only the newest, Gemma 4 12B hit a button that moved 412 of 412 times, and with
+        # six 71 of 144. But it no longer knew a number from an earlier page, and made one up.
+        room = min(self.options.screens or self.max_frames, self.max_frames - _count(turns, "image_url"))
+        steps = max(1, min(STEPS, room))
         asked = max((i for i, turn in enumerate(turns) if any(map(_is_asked, turn))), default=0)
         _drop(
             turns[:asked],
@@ -1858,7 +1872,7 @@ class Conversation:
         )
         # Without one, all that came after it has to be read again. In a game, an RTX 4080 read three
         # small pictures at each step, and took 0.21 s for that. So several go at once, when there is no room for another.
-        if _count(turns[asked:], "frame") + new_frame > max(1, self.max_frames - _count(turns, "image_url")):
+        if _count(turns[asked:], "frame") + new_frame > max(1, room):
             _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
         frames = _count(turns, "frame") + new_frame  # the model server's limit on images counts these too
         if _count(turns, "image_url") + frames > self.max_frames:

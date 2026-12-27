@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import ClassVar
 from urllib.parse import urlsplit
@@ -595,6 +595,10 @@ class VLLM(ModelServer):
         return options
 
 
+NO_ROOM = "failed to process mtmd chunk"  # what llama.cpp says when a picture finds no room, or can't be read
+UNLIKE_ANY = " ".join(f"room{i}" for i in range(12))
+
+
 class LlamaCpp(ModelServer):
     ways = QUIETER
     keeps_prompts = True
@@ -606,6 +610,26 @@ class LlamaCpp(ModelServer):
         super().__init__(*args, **options)
         self._forms: dict[str, Forms] = {}  # of each set of tools
         self._making: set[asyncio.Task] = set()
+        self._crowded = False
+
+    def refusal(self, status: int, text: str, way: dict | None = None) -> EngineError:
+        self._crowded = self._crowded or NO_ROOM in text
+        return super().refusal(status, text, way)
+
+    async def _make_room(self) -> None:
+        """Has llama.cpp forget an ended session. Its places share their room, and an idle one keeps its last prompt.
+        For text llama.cpp clears that itself, but not for a picture (seen in b13636), and then every try fails.
+        A prompt that is like no other goes to the place that has been idle the longest, and replaces what is there."""
+        if not self._crowded:
+            return
+        self._crowded = False
+        body = {"prompt": UNLIKE_ANY, "n_predict": 0, "cache_prompt": False}
+        with suppress(httpx.HTTPError):  # if it is away, the request that follows says so
+            await self._http.post("/completion", json=body, timeout=self.silence)
+
+    async def complete(self, *args, **options) -> Reply:
+        await self._make_room()
+        return await super().complete(*args, **options)
 
     def _options(self, pattern: str | None, customer: str) -> dict:
         held = {"grammar": grammar(pattern)} if pattern else {}
@@ -634,6 +658,7 @@ class LlamaCpp(ModelServer):
 
         Some models, such as Qwen3.5, can't forget the last few words again, and would read the picture a second time.
         """
+        await self._make_room()
         try:
             prompt = _until_the_end(await self._as_text(messages, tools, customer, session), messages)
             if not prompt:
@@ -677,6 +702,7 @@ class LlamaCpp(ModelServer):
         max_tokens=None,
         one_call=False,
     ):
+        await self._make_room()
         fills = self.fills_in and tools and max_tokens is None and not self.thoughts
         key = json.dumps([self._ways[0], self._tools(tools)]) if fills else ""
         if fills and key not in self._forms:
@@ -767,8 +793,9 @@ class LlamaCpp(ModelServer):
                 r.raise_for_status()
                 async for data in _events(r, self.silence, self.marks_data):
                     event = json.loads(data)
-                    if event.get("error"):
-                        raise EngineError("the model server broke off")
+                    if error := event.get("error"):
+                        code = error.get("code") if isinstance(error, dict) else None
+                        raise self.refusal(code if isinstance(code, int) else 0, str(error))
                     if event.get("stop"):
                         timings = event.get("timings") or {}
                         read, new = event.get("tokens_evaluated") or 0, timings.get("prompt_n") or 0
