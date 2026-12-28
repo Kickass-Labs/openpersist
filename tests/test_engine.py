@@ -457,12 +457,12 @@ async def test_a_model_that_was_given_thoughts_is_asked_no_differently_when_it_h
 
 async def test_a_server_that_takes_no_way_at_all_is_asked_without_one():
     def refuses(request):
-        if "reasoning_effort" in json.loads(request.content):
-            return httpx.Response(400, text="Unknown parameter: 'reasoning_effort'")
+        for one in {"reasoning", "reasoning_effort"} & json.loads(request.content).keys():
+            return httpx.Response(400, text=f"Unknown parameter: '{one}'")
         return httpx.Response(200, text=lines(delta("stop", content="ok")))
 
     engine = answered_by(OpenAIFormat("http://127.0.0.1:1", "m"), refuses)
-    for _ in range(3):
+    for _ in OpenAIFormat.ways:
         with pytest.raises(AskAgain):
             [part async for part in engine.stream([], [])]
     assert [part async for part in engine.stream([], [])] == ["ok"]
@@ -549,6 +549,14 @@ async def test_a_picture_gets_the_room_of_a_session_that_has_ended(ask):
         await tried()
     await tried()
     assert not ended
+
+
+async def test_two_sessions_that_do_not_fit_together_are_told_so():
+    error = {"code": 500, "message": "Context size has been exceeded.", "type": "server_error"}
+    full = httpx.Response(500, json={"error": error})
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), lambda _: full)
+    with pytest.raises(Unavailable, match="no room for this session while another"):
+        [part async for part in engine.stream([], [])]
 
 
 async def test_an_answer_that_ends_like_a_thought_is_none():

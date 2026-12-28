@@ -10,7 +10,7 @@ import pytest
 import openpersist
 from openpersist.server import local, platforms
 from openpersist.server.engine import VLLM as VLLMServer
-from openpersist.server.engine import InklingOnVLLM, LMStudio, OpenAIFormat, TooMuch, Usage
+from openpersist.server.engine import EngineError, InklingOnVLLM, LMStudio, OpenAIFormat, TooMuch, Usage
 from openpersist.server.local import Computer
 from openpersist.server.platforms import Found, Problem
 
@@ -191,6 +191,28 @@ async def test_a_server_that_makes_no_sense_does_not_hide_the_others(servers):
     assert len(found) == 3
     assert any("not understood" in note for note in notes)
     assert any("ENGINE_KEY" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    ("address", "asks"),
+    [
+        ("https://openrouter.ai/api/v1", "/api/v1/chat/completions"),
+        ("https://openrouter.ai/api/v1/chat/completions", "/api/v1/chat/completions"),
+        ("https://api.deepinfra.com/v1/openai", "/v1/openai/chat/completions"),
+    ],
+)
+async def test_services_have_their_places(servers, address, asks):
+    running, asked = servers
+    models = OPEN_ROUTER["/v1/models"]
+    running["https://openrouter.ai"] = {"/api/v1/models": models}
+    running["https://api.deepinfra.com"] = {"/v1/openai/models": models}
+    found = await platforms.at(address, "key")
+    assert [model.lacks for model in found] == ["", "can't take pictures or call functions"]
+    engine = platforms.connect(found[0], "key")
+    with pytest.raises(EngineError):
+        await engine.complete([], 1)
+    assert asked[-1].url.path == asks
+    assert asked[-1].headers["Authorization"] == "Bearer key"
 
 
 # Trying a model

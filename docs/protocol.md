@@ -119,7 +119,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 | `conversation.item.retrieve` with `item_id` | Asks for one item |
 | `response.create` | Asks for an answer: after a text message, or once every call has its result. Send in this order: the results, a frame taken after them, then this. A frame that came before a result can look to the model as if the action changed nothing. If the session is shown a screen and none has come since the last result, the answer waits for one, for a second at most. `frame_after: null` says that there is nothing to wait for. Under `response`, `instructions`, `tools`, `tool_choice` and `max_output_tokens` count for this answer only, and `metadata` comes back with it |
 | `input_audio_buffer.clear` | Forgets the sound so far. If someone is speaking, the rest of what they say still counts |
-| `response.cancel` | Stops the answer that is being written. If there is none, an `error` comes back with the code `response_cancel_not_active`, as at OpenAI |
+| `response.cancel` | Stops the answer that is being written or was just asked for. If there is none, an `error` comes back with the code `response_cancel_not_active`, as at OpenAI |
 
 | You receive | Meaning |
 | --- | --- |

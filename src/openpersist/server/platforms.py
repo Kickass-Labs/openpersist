@@ -57,6 +57,7 @@ class Found:
     url: str = ""
     engine: str = ""  # which of ENGINES asks it, if not the platform's usual one
     start_with: str = ""  # the options that vLLM needs for it
+    path: str = ""  # where its server takes requests, if not at the usual place
 
     @property
     def lacks(self) -> str:
@@ -198,9 +199,10 @@ VLLM_FLAGS = {
     "minimax-m3": _parsers("minimax_m3", "minimax_m3"),
     "nemochonk": _parsers("mistral", "mistral") + " --tokenizer-mode=mistral",
     "ministral-3": _parsers("mistral"),
-    "ling-3.3": _parsers("ling3", "ling3"),
+    "ling-3": _parsers("ling3", "ling3"),
+    "holo4": _parsers("qwen3_coder", "qwen3"),
     "lfm3": _parsers("qwen3_coder", "qwen3"),
-    "minicpm-v": _parsers("qwen3_coder"),
+    "minicpm-v": _parsers("qwen3_coder", "qwen3"),
     "step3-vl": _parsers("hermes", "deepseek_r1"),
 }
 
@@ -265,13 +267,22 @@ PLATFORMS = {
 
 async def at(url: str, key: str = "") -> list[Found]:
     """The models of one server. Raises httpx.HTTPError if there is none, and ValueError if the address is no good."""
-    url = url.rstrip("/").removesuffix("/v1")
+    given = url.rstrip("/").removesuffix("/chat/completions")
+    url = given.removesuffix("/v1")
     async with http_to(url, key, timeout=ANSWERS_IN) as http:
         for name, platform in PLATFORMS.items():
             if (models := await platform.ask(http)) is not None:
                 if not models:
                     raise Problem(f"{name} runs, but has no chat model yet. {platform.get}.")
                 return [replace(model, platform=name, url=url) for model in models]
+    if (
+        given == url and urlsplit(url).path
+    ):  # such as https://api.deepinfra.com/v1/openai, which has its own place
+        async with http_to(url, key, timeout=ANSWERS_IN) as http:
+            models = (await _get(http, "/models")).get("data")
+        if isinstance(models, list):
+            found = [_described(model) for model in models]
+            return [replace(m, platform="Another server", url=url, path="/chat/completions") for m in found]
     return []
 
 
@@ -315,6 +326,8 @@ async def here() -> tuple[list[Found], list[str]]:
 def connect(model: Found, key: str = "") -> ModelServer:
     engine = ENGINES[model.engine or PLATFORMS[model.platform].engine](model.url, model.name, key)
     engine.hears, engine.context, engine.start_with = bool(model.hears), model.context, model.start_with
+    if model.path:
+        engine.path = model.path
     if not is_here(model.url):
         engine.company = urlsplit(model.url).hostname  # apps are told who gets the pictures and words
     return engine

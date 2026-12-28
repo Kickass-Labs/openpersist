@@ -8,6 +8,7 @@ from array import array
 
 import httpx
 import pytest
+from PIL import Image, ImageDraw
 from service import IMAGE, answer, receive, send, serving, show
 from websockets.asyncio.client import connect
 
@@ -380,6 +381,25 @@ async def test_nothing_is_written_down_if_the_client_says_so(store):
 async def test_a_cancel_that_comes_too_late_has_the_code_that_apps_look_for(store):
     async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
         await begin(socket)
+        await send(socket, "response.cancel")
+        assert (await receive(socket))["error"]["code"] == "response_cancel_not_active"
+
+
+async def test_an_answer_can_be_stopped_right_after_it_was_asked_for(store):
+    engine = Talker(["Yes?"])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Tell me a story.")
+        for _ in range(20):
+            await socket.send('{"type": "response.create", "response": {"max_output_tokens": 99}}')
+            await socket.send('{"type": "response.cancel"}')
+            events = [e for e in await until(socket, "response.done") if e["type"].startswith("response.")]
+            assert [e["type"] for e in events] == ["response.created", "response.done"]
+            assert events[0]["response"]["id"] == events[1]["response"]["id"]
+            assert events[1]["response"]["status"] == "cancelled"
+        assert not engine.prompts
+        await send(socket, "response.create")
+        assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
         await send(socket, "response.cancel")
         assert (await receive(socket))["error"]["code"] == "response_cancel_not_active"
 
@@ -1453,6 +1473,78 @@ async def test_only_the_newest_pictures_stay_while_a_model_waits(store, monkeypa
     assert "Press Go when it says Ready." in last
     assert IMAGE + "19" in last
     assert last.count("Screen update:") <= 6
+
+
+def page(number, filled=0):
+    """A page of its own for each number. `filled` changes a little of it, as text in a field does."""
+    image = Image.new("L", (640, 400), 255)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((80 * number, 40, 80 * number + 80, 360), 0)
+    draw.rectangle((600, 0, 604, 4 * filled), 0)
+    file = io.BytesIO()
+    image.save(file, "PNG")
+    return "data:image/png;base64," + base64.b64encode(file.getvalue()).decode()
+
+
+class Reader(Talker):
+    """Writes down what it is asked to about earlier screens."""
+
+    def __init__(self, *answers):
+        super().__init__(*answers)
+        self.noted = []
+
+    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
+        self.noted.append(messages[0]["content"])
+        return Reply(f"Phone: 555-010{len(self.noted)}")
+
+
+async def fill_in(url, pictures, asked="Fill in the form."):
+    async with connect(url) as socket:
+        await begin(socket)
+        await show_in_message(socket, pictures[0])
+        await type_text(socket, asked)
+        await send(socket, "response.create")
+        for picture in pictures[1:]:
+            await answer(socket, the_call(await until(socket, "response.done")), "pressed")
+            await show_in_message(socket, picture)
+            await send(socket, "response.create")
+        await until(socket, "response.done")
+
+
+async def test_what_a_page_said_is_noted_before_its_picture_goes(store):
+    engine = Reader(*[[press("Next")]] * 80)
+    pictures = [page(0), page(1), *(page(2, n) for n in range(60))]
+    async with serving(engine, store=store, app="") as url:
+        await fill_in(url, pictures)
+    assert len(engine.noted) == 1  # the form is still in view, and only changes a little
+    *shown, words = engine.noted[0]
+    assert [part["image_url"]["url"] for part in shown] == pictures[:2]
+    assert "Fill in the form." in words["text"]
+    first = next(i for i, prompt in enumerate(engine.prompts) if "555-0101" in json.dumps(prompt))
+    assert first == 6
+    for prompt in engine.prompts[first:]:
+        assert json.dumps(prompt).count("555-0101") == 1
+    said = json.dumps(engine.prompts[-1])
+    assert "Earlier in this session the user said:\\n- Fill in the form." in said
+
+
+async def test_nothing_is_noted_of_a_screen_that_only_changes_a_little(store):
+    engine = Reader(*[[press("Next")]] * 20)
+    async with serving(engine, store=store, app="") as url:
+        await fill_in(url, [page(2, n) for n in range(20)])
+    assert engine.noted == []
+
+
+async def test_an_answer_comes_even_if_nothing_could_be_noted(store):
+    class Broken(Talker):
+        async def complete(self, *_, **__):
+            raise EngineError("no")
+
+    engine = Broken(*[[press("Next")]] * 9)
+    async with serving(engine, store=store, app="") as url:
+        await fill_in(url, [page(0), *(page(2, n) for n in range(8))])
+    assert len(engine.prompts) == 9
+    assert "It is no longer kept" in json.dumps(engine.prompts[-1])
 
 
 async def test_a_question_while_a_model_waits_is_answered_as_one(store, monkeypatch):

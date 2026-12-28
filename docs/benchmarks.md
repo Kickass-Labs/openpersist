@@ -31,22 +31,45 @@ It costs work: with a new picture every second, the RTX 4080 was busy for 19% of
 
 The model gets a new screen with a button on it and has to call a function with the button's colour, 20 times. Then it gets 12 spoken requests in a computer's voice. Both are easy on purpose: they show whether a model works with openpersist, and how fast, not how clever it is. `evals/speed.py` and `evals/spoken.py`
 
-| Model | Graphics card | Right calls | A call begins | Spoken requests right |
+| Model | Computer | Right calls | A call begins | Spoken requests right |
 | --- | --- | --- | --- | --- |
 | Nemotron 3.5 Bolt E4B | RTX 4080 | 20 of 20 | 0.16 s | 12 of 12 |
 | Gemma 4 12B | RTX 4080 | 20 of 20 | 0.2 s | 12 of 12 |
+| Ministral 3 3B | RTX 4080 | 20 of 20 | 0.24 s | 11 of 12 |
+| MiniCPM-V 4.7 1B | RTX 4080 | 18 of 20 | 0.30 s | 10 of 12 |
 | Ministral 3 8B | RTX 4080 | 20 of 20 | 0.33 s | 11 of 12 |
 | Gemma 4 26B | RTX 4080 | 20 of 20 | 0.98 s | 12 of 12 |
+| Gemma 4 E2B | MacBook, M2 Pro, 16 GB | 20 of 20 | 0.69 s | 12 of 12 |
+| Gemma 4 E4B | MacBook, M2 Pro, 16 GB | 20 of 20 | 1.18 s | 12 of 12 |
+| Nemotron 3.5 Bolt E4B | MacBook, M2 Pro, 16 GB | 20 of 20 | 1.25 s | 12 of 12 |
+| Qwen3-VL 4B | MacBook, M2 Pro, 16 GB | 20 of 20 | 3.64 s | 12 of 12 |
 | Inkling 2 Mini | RTX 4080 | 20 of 20 | 1.5 s | 12 of 12 |
 | Qwen4 35B A3B | RTX 4080 | 39 of 40 | 2.8 to 4 s | 12 of 12 |
 | Qwen4 35B A3B | L40S | 20 of 20 | 0.5 s | 12 of 12 |
 | Gemma 4 31B | L40S | 20 of 20 | 0.61 s | 12 of 12 |
 | Inkling 2 Mini | L40S | 20 of 20 | 0.9 s | 10 of 12 |
 | Qwen3.8 27B | L40S | 20 of 20 | 1.24 s | 12 of 12 |
+| MiniCPM-V 4.7 35B A3B | L40S | 20 of 20 | 0.40 s | 12 of 12 |
+| Holo4 35B A3B | L40S | 20 of 20 | 0.41 s | 12 of 12 |
+| Ling 3.2 Air | RTX PRO 6000 | 20 of 20 | 0.42 s | 12 of 12 |
 | Nemotron 3.5 Super | RTX PRO 6000 | 20 of 20 | 0.48 s | 12 of 12 |
 | Muse Glimmer 1.5 | RTX PRO 6000 | 20 of 20 | 2.83 s | 12 of 12 |
 
-llama.cpp on the RTX 4080, vLLM on the other two. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times.
+llama.cpp on the RTX 4080 and the MacBook, vLLM on the other two. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times. Holo-3.1 4B was right once: after its first call it answered in words. Granite Vision 5.0 4B wrote its instructions back instead of a call.
+
+### Moving buttons
+
+A button that is somewhere else after each press, on a screen of 960 by 600. `evals/steps.py --help`
+
+| Model | Computer | Hit |
+| --- | --- | --- |
+| Holo4 35B A3B | L40S | 36 of 36 |
+| Holo-3.1 4B | RTX 4080 | 36 of 36 |
+| Qwen3.5 4B | RTX 4080 | 26 of 36 |
+| MiniCPM-V 4.7 35B A3B | L40S | 9 of 36 |
+| MiniCPM-V 4.7 1B | RTX 4080 | 4 of 36 |
+| Ministral 3 3B | RTX 4080 | 2 of 36 |
+| Ling 3.2 Air | RTX PRO 6000 | 0 of 36 |
 
 ## Using a computer
 

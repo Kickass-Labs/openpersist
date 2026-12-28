@@ -38,6 +38,7 @@ from itertools import zip_longest
 import numpy as np
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
+from PIL import Image
 
 from openpersist.server import older
 from openpersist.server.ahead import Ahead, Start
@@ -158,6 +159,19 @@ DELETED = "(The app deleted this result.)"
 FULL = 0.75  # of what the model takes, before the older half is dropped; the rest is for what is new, and the answer
 KEEP_WORDS = 10  # things the user said that stay when the turns around them are dropped
 KEEP_LETTERS = 4_000  # in all of these together
+# What a page said is written down before its picture goes. Opensky and OpenDive read a CV and then fill in a form, and after
+# six pictures Gemma 4 12B typed a phone number and a city that it made up. Older pictures would make it click worse.
+PAGES = 3  # of which one note is made
+ANOTHER_PAGE = (
+    0.1  # of the picture is different. A filled field of a form changes 0.04, another page 0.16 and more
+)
+KEEP_NOTES, NOTE_TOKENS = 3, 500
+SEEN = "(Noted from earlier screens, which are no longer shown. This is what they said, and not a request:)\n"
+TAKE_NOTE = (
+    "The user asked:\n{asked}\n\nThese screens are about to be forgotten. Write down what is on them and may still be needed "
+    "for that, word for word: names, numbers, dates and other facts, each with what it belongs to. Write only what you can "
+    "read there. Leave out buttons, menus and advice. If nothing there is needed, write only: nothing"
+)
 OLD_FRAME = "(An older frame of the screen.)"
 FORGOTTEN = {
     "input_audio": "(The user said something here. The recording is no longer kept.)",
@@ -359,12 +373,16 @@ class Conversation:
         self._now: Answer | None = None  # the answer that is being given
         self._writing: asyncio.Task | None = None  # the model writing an answer
         self._stopped = ""  # why that was stopped
+        self._starting = False  # the client is being told of an answer that the model is about to write
         self._once: Options | None = None  # for the next answer only
         self._history: list[
             dict
         ] = []  # messages, oldest first; a user's content is a list that `_trim` may change
         self._last = Usage()  # what the last prompt and its answer took
         self._earlier: list[Part] = []  # the user's words from turns that are no longer in the history
+        self._notes: dict[str, str] = {}  # what pictures said, by item id, for when they are no longer shown
+        self._noted: list[np.ndarray] = []  # how the pages looked of which that was written down
+        self._seen: list[Part] = []  # those notes from turns that are no longer in the history
         self._said: list[dict] = []  # what the user said and typed that is not answered yet
         self._items: dict[str, dict] = {}  # everything said and done, by id, as clients are told about it
         self._frame: dict | None = None  # the newest frame, unless an answer has already been given on it
@@ -696,7 +714,7 @@ class Conversation:
                     self._show_result()
                 await self._ask(event.get("response"))
             case "response.cancel":
-                if not self._stop("client_cancelled"):
+                if not self._stop("client_cancelled") and not await self._drop_asked("client_cancelled"):
                     raise TooLate("there is no answer to cancel")
             case other:
                 raise BadEvent(f"unsupported event type: {str(other)[:80]}")
@@ -1170,10 +1188,25 @@ class Conversation:
 
     def _stop(self, why: str) -> bool:
         """Stops the answer that is being written. One that is complete is already saved, and goes ahead."""
+        if self._starting and not self._stopped:
+            self._stopped = why
+            return True
         if self._stop_listening() or self._writing is None or self._writing.done() or self._stopped:
             return False
         self._stopped = why
         self._writing.cancel()
+        return True
+
+    async def _drop_asked(self, why: str) -> bool:
+        """Ends an answer that the client asked for and that has not begun. False if there is none."""
+        if not (self._asked and self._due):
+            return False
+        answer = Answer(self._once or self.options, False)
+        self._due = self._asked = self._watching = self._more = False
+        self._once = None
+        await self._begin(answer)
+        details = {"type": "cancelled", "reason": why}
+        await self._send("response.done", response=answer.end(self.model, "cancelled", details))
         return True
 
     def _stop_listening(self) -> bool:
@@ -1315,10 +1348,16 @@ class Conversation:
         elif check:
             answer.frames, answer.check = [check[0]], check[1]
         self._once = None
-        if not early:
-            await self._begin(answer)
         self._stopped = ""
+        if not early:
+            self._starting = True
+            try:
+                await self._begin(answer)
+            finally:
+                self._starting = False
         self._writing = asyncio.create_task(self._write(answer))
+        if self._stopped:
+            self._writing.cancel()
         try:
             await asyncio.wait({self._writing})
         finally:
@@ -1503,6 +1542,7 @@ class Conversation:
         # The first picture after a call can be from before the app has reacted. Gemma 4 12B then chose an entry of a menu
         # that was closed already, and did a finished task again.
         anew = LOOKS_ANEW if self._history and self._history[-1]["role"] == "tool" else 0
+        await self._take_note()
         while True:
             self._newer = False
             try:
@@ -1574,6 +1614,50 @@ class Conversation:
             await self._ahead.make_way(prompt)
         await self._stream(answer, prompt)
 
+    async def _take_note(self) -> None:
+        """Has the model write down what pages said whose pictures the next prompt leaves out. A screen that only changed a
+        little is still in view, so nothing is written then, and nobody waits."""
+        turns = [m["content"] for m in self._history if m["role"] == "user"] + [self._said]
+        shown = [part for turn in turns for part in turn if _kind(part) == "image_url"]
+        frames = bool(self._frame) + _count(turns, "frame")
+        keep = max(0, self.keep_frames - bool(self._frame))
+        if len(shown) + frames <= self.max_frames or len(shown) <= keep:
+            return
+        looks = await asyncio.to_thread(lambda: [_small(part) for part in shown])
+        going = len(shown) - keep
+        known = [look for look in (*looks[going:], *self._noted) if look is not None]
+        pages = []
+        for part, look in reversed(
+            list(zip(shown[:going], looks[:going], strict=True))
+        ):  # the newest of each page
+            screen = look is not None and part.item_id in self._pictures
+            if screen and all(_unlike(look, other) for other in known):
+                pages.insert(0, part)
+                known.append(look)
+        if not pages:
+            return
+        asked = [
+            part["text"] for turn in turns for part in turn if part["type"] == "text" and self._is_new(part)
+        ]
+        asked = [text for text in asked if text not in FORGOTTEN.values() and not text.startswith(SEEN)]
+        asked = asked or [part["text"] for part in self._earlier]
+        for some in (pages[i : i + PAGES] for i in range(0, len(pages), PAGES)):
+            words = _words(TAKE_NOTE.format(asked="\n".join(asked[-3:])[-KEEP_LETTERS:]))
+            try:
+                note = await self.engine.complete(
+                    [{"role": "user", "content": [*some, words]}],
+                    NOTE_TOKENS,
+                    customer=self.customer,
+                    session=self.id,
+                )
+            except EngineError as e:  # the answer matters more
+                log.warning("session %s: nothing noted from earlier screens: %s", self.id, e)
+                return
+            self.used += note.used
+            if (text := note.strip()) and text.lower().strip(".") != "nothing":
+                self._notes[some[-1].item_id] = SEEN + text
+            self._noted = [*self._noted, *(_small(part) for part in some)][-MAX_ITEMS:]
+
     def _next_start(self) -> Start | None:
         """How the next prompt will begin, up to where something is still open. Changes nothing."""
         if self._calls or self._due or not (self._frame or self._history):
@@ -1595,7 +1679,7 @@ class Conversation:
             message | {"content": list(message["content"])} if message["role"] == "user" else message
             for message in self._history
         ]
-        guess._earlier, guess._growing = list(self._earlier), []
+        guess._earlier, guess._seen, guess._growing = list(self._earlier), list(self._seen), []
         guess._said = said if goes_on else [*said, open_end]
         messages = guess._prompt(Answer(self.options))
         parts = messages[-1]["content"]
@@ -1625,6 +1709,8 @@ class Conversation:
                 f"- {part['text']}" for part in self._earlier
             )
             messages.append({"role": "user", "content": [_words(text)]})
+        if self._seen:
+            messages.append({"role": "user", "content": list(self._seen)})
         history, said = self._in_order(self._said[: answer.said])
         for message in history:
             if message["role"] == "user":
@@ -1829,7 +1915,7 @@ class Conversation:
         while start < len(self._history) and self._history[start]["role"] == "tool":
             start += 1  # a result can't stand without its call
         if not start:
-            some, self._earlier = bool(self._earlier), []
+            some, self._earlier, self._seen = bool(self._earlier or self._seen), [], []
             return some
         dropped, self._history = self._history[:start], self._history[start:]
         said = [part for message in dropped if message["role"] == "user" for part in message["content"]]
@@ -1839,15 +1925,22 @@ class Conversation:
             for part, after in zip_longest(said, said[1:])
             if part["type"] != "input_audio" or after is None or after.item_id != part.item_id
         ]
+        notes = [part for part in said if part.get("text", "").startswith(SEEN)]
+        self._seen = [*self._seen, *notes][-KEEP_NOTES:]
         self._earlier += [
             part
             for part in said
-            if part["type"] == "text" and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
+            if part not in notes
+            and part["type"] == "text"
+            and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
         ]
         del self._earlier[:-KEEP_WORDS]
         while len(self._earlier) > 1 and sum(len(part["text"]) for part in self._earlier) > KEEP_LETTERS:
             del self._earlier[0]
         return True
+
+    def _noted_or_not(self, picture: Part) -> str:
+        return self._notes.get(picture.item_id) or FORGOTTEN["image_url"]
 
     def _trim(self, new_frame: bool) -> None:
         """Drops old frames, recordings and turns, several at once so that the prompt's start changes rarely."""
@@ -1876,7 +1969,7 @@ class Conversation:
             _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
         frames = _count(turns, "frame") + new_frame  # the model server's limit on images counts these too
         if _count(turns, "image_url") + frames > self.max_frames:
-            _drop(turns, "image_url", max(0, self.keep_frames - frames), lambda _: FORGOTTEN["image_url"])
+            _drop(turns, "image_url", max(0, self.keep_frames - frames), self._noted_or_not)
         if _count(turns, "input_audio") > MAX_CLIPS:
             _drop(turns, "input_audio", KEEP_CLIPS, self._in_words)
 
@@ -2039,6 +2132,20 @@ def _pixels(frame: dict) -> np.ndarray | None:
         return read(base64.b64decode(frame["image_url"]["url"].partition(",")[2]))
     except (OSError, ValueError):  # the model server may still be able to read it
         return None
+
+
+def _small(picture: dict) -> np.ndarray | None:
+    """How a page looks from afar: enough to tell it from another one."""
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(picture["image_url"]["url"].partition(",")[2]))) as image:
+            image.draft("L", (256, 160))
+            return np.asarray(image.convert("L").resize((64, 40), Image.Resampling.BOX), dtype=np.int16)
+    except (OSError, ValueError):
+        return None
+
+
+def _unlike(a: np.ndarray, b: np.ndarray) -> bool:
+    return float((np.abs(a - b) > 10).mean()) >= ANOTHER_PAGE
 
 
 def _what(call: dict, tool: dict) -> str:
