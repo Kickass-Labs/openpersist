@@ -463,8 +463,9 @@ AGENTS = (
         (
             Change(
                 "src/open_skydive/agent/model.py",
-                r"(?<=on_text: TextHandler \| None\) -> Any:\n)(        from \.openpersist import (.*\n)+?\n)?(?=        headers = )",
-                """        from .openpersist import Failed, respond
+                r"on_text: TextHandler \| None\) -> Any:\r?\n(        from \.openpersist import (.*\n)+?\n)?(?=        headers = )",
+                """on_text: TextHandler | None) -> Any:
+        from .openpersist import Failed, respond
 
         try:
             return await respond(self._url.removesuffix("/responses"), self._key, body, on_text)

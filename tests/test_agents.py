@@ -430,11 +430,12 @@ PYTHON = {
 }
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])  # Git on Windows writes the second
 @pytest.mark.parametrize("name", PYTHON)
-def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, name):
+def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, name, newline):
     for file, text in PYTHON[name].items():
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / file).write_text(text)
+        (tmp_path / file).write_text(text, newline=newline)
     agent = find(name, tmp_path)
     said = connect(agent, HERE, tmp_path)
     once = {file: file.read_text() for file in tmp_path.rglob("*.*") if file.is_file()}
