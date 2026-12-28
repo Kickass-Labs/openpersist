@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "openpersist"
 version = "0.8.0"
 dynamic = ["readme"]
-description = "Live sessions for open models: video, audio and text go in, text and calls to your functions come out"
+description = "Open source infrastructure for real-time agents. Stream video, voice and text to any open model, and get text and function calls back."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"

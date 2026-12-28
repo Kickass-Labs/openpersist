@@ -1,4 +1,4 @@
-# The OpenPersist manifesto
+# The openpersist manifesto
 
 Most AI agents today sit and wait. You ask, they answer, and they stop until you ask again.
 
@@ -10,12 +10,12 @@ That is why open source has to lead here. The internet was built on open softwar
 
 The hard part is what sits between the agent and the model. Video, speech and text have to reach the model as they happen, and its answers have to come back while they still matter. When a connection drops or a server dies, the agent has to pick up where it was, without losing an action or doing one twice. Developers shouldn’t have to solve all that before they can start on their agent.
 
-So we are building OpenPersist, and this is what we stand by:
+So we are building openpersist, and this is what we stand by:
 
 - **The engine and the protocol are open source.** Use them, change them, build a business on them.
 - **You choose the model.** Switch to another one and your agent’s code stays the same.
 - **You choose where it runs.** That can be your laptop or your own servers.
-- **We use a format developers already know.** OpenPersist speaks OpenAI’s Realtime protocol, so existing apps can connect.
+- **We use a format developers already know.** openpersist speaks OpenAI’s Realtime protocol, so existing apps can connect.
 - **Reliability comes first.** People will leave these agents running and depend on them.
 - **Your agent is yours.** We build the pipes. What runs through them is up to you.
 
