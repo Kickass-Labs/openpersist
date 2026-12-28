@@ -355,7 +355,8 @@ class ModelServer:
         return reply
 
     def _tools(self, tools: list[dict]) -> list[dict]:
-        # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does. Without any arguments,
+        # `strict` makes vLLM keep the arguments to the tool's schema. llama.cpp always does, except
+        # for the length of a list, which `Lists` sees to. Without any arguments,
         # it made Qwen3.5-9B write tabs until it was cut off, because the call never came to its end.
         return [
             {"type": "function", "function": tool | ({"strict": True} if self._is_strict(tool) else {})}
@@ -420,6 +421,9 @@ class ModelServer:
         if tools:
             body = self._with_tools(body, tools, must_call, one_call)
         calls: dict[int, dict] = {}
+        lists: dict[int, Lists] = {}
+        given = {tool["name"]: tool["parameters"] for tool in tools}
+        full = False  # whether a call was ended because its list was full
         thoughts = Thoughts()
         used, too_long, complete, thought = None, False, False, False
         try:
@@ -467,10 +471,21 @@ class ModelServer:
                             if index is None:  # some servers leave it out; a new call then has an id
                                 index = len(calls) - (not part.get("id") and bool(calls))
                             call = calls.setdefault(index, {"name": "", "arguments": ""})
-                            for key in call:
-                                call[key] += part["function"].get(key) or ""
+                            call["name"] += part["function"].get("name") or ""
                             if more := part["function"].get("arguments"):
+                                if index not in lists:
+                                    lists[index] = Lists(given.get(call["name"]) or {})
+                                more = lists[index].held(more)
+                                call["arguments"] += more
                                 yield Piece(list(calls).index(index), call["name"], more)
+                                if lists[index].full:
+                                    full = True
+                                    break
+                        if full:
+                            break
+                    if full:
+                        complete, too_long = True, False
+                        break
         except TimeoutError as e:
             raise Unavailable("model server went silent") from e
         except httpx.HTTPError as e:
@@ -1140,6 +1155,62 @@ def _calls(tool: dict) -> dict:
 def _block(*parts: dict) -> dict:
     start, end = ({"type": "token", "token": token} for token in (TURN, END))
     return {"type": "sequence", "elements": [start, *parts, end]}
+
+
+class Lists:
+    """Ends the arguments of a call where a list in them would get longer than the tool allows.
+
+    llama.cpp doesn't hold Gemma 4 to `maxItems` (seen in b13636). Where a tool takes one step at a time, Gemma 4 12B
+    wrote the same step until it was cut off, and none of it was done. What was written up to there counts.
+    """
+
+    def __init__(self, schema: dict):
+        self.full = False
+        self._next = schema  # of the value that comes next
+        self._open: list[dict] = []  # the objects and lists around it
+        self._text: str | None = None  # the text that is being written
+        self._escaped = False
+
+    def held(self, more: str) -> str:
+        """As much of it as fits. If a list is full, then with everything closed that is still open."""
+        for i, c in enumerate(more):
+            inside = self._open[-1] if self._open else None
+            if self._text is not None:
+                if c == '"' and not self._escaped:
+                    if inside and inside["end"] == "}" and inside["names"]:
+                        properties = inside["schema"].get("properties")
+                        self._next = _schema(properties, self._text)
+                    self._text = None
+                else:
+                    self._text += c
+                self._escaped = c == "\\" and not self._escaped
+            elif c == '"':
+                self._text = ""
+            elif c in "{[":
+                self._open.append(
+                    {"end": "}" if c == "{" else "]", "schema": self._next, "names": True, "done": 0}
+                )
+                if c == "[":
+                    self._next = _schema(self._next, "items")
+            elif c in "}]" and inside:
+                self._open.pop()
+            elif c == ":" and inside:
+                inside["names"] = False
+            elif c == "," and inside:
+                inside["names"] = True
+                inside["done"] += 1
+                if inside["end"] == "]":
+                    most = inside["schema"].get("maxItems")
+                    if most and inside["done"] >= most:
+                        self.full = True
+                        return more[:i] + "".join(part["end"] for part in reversed(self._open))
+                    self._next = _schema(inside["schema"], "items")
+        return more
+
+
+def _schema(about, name: str) -> dict:
+    found = about.get(name) if isinstance(about, dict) else None
+    return found if isinstance(found, dict) else {}
 
 
 def _is_whole(call: dict) -> bool:

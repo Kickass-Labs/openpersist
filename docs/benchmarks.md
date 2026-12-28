@@ -121,7 +121,7 @@ A model can [call functions while someone is still speaking](protocol.md#acting-
 
 ## Agents
 
-[Fourteen open source agents](agents.md) and [six frameworks](frameworks.md) held a session with their own live connection, and called their functions. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
+[Twenty open source agents](agents.md) and [six frameworks](frameworks.md) held a session with their own live connection, and called their functions. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
 
 TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
 

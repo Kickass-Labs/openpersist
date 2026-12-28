@@ -45,19 +45,25 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 
 | Agent | Runs on | Connect it | |
 | --- | --- | --- | --- |
-| [Freefall](https://github.com/walidboulanouar/freefall) | Mac | `openpersist connect freefall` | [Steps](docs/agents.md#freefall) |
+| [Freefall](https://github.com/walidboulanouar/freefall) | Windows, Mac | `openpersist connect freefall` | [Steps](docs/agents.md#freefall) |
 | [TerpPilot](https://github.com/OnlyTerp/TerpPilot) | Windows | `openpersist connect terppilot` | [Steps](docs/agents.md#terppilot) |
 | [Opensky](https://github.com/saadkamal/opensky) | Windows, Mac, Linux | `openpersist connect opensky` | [Steps](docs/agents.md#opensky) |
+| [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) | Windows | `openpersist connect openultron` | [Steps](docs/agents.md#openultron) |
 | [Open Skydive, by Anil-matcha](https://github.com/Anil-matcha/open-skydive) | Mac | `openpersist connect anil-open-skydive` | [Steps](docs/agents.md#open-skydive-by-anil-matcha) |
 | [StarDive](https://github.com/starixs/StarDive) | Mac | `openpersist connect stardive` | [Steps](docs/agents.md#stardive) |
 | [DeskDive](https://github.com/lymvista/DeskDive) | Windows, Mac, Linux | `openpersist connect deskdive` | [Steps](docs/agents.md#deskdive) |
+| [Dive Makeup](https://github.com/web-casa/divemakeup) | Windows, Mac, Linux | `openpersist connect divemakeup` | [Steps](docs/agents.md#dive-makeup) |
 | [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) | Windows, Mac, Linux | `openpersist connect miniskydive` | [Steps](docs/agents.md#miniskydive) |
+| [AnyDive](https://github.com/jd-opensource/AnyDive) | Windows, Mac, Linux | `openpersist connect anydive` | [Steps](docs/agents.md#anydive) |
 | [Jiwa](https://github.com/AryaBandhu/jiwa) | Windows, Mac | `openpersist connect jiwa` | [Steps](docs/agents.md#jiwa) |
 | [Opendive, by elreco](https://github.com/elreco/opendive) | Windows, Mac, Linux | `openpersist connect opendive` | [Steps](docs/agents.md#opendive-by-elreco) |
 | [Opendive, by BOT-HARI-01](https://github.com/BOT-HARI-01/opendive) | Linux | `openpersist connect opendive` | [Steps](docs/agents.md#opendive-by-bot-hari-01) |
 | [OpenSkyDrive](https://github.com/OpenSkyDrive/openskydrive) | Mac | `openpersist connect openskydrive` | [Steps](docs/agents.md#openskydrive) |
 | [openSkydive, by ThinkFlowLab](https://github.com/ThinkFlowLab/openSkydive) | Windows, Mac, Linux | `openpersist connect openskydive` | [Steps](docs/agents.md#openskydive-by-thinkflowlab) |
 | [Open Skydive, by Valen-Team](https://github.com/Valen-Team/open-skydive) | Windows, Mac, Linux | `openpersist connect openskydive` | [Steps](docs/agents.md#open-skydive-by-valen-team) |
+| [Echo](https://github.com/deegolol/echo) | Windows | `openpersist connect echo` | [Steps](docs/agents.md#echo) |
+| [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | Mac | `openpersist connect skydivekit` | [Steps](docs/agents.md#skydivekit) |
+| [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | Windows, Mac | `openpersist connect lingyu` | [Steps](docs/agents.md#lingyu) |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk) | Windows, Mac, Linux | Its own settings | [Steps](docs/agents.md#hermes-talk) |
 
 **Built on a framework?** [Pipecat, LiveKit, Strands, LangChain and OpenAI's Agents SDK](docs/frameworks.md) work with a changed address.

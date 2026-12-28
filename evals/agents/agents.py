@@ -37,6 +37,7 @@ OPENSKY = [
     ["Two done."],
 ]
 NODE = ("node", "opensky.js", "{repo}")
+PLANNER = [['click @"Export"\n'], ["done Exported.\n"], ["One ", "two ", "three"], ["done Exported.\n"]]
 CARGO = ("cargo", "--quiet")
 
 AGENTS = {
@@ -60,6 +61,34 @@ AGENTS = {
         ("python", "freefall.py", "{repo}"),
         typed_then_spoken(call("act", lines=['click @"Export"'])),
         tls=True,
+    ),
+    "freefall-planner": Agent(
+        "walidboulanouar/freefall", "88520b2", ("python", "planner.py", "{repo}"), PLANNER
+    ),
+    "openultron": Agent(
+        "codeWithNitish01/OpenUltron",
+        "a2412a8",
+        ("python", "openultron.py", "{repo}"),
+        [['click "Export"\n'], ["done Exported.\n"], ['click "Export"\n'], ["done Exported again.\n"]],
+    ),
+    "echo": Agent("deegolol/echo", "7b57c7d", ("python", "planner.py", "{repo}"), PLANNER),
+    "divemakeup": Agent(
+        "web-casa/divemakeup",
+        "49a84cd",
+        ("go", "run", "-C", "{repo}", "./cmd/openpersist"),
+        [
+            [
+                "Here it is.",
+                call(
+                    "annotate_screen",
+                    observation_id="$FRAME",
+                    space="frame_px",
+                    annotations=[{"op": "circle", "points": [{"x": 530, "y": 506}], "radius": 40}],
+                ),
+            ]
+        ]
+        * 2,
+        copy_to="cmd/openpersist/main.go",
     ),
     "deskdive": Agent(
         "lymvista/DeskDive",
@@ -90,6 +119,9 @@ AGENTS = {
     ),
     "opensky": Agent("saadkamal/opensky", "20b21ac", NODE, OPENSKY),
     "jiwa": Agent("AryaBandhu/jiwa", "517a619", NODE, OPENSKY),
+    "anydive": Agent("jd-opensource/AnyDive", "a28feb8", (*NODE, "anydive/app"), OPENSKY),
+    "skydivekit": Agent("weishuyue/SkydiveKit", "996fee4", (*NODE, "desktop/app"), OPENSKY),
+    "lingyu": Agent("zejazefugob456-ctrl/lingyu", "18ae998", NODE, OPENSKY),
     "opendive": Agent("elreco/opendive", "5ba041b", NODE, OPENSKY),
     "open-skydive": Agent(
         "Valen-Team/open-skydive",
