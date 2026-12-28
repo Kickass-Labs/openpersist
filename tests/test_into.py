@@ -4,8 +4,10 @@ import asyncio
 import json
 import shutil
 import sys
+import urllib.request
 from pathlib import Path
 
+import httpx
 import pytest
 from service import serving
 from test_conversation import FOREVER, Talker
@@ -14,6 +16,9 @@ from openpersist.into import chat
 
 sys.modules["openpersist.into.openpersist_chat"] = chat  # its name in an agent
 from openpersist.into import calls
+
+sys.modules["openpersist.into.openpersist"] = calls
+from openpersist.into import opendive, transport
 
 
 def said(role, content):
@@ -251,3 +256,102 @@ async def test_an_answer_can_be_stopped_while_the_model_is_silent(ask, written):
     assert waiting.cancelled()
     assert await asyncio.wait_for(ask(said("user", "b")), 5) == "Whole."
     assert len(conversations(ask)) == 1
+
+
+@pytest.fixture
+async def server(store, monkeypatch):
+    calls._sessions.clear()
+    async with serving(engine := Talker(), store=store, app="") as url:
+        address = url.replace("ws", "http", 1).split("/v1/")[0]
+        monkeypatch.setattr(transport, "SERVER", address)
+        yield engine, address
+
+
+CLICK = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+TOOL = {"type": "function", "function": {"name": "click", "description": "Click.", "parameters": CLICK}}
+
+
+def click(name="click"):
+    return [{"name": name, "arguments": '{"x": 5}'}]
+
+
+def request(text, **more):
+    return {"model": "test", "messages": [said("system", "Help."), said("user", text)], **more}
+
+
+def pieces(lines):
+    data = [line.removeprefix("data: ") for line in lines if line]
+    assert data.pop() == "[DONE]"
+    return [json.loads(line) for line in data]
+
+
+async def test_a_client_of_httpx_asks_in_a_session(server):
+    engine, address = server
+    engine.answers = [["One ", "two."], [click()], ["Three."]]
+    async with httpx.AsyncClient(mounts=transport.live(httpx.AsyncClient)) as client:
+        url = f"{address}/v1/chat/completions"
+        asked = request("a", stream=True, stream_options={"include_usage": True})
+        async with client.stream("POST", url, json=asked) as answer:
+            assert answer.headers["Content-Type"] == "text/event-stream"
+            *chunks, end, used = pieces([line async for line in answer.aiter_lines()])
+        assert "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks) == "One two."
+        assert end["choices"][0]["finish_reason"] == "stop"
+        assert used["choices"] == [] and "total_tokens" in used["usage"]
+        whole = (await client.post(url, json=request("a", tools=[TOOL]))).json()
+        [choice] = whole["choices"]
+        assert choice["finish_reason"] == "tool_calls"
+        assert choice["message"]["tool_calls"][0]["function"] == {"name": "click", "arguments": '{"x": 5}'}
+        refused = await client.post(url, json=request("a") | {"model": "other"})
+        assert refused.status_code == 404
+        assert "has no model called other" in refused.json()["error"]["message"]
+        # Everything else goes where it went before.
+        assert (await client.get(f"{address}/v1/models")).status_code == 200
+
+
+async def test_a_client_of_httpx_without_async_asks_too(server):
+    engine, address = server
+    engine.answers = [["One ", "two."], ["Three."]]
+
+    def ask():
+        with httpx.Client(mounts=transport.live(httpx.Client)) as client:
+            url = f"{address}/v1/chat/completions"
+            with client.stream("POST", url, json=request("a", stream=True)) as answer:
+                chunks = pieces(answer.iter_lines())
+            whole = client.post(url, json=request("b")).json()
+        return "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks), whole
+
+    text, whole = await asyncio.to_thread(ask)
+    assert text == "One two."
+    assert whole["choices"][0]["message"]["content"] == "Three."
+
+
+async def test_an_answer_in_a_form_is_the_arguments_of_a_call(server):
+    engine, address = server
+    engine.answers = [[click("answer")]]
+    form = {"type": "json_schema", "json_schema": {"name": "place", "schema": CLICK}}
+    async with httpx.AsyncClient(mounts=transport.live(httpx.AsyncClient)) as client:
+        answer = await client.post(f"{address}/v1/chat/completions", json=request("a", response_format=form))
+    assert json.loads(answer.json()["choices"][0]["message"]["content"]) == {"x": 5}
+    assert engine.tools == [["answer"]]
+
+
+async def test_opendive_hands_its_task_to_a_session(server):
+    engine, address = server
+    engine.answers = [["Look. ", click()], ["Done."]]
+    tool = {"type": "function", "name": "click", "description": "Click.", "parameters": CLICK}
+    task = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Export."}]}
+
+    def ask(*items):
+        body = {"model": "test", "instructions": "Help.", "input": [task, *items], "tools": [tool]}
+        headers = {"Authorization": "Bearer key"}
+        sent = urllib.request.Request(f"{address}/v1/responses", json.dumps(body).encode(), headers)
+        [event] = opendive.opened(sent, 9).read().removeprefix(b"data: ").splitlines()[:1]
+        return json.loads(event)["response"]["output"]
+
+    text, call = await asyncio.to_thread(ask)
+    assert text["content"][0]["text"] == "Look. "
+    assert (call["name"], call["arguments"]) == ("click", '{"x": 5}')
+    result = {"type": "function_call_output", "call_id": call["call_id"], "output": "Clicked."}
+    [done] = await asyncio.to_thread(ask, call, result)
+    assert done["content"][0]["text"] == "Done."
+    assert "Clicked." in str(engine.prompts[-1])

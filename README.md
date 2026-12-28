@@ -75,6 +75,30 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Glide](https://github.com/kendrekaran/glide) | Mac | `openpersist connect glide` | [Steps](docs/agents.md#glide) |
 | [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) | Mac, Linux | `openpersist connect nanoskydive` | [Steps](docs/agents.md#nanoskydive) |
 | [opensky, by Abhishek764](https://github.com/Abhishek764/opensky) | Windows, Mac, Linux | `openpersist connect opensky-abhishek` | [Steps](docs/agents.md#opensky-by-abhishek764) |
+| [Open Skydive, by Rikinshah787](https://github.com/Rikinshah787/open-skydive) | Mac, Linux | `openpersist connect openskydive-rikin` | [Steps](docs/agents.md#open-skydive-by-rikinshah787) |
+| [OpenSkydive, by Nexting](https://github.com/Nexting-ai/open-skydive) | Mac | Its own settings | [Steps](docs/agents.md#openskydive-by-nexting) |
+| [Airflow](https://github.com/galfrevn/airflow) | Mac | `openpersist connect airflow` | [Steps](docs/agents.md#airflow) |
+| [TipTour](https://github.com/milind-soni/tiptour-macos) | Mac | `openpersist connect tiptour` | [Steps](docs/agents.md#tiptour) |
+| [OsmoDive](https://github.com/shreyvaughn/osmodive) | Mac | `openpersist connect osmodive` | [Steps](docs/agents.md#osmodive) |
+| [OpenSkydive, by UllrAI](https://github.com/UllrAI/OpenSkydive) | Mac | `openpersist connect openskydive-ullrai` | [Steps](docs/agents.md#openskydive-by-ullrai) |
+| [Cloudglide](https://github.com/zqkra/cloudglide) | Mac | `openpersist connect cloudglide` | [Steps](docs/agents.md#cloudglide) |
+| [Altitude](https://github.com/carbongotfound/altitude) | Mac | `openpersist connect altitude` | [Steps](docs/agents.md#altitude) |
+| [Mindsurf](https://github.com/luizsdev/mindsurf) | Mac | `openpersist connect mindsurf` | [Steps](docs/agents.md#mindsurf) |
+| [Kelpie](https://github.com/HenriGrimm/Kelpie) | Windows, Mac | `openpersist connect kelpie` | [Steps](docs/agents.md#kelpie) |
+| [Bungee](https://github.com/sherwinvishesh/bungee) | Mac | `openpersist connect bungee` | [Steps](docs/agents.md#bungee) |
+| [DSDiveX](https://github.com/FangKuaiAAA/DSDiveX) | Mac | `openpersist connect dsdivex` | [Steps](docs/agents.md#dsdivex) |
+| [Pombagira](https://github.com/lorenzo-leuck/pombagira-computer-use) | Linux | `openpersist connect pombagira` | [Steps](docs/agents.md#pombagira) |
+| [Line](https://github.com/PHANTOMTONYT/line) | Windows | `openpersist connect line` | [Steps](docs/agents.md#line) |
+| [Parachute](https://github.com/andrewmlu/parachute) | Mac, Linux | `openpersist connect parachute` | [Steps](docs/agents.md#parachute) |
+| [OpenDive, by sahilmahendrakar](https://github.com/sahilmahendrakar/opendive) | Mac | `openpersist connect opendive-sahil` | [Steps](docs/agents.md#opendive-by-sahilmahendrakar) |
+| [QwenDive](https://github.com/SSS-Sunshine/QwenDive) | Windows | `openpersist connect qwendive` | [Steps](docs/agents.md#qwendive) |
+| [Wingmode](https://github.com/fursonek/wingmode) | Windows | `openpersist connect wingmode` | [Steps](docs/agents.md#wingmode) |
+| [ZeroDrag](https://github.com/GeekLuffy/ZeroDrag) | Windows, Linux | `openpersist connect zerodrag` | [Steps](docs/agents.md#zerodrag) |
+| [Paraglide](https://github.com/priyanshusaini105/paraglide) | Linux, Windows, Mac | `openpersist connect paraglide` | [Steps](docs/agents.md#paraglide) |
+| [Nanodive](https://github.com/Nanodiveapp/nanodive) | Mac | `openpersist connect nanodive` | [Steps](docs/agents.md#nanodive) |
+| [Mikuda](https://github.com/ferdousmikdad/Mikuda) | Windows, Mac | `openpersist connect mikuda` | [Steps](docs/agents.md#mikuda) |
+| [OpenDive, by sourabhsinha396](https://github.com/sourabhsinha396/opendive) | Windows, Mac | `openpersist connect opendive-sourabh` | [Steps](docs/agents.md#opendive-by-sourabhsinha396) |
+| [Charlie](https://github.com/ItisPhoenix/Charlie) | Windows | `openpersist connect charlie` | [Steps](docs/agents.md#charlie) |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk) | Windows, Mac, Linux | Its own settings | [Steps](docs/agents.md#hermes-talk) |
 
 **Built on a framework?** [Pipecat, LiveKit, Strands, LangChain and OpenAI's Agents SDK](docs/frameworks.md) work with a changed address.

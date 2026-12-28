@@ -112,13 +112,16 @@ The last two flags depend on the model. If they are missing for one of these, `o
 | --- | --- | --- |
 | Gemma 4 | `--tool-call-parser=gemma4`, and the chat template above | yes |
 | Qwen4 | `--tool-call-parser=qwen4 --reasoning-parser=qwen4`, vLLM 0.36 or newer, `thoughts = 60` [in the list of models](#several-models-on-one-server), and `--trust-remote-code`, which runs a program of Qwen's from Hugging Face | yes |
+| Agent-Venus 35B | As Qwen4, on which it is built: `--tool-call-parser=qwen4 --reasoning-parser=qwen4` | |
+| Agent-Venus 125B | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3` | |
 | Qwen3.8 | `--tool-call-parser=qwen3_coder` | yes |
 | Qwen3.5 | `--tool-call-parser=qwen3_xml` | yes |
+| UI-Venus 2 | `--tool-call-parser=qwen3_xml --reasoning-parser=qwen3` | in llama.cpp. [It repeats its calls](models.md#models-that-dont-work) |
 | Inkling 2 | `--tool-call-parser=inkling`, and no `--reasoning-parser`: openpersist itself says when it may think | yes |
 | Muse Glimmer | `--tool-call-parser=muse_glimmer --reasoning-parser=muse_glimmer`. vLLM 0.36.0 only loads the full version, 60 GB | yes |
 | Nemotron 3 and 3.5 | `--tool-call-parser=qwen3_coder --reasoning-parser=nemotron_v3`, vLLM 0.36 or newer, and `--trust-remote-code`, which runs programs of NVIDIA's from Hugging Face | yes, 3.5 Super |
 | DeepSeek V4.1 | `--tool-call-parser=deepseek_v41 --reasoning-parser=deepseek_v41`, and `--tokenizer-mode=deepseek_v41`. On two GPUs also `--engram-config='{"cpu_offload":true}'`, with 256 GB of memory in the computer | yes, Flash |
-| Kimi K3 and K3.1 | `--tool-call-parser=kimi_k3 --reasoning-parser=kimi_k3` | |
+| Kimi K3 and K3.1 | `--tool-call-parser=kimi_k3 --reasoning-parser=kimi_k3`, and `--trust-remote-code`, which runs programs of Moonshot's from Hugging Face | yes, K3.1 Pro, briefly |
 | GLM-5 | `--tool-call-parser=glm47 --reasoning-parser=glm47`, and `VLLM_USE_RUST_FRONTEND=1` in front of the command: without it, vLLM 0.36.0 takes no pictures for GLM | yes, 5.3 Flash |
 | GLM-4.6V | `--tool-call-parser=glm45 --reasoning-parser=glm45` | |
 | Hy4 | `--tool-call-parser=hy_v4 --reasoning-parser=hy_v4`. 4.1 flash needs Tencent's own image, `vllm/vllm-openai:hy41-flash` | yes, 4.1 flash |

@@ -148,3 +148,5 @@ public func SecRandomCopyBytes(_ from: Int, _ count: Int, _ bytes: UnsafeMutable
     for i in 0..<count { bytes.storeBytes(of: .random(in: 0...255), toByteOffset: i, as: UInt8.self) }
     return errSecSuccess
 }
+
+public let F_SETNOSIGPIPE: Int32 = 73

@@ -104,13 +104,15 @@ These are larger. We ran each on two B300, 576 GB together:
 | Hy4.1 flash, 4-bit | 215 GB | Speech and screens |
 | DeepSeek V4.1 Flash | 510 GB | Speech and screens, [in pixels](#where-a-model-clicks) |
 
+Kimi K3.1 Pro is a 1,561 GB download and ran on eight B300, 2,304 GB together. It took 26 minutes to load. We tried it with a few buttons and requests only, not with moving buttons.
+
 If your app has a function for scrolling, say in its description which way a positive number goes. Holo4 took a negative one for down each time.
 
 If you try Holo-3.1, end each request with "Use your function." Without it, the 4B called one in 1 of 10 requests, and with it in 10 of 10.
 
 With Holo4, MiniCPM-V, Ling and these three, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
 
-[How to start them](server.md#start-the-model-server). We have not run Kimi K3.1 Pro.
+[How to start them](server.md#start-the-model-server).
 
 ### Where a model clicks
 
@@ -161,10 +163,10 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 
 | Model | |
 | --- | --- |
-| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling, Holo4, MiniCPM-V 4.7 | Don't think when asked not to |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, Kimi K3.1 Pro, GLM-4.6V, Ling, Holo4, MiniCPM-V 4.7 | Don't think when asked not to |
 | MiniMax M3, Hy4 | The same, with a word of their own |
 | Mistral's | Only think when asked to |
-| Muse Glimmer, GLM-5.3-Flash, Kimi K3.1 Pro, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
+| Muse Glimmer, GLM-5.3-Flash, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
 | LFM3 | The 2B thinks although it is asked not to. Its first few answers may show that |
 | Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way |
 
@@ -172,7 +174,7 @@ This is mostly from the models' chat templates, which we ran with a session's me
 
 ## Models that don't work
 
-Fara1.5 4B calls functions, but repeats a call after it was told the result. SenseNova Loop 9B needs a newer llama.cpp than the one that `openpersist up` downloads. Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
+Fara1.5 4B calls functions, but repeats a call after it was told the result. UI-Venus 2 9B does so too: it hits every button, then often presses it again instead of saying that it is done. SenseNova Loop 9B needs a newer llama.cpp than the one that `openpersist up` downloads. Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
 
 Qwen2.5-VL, InternVL3.5 and SmolVLM2 come with a chat template that leaves out functions without a word, so they can't call any. `openpersist up` notices this when it tries them.
 

@@ -98,16 +98,59 @@ OPENSKY = opensky("app")
 
 
 # Where a Mac app makes the session for its requests. Those that go to us take the live connection from then on.
-def session(file: str, delegate: str, name: str = "configuration") -> Change:
-    before = re.escape(delegate)
+def session(file: str, delegate: str, name: str = "configuration", before: str = "") -> Change:
+    ours, to = f"OpenpersistChat.into({name})", re.escape(delegate)
     return Change(
         file,
-        rf"URLSession\(configuration: (OpenpersistChat\.into\({name}\)|{name}), delegate: {before},",
-        f"URLSession(configuration: OpenpersistChat.into({name}), delegate: {delegate},",
+        rf"{before}URLSession\(configuration: ({re.escape(ours)}|{name}), delegate: {to},",
+        f"{before}URLSession(configuration: {ours}, delegate: {delegate},",
     )
 
 
 # What ours needs besides the packages of an agent in Python. `after` is one of those.
+def lines_after(file: str, after: str, *lines: str) -> Change:
+    found = "".join(rf"\r?\n{re.escape(line)}" for line in lines)
+    return Change(file, rf"(?<=\n){re.escape(after)}({found})?(?=\r?\n)", "\n".join((after, *lines)))
+
+
+def takes_live(file: str, after: str = "import httpx") -> Change:
+    """For an agent that asks with httpx: what transport.py has for it."""
+    return lines_after(file, after, "from .openpersist_http import live")
+
+
+def http_adds(folder: str) -> tuple[tuple[str, str], ...]:
+    return (
+        ("chat.py", f"{folder}/openpersist_chat.py"),
+        ("calls.py", f"{folder}/openpersist.py"),
+        ("transport.py", f"{folder}/openpersist_http.py"),
+    )
+
+
+BYTES = 'bytes = "1"'
+BODY = 'http-body = "1"'
+RUSTLS = 'rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }'
+CHARLIE = "app/src-tauri/src/brain/"
+
+
+def tungstenite(version: str, tls: str = "rustls-tls-native-roots") -> str:
+    return f'tungstenite = {{ version = "{version}", default-features = false, features = ["handshake", "{tls}"] }}'
+
+
+def asks_live(file: str, before: str, request: str, after: str) -> Change:
+    """For an agent that asks with reqwest: what reqwest.rs has in the place of `send`."""
+    ours = f"crate::openpersist::send({request})"
+    old = "|".join(re.escape(sent) for sent in (f"{request}.send()", ours))
+    return Change(file, f"{re.escape(before)}({old}){re.escape(after)}", f"{before}{ours}{after}")
+
+
+def rust_adds(folder: str, client: str = "reqwest.rs", tls: str = "rustls.rs") -> tuple[tuple[str, str], ...]:
+    return (
+        ("chat.rs", f"{folder}/openpersist_chat.rs"),
+        (client, f"{folder}/openpersist.rs"),
+        (tls, f"{folder}/openpersist_tls.rs"),
+    )
+
+
 def needs(after: str, *packages: str) -> Change:
     more = "".join(f', "{package}"' for package in packages)
     return Change("pyproject.toml", rf'"{re.escape(after)}"({re.escape(more)})?,', f'"{after}"{more},')
@@ -139,6 +182,13 @@ FREEFALL = (
         r'self\.base_url\.replace\("http(s://", "wss://|", "ws)", 1\)',
         'self.base_url.replace("http", "ws", 1)',
         unless="_validated_ws_url(self.base_url",
+    ),
+    # Holo4 35B left out the @, and then nothing is clicked
+    Change(
+        "<PACKAGE>/live/agent.py",
+        r'\(click @"target"(, always with the @)?, type "text"',
+        '(click @"target", always with the @, type "text"',
+        optional=True,
     ),
     Change(
         "<PACKAGE>/live/openai.py",
@@ -378,6 +428,137 @@ AGENTS = (
         then="In its settings, choose TrustedRouter, which now means <MODEL>, and paste your key.",
     ),
     Agent(
+        "osmodive",
+        "OsmoDive",
+        "shreyvaughn/osmodive",
+        (session("Sources/DiveCore/ServerSession.swift", "NoRedirects()", before="        net = "),),
+        adds=(("OpenpersistChat.swift", "Sources/DiveCore/OpenpersistChat.swift"),),
+        build=("Support/install",),
+        then="On its AI Model page, choose API key, with <HTTP>/v1 as the Address, <MODEL> as the Model, and your key.",
+    ),
+    Agent(
+        "openskydive-ullrai",
+        "OpenSkydive",
+        "UllrAI/OpenSkydive",
+        (
+            Change(
+                "Sources/OpenSkydive/OpenRouter.swift",
+                rf'"{SITE}/(api/)?v1/chat/completions"',
+                '"<HTTP>/v1/chat/completions"',
+            ),
+            session("Sources/OpenSkydive/OpenRouter.swift", "NoRedirect()", "config"),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/OpenSkydive/OpenpersistChat.swift"),),
+        build=("Scripts/package-app.sh", "open Build/OpenSkydive.app"),
+        then="Paste your key in its settings. Every model there now means <MODEL>.",
+    ),
+    Agent(
+        "cloudglide",
+        "Cloudglide",
+        "zqkra/cloudglide",
+        (
+            session("Sources/CloudglideProviders/DirectAPIProviders.swift", "NoRedirectDelegate()", "config"),
+            *(
+                Change(
+                    "Sources/CloudglideProviders/STTProviders.swift",
+                    rf'URL\(string: "{SITE}/v1"\)!(?=,\s+apiKey: [^\n]+\n\s+model: {model})',
+                    'URL(string: "<HTTP>/v1")!',
+                )
+                for model in ("resolvedModel", "env")
+            ),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/CloudglideProviders/OpenpersistChat.swift"),),
+        build=("./scripts/build-app.sh release", "open dist/Cloudglide.app"),
+        then="In Settings, Agent, choose the OpenAI API and paste your key. Every model there now means <MODEL>.",
+    ),
+    Agent(
+        "altitude",
+        "Altitude",
+        "carbongotfound/altitude",
+        (
+            Change(
+                "Sources/AltitudeCore/Providers.swift",
+                r"(URLSession\.shared|OpenpersistChat\.session)\.bytes\(for: request\)",
+                "OpenpersistChat.session.bytes(for: request)",
+            ),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/AltitudeCore/OpenpersistChat.swift"),),
+        build=("scripts/build-app.sh",),
+        then="In its settings, choose OpenAI as the provider, with <HTTP>/v1 as the Base URL, <MODEL> as the Model, and "
+        "your key.",
+    ),
+    Agent(
+        "mindsurf",
+        "Mindsurf",
+        "luizsdev/mindsurf",
+        (
+            session("Sources/Jarvis/Brain/LLMTypes.swift", "sharedDelegate", "cfg"),
+            session("Sources/Jarvis/Brain/LLMTypes.swift", "self", "cfg"),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/Jarvis/Brain/OpenpersistChat.swift"),),
+        build=(
+            'MINDSURF_OUTPUT_DIR="$PWD/build/mine" MINDSURF_SIGN_IDENTITY=- ./scripts/build_app.sh',
+            "open build/mine/Mindsurf.app",
+        ),
+        then="In its settings, turn on Use Local / Custom Endpoint, with <HTTP>/v1 as the Base URL, <MODEL> as the Model "
+        "ID, and your key.",
+    ),
+    # These three have a live connection of their own, with OpenAI's address in the code.
+    Agent(
+        "openskydive-rikin",
+        "Open Skydive",
+        "Rikinshah787/open-skydive",
+        (
+            Change(
+                "src/realtime/openai.rs",
+                rf'const URL: &str = "{ADDRESS}/v1/realtime";',
+                'const URL: &str = "<WS>/v1/realtime";',
+            ),
+            Change(
+                "src/realtime/openai.rs",
+                r'DEFAULT_MODEL: &str = "[^"]+";',
+                'DEFAULT_MODEL: &str = "<MODEL>";',
+            ),
+        ),
+        build=("cargo run --release",),
+        then="In Settings > Live, turn on Talk live, choose OpenAI Realtime, leave the model empty and paste your key. "
+        "Then click the microphone.",
+    ),
+    Agent(
+        "airflow",
+        "Airflow",
+        "galfrevn/airflow",
+        (
+            Change(
+                "runtime/realtime/openai.py",
+                rf'ENDPOINT_URL = "{ADDRESS}/v1/realtime"',
+                'ENDPOINT_URL = "<WS>/v1/realtime"',
+            ),
+            Change("data/realtimeopenai.yaml", r"(?m)^model: [^\r\n]+", 'model: "<MODEL>"'),
+            # It only knows answers that are spoken.
+            Change(
+                "runtime/realtime/openaiwire.py",
+                r'TRANSCRIPT = \((\r?\n    "response\.output_text\.delta",)?',
+                'TRANSCRIPT = (\n    "response.output_text.delta",',
+            ),
+        ),
+        build=("make setup", "make dev-app"),
+        then="Save your key for OpenAI under Settings > Providers, then choose OpenAI Realtime in Settings > Live conversation.",
+    ),
+    Agent(
+        "tiptour",
+        "TipTour",
+        "milind-soni/tiptour-macos",
+        (
+            Change(
+                "TipTour/Voice/LiveVoiceClient.swift",
+                rf'"{ADDRESS}/v1/realtime\?model=[^"\r\n]+"',
+                '"<WS>/v1/realtime?model=<MODEL>"',
+            ),
+        ),
+        then="Open tiptour-macos.xcodeproj, choose your signing team and run it. In its settings, choose OpenAI and save your key.",
+    ),
+    Agent(
         "notchling",
         "Notchling",
         "Souravdey777/notchling",
@@ -397,6 +578,61 @@ AGENTS = (
         adds=(("chat.mjs", "server/openpersist.mjs"),),
         build=("npm ci", "npm run package -- --install"),
         then="Put your key into ~/.bob/.env as LOCAL_API_KEY=...",
+    ),
+    Agent(
+        "kelpie",
+        "Kelpie",
+        "HenriGrimm/Kelpie",
+        (
+            Change(
+                "packages/core/src/models/chat.ts",
+                r"import \{ apiUrl \} from '@kelpie/protocol';(\r?\nimport \{ fetch \} from '\./openpersist\.mjs';)?",
+                "import { apiUrl } from '@kelpie/protocol';\nimport { fetch } from './openpersist.mjs';",
+            ),
+        ),
+        adds=(("chat.mjs", "packages/core/src/models/openpersist.mjs"),),
+        build=(
+            "npm install",
+            "npm run build:driver",
+            "npm run build:app",
+            "open release/mac-arm64/Kelpie.app",
+        ),
+        then="In Settings > Models, choose Other, with <HTTP>/v1 as the Address, <MODEL> as the Model, and your key. For "
+        "Use it, choose For everything, and for Screens, Send screenshots too.",
+    ),
+    Agent(
+        "bungee",
+        "Bungee",
+        "sherwinvishesh/bungee",
+        (
+            Change(
+                "packages/providers/src/shared/http.ts",
+                r"import \{ Agent, fetch as (undiciFetch|direct) \} from 'undici';"
+                r"(\r?\n// @ts-ignore\r?\nimport .*\r?\nconst undiciFetch: .*)?",
+                """import { Agent, fetch as direct } from 'undici';
+// @ts-ignore
+import { fetch as live, ours } from './openpersist.mjs';
+const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(url, init);""",
+            ),
+        ),
+        adds=(("chat.mjs", "packages/providers/src/shared/openpersist.mjs"),),
+        build=("npm ci", "npm run setup", "open 'build/Bungee Dev.app'"),
+        then="In its settings for the model, choose My own server, with <HTTP>/v1 as the address, <MODEL> as the model, and your key.",
+    ),
+    Agent(
+        "dsdivex",
+        "DSDiveX",
+        "FangKuaiAAA/DSDiveX",
+        (
+            Change(
+                "lib/agent.js",
+                r"'use strict';(\r?\nconst fetch = .*)?",
+                "'use strict';\nconst fetch = async (...asked) => (await import('./openpersist.mjs')).fetch(...asked);",
+            ),
+        ),
+        adds=(("chat.mjs", "lib/openpersist.mjs"),),
+        build=("npm install", "npm start"),
+        then="Under Model & Endpoint, enter <HTTP>/v1 as the address, <MODEL> as the model, and your key.",
     ),
     Agent(
         "nanoskydive",
@@ -477,6 +713,297 @@ AGENTS = (
         ),
         then="Put these into its .env, and start it again:\n  OPENAI_BASE_URL=<HTTP>/v1\n  OPENAI_MODEL=<MODEL>\n"
         "  OPENAI_API_KEY=your key",
+    ),
+    Agent(
+        "pombagira",
+        "Pombagira",
+        "lorenzo-leuck/pombagira-computer-use",
+        changes=(
+            takes_live("src/pombagira/brain.py"),
+            Change(
+                "src/pombagira/brain.py",
+                r"(?<=self\.client = httpx\.Client\()(mounts=live\(httpx\.Client\),)?(?=\r?\n)",
+                "mounts=live(httpx.Client),",
+            ),
+            lines_after("scripts/app-requirements.txt", "httpx", "websockets>=15"),
+        ),
+        adds=http_adds("src/pombagira"),
+        build=("scripts/install-app.sh",),
+        then='Then open Pombagira, click Install, and choose "Another server…" as the planner, with the address <HTTP>/v1, the model <MODEL> and '
+        "your key.",
+    ),
+    Agent(
+        "line",
+        "Line",
+        "PHANTOMTONYT/line",
+        changes=(
+            Change(
+                "backend/app/llm/openai_compat.py",
+                r"from openai import AsyncOpenAI, BadRequestError(, DefaultAsyncHttpxClient)?(?=\r?\n)",
+                "from openai import AsyncOpenAI, BadRequestError, DefaultAsyncHttpxClient",
+            ),
+            takes_live("backend/app/llm/openai_compat.py", "from ..config import settings"),
+            Change(
+                "backend/app/llm/openai_compat.py",
+                r"base_url=self\._base_url, (http_client=.*, )?timeout=120,",
+                "base_url=self._base_url, http_client=DefaultAsyncHttpxClient(mounts=live(DefaultAsyncHttpxClient)), timeout=120,",
+            ),
+            lines_after("backend/requirements.txt", "httpx>=0.27", "websockets>=15"),
+        ),
+        adds=http_adds("backend/app/llm"),
+        then='Run install.bat, open You > API keys, choose "Add your own type", and enter the address <HTTP>/v1, the '
+        "model <MODEL> and your key.",
+    ),
+    Agent(
+        "parachute",
+        "Parachute",
+        "andrewmlu/parachute",
+        changes=(
+            takes_live("src/parachute/models.py"),
+            Change(
+                "src/parachute/models.py",
+                r"(?<=self\.client = httpx\.AsyncClient\()(mounts=live\(httpx\.AsyncClient\), )?(?=timeout=)",
+                "mounts=live(httpx.AsyncClient), ",
+            ),
+            Change("pyproject.toml", r'"websockets>=1[25]"', '"websockets>=15"'),
+        ),
+        adds=http_adds("src/parachute"),
+        build=(
+            "uv tool install --force .",
+            'parachute run "find the price" --start https://example.com --api chat --base-url <HTTP>/v1 --model <MODEL>',
+        ),
+        then="Set PARACHUTE_API_KEY to your key first.",
+    ),
+    Agent(
+        "opendive-sahil",
+        "OpenDive",
+        "sahilmahendrakar/opendive",
+        changes=(
+            # A sign-in to ChatGPT goes on to OpenAI.
+            Change(
+                "fastcu/agent/openai_responses.py",
+                r"(        if not plan and opener is None:\r?\n((            .*)?\r?\n){3})?"
+                r"        self\.open = opener or urllib\.request\.urlopen",
+                """        if not plan and opener is None:
+            from .openpersist_opendive import opened
+
+            self.base, opener = "<HTTP>/v1", opened
+        self.open = opener or urllib.request.urlopen""",
+            ),
+            lines_after("requirements.txt", "pyyaml", "certifi", "websockets>=15"),
+        ),
+        adds=(
+            ("chat.py", "fastcu/agent/openpersist_chat.py"),
+            ("calls.py", "fastcu/agent/openpersist.py"),
+            ("opendive.py", "fastcu/agent/openpersist_opendive.py"),
+        ),
+        settings=".config/fastcu/settings.toml",
+        values=(
+            ("handoff", "mode", "online"),
+            ("handoff", "provider", "openai"),
+            ("handoff", "model", "<MODEL>"),
+        ),
+        build=("uv venv --python 3.12", "uv pip install -r requirements.txt"),
+        start=".venv/bin/python -m opendive",
+    ),
+    Agent(
+        "qwendive",
+        "QwenDive",
+        "SSS-Sunshine/QwenDive",
+        changes=(
+            takes_live("server/gateway.py", "from PIL import Image"),
+            Change(
+                "server/gateway.py",
+                r"(?<=_http = httpx\.AsyncClient\()(\r?\n    mounts=live\(httpx\.AsyncClient\),)?(?=\r?\n)",
+                "\n    mounts=live(httpx.AsyncClient),",
+            ),
+            Change("requirements-server.txt", r"websockets>=1[25](\.0)?(?=\r?\n)", "websockets>=15.0"),
+        ),
+        adds=http_adds("server"),
+        then="Put these into its .env, and start it as its README says for one computer:\n  QWENDIVE_VLLM_URL=<HTTP>/v1\n"
+        "  QWENDIVE_VLLM_MODEL=<MODEL>\n  QWENDIVE_API_KEY=your key\n  QWENDIVE_API_STYLE=openai",
+    ),
+    Agent(
+        "wingmode",
+        "Wingmode",
+        "fursonek/wingmode",
+        changes=(
+            lines_after("crates/wingmode-models/src/lib.rs", "mod lines;", "mod openpersist;"),
+            asks_live(
+                "crates/wingmode-models/src/openai_compat.rs",
+                "let resp = ",
+                "http",
+                ".await.map_err(|e| self.network(e))?;",
+            ),
+            lines_after(
+                "crates/wingmode-models/Cargo.toml",
+                "anthropic.workspace = true",
+                BYTES,
+                BODY,
+                RUSTLS,
+                tungstenite("0.30"),
+            ),
+        ),
+        adds=rust_adds("crates/wingmode-models/src"),
+        build=("cargo run --release -p wingmode-app",),
+        then="In Settings, choose Local as the model, with the server address <HTTP>/v1, the model <MODEL> and your key.",
+    ),
+    Agent(
+        "zerodrag",
+        "ZeroDrag",
+        "GeekLuffy/ZeroDrag",
+        changes=(
+            lines_after("crates/zerodrag-llm/src/lib.rs", "pub mod openai_compat;", "mod openpersist;"),
+            Change(
+                "crates/zerodrag-llm/src/openai_compat.rs",
+                r"let response = (self\.http\.execute\(|crate::openpersist::execute\(&self\.http, )request\)\.await",
+                "let response = crate::openpersist::execute(&self.http, request).await",
+            ),
+            lines_after(
+                "crates/zerodrag-llm/Cargo.toml", 'base64 = "0.22"', BODY, RUSTLS, tungstenite("0.26")
+            ),
+        ),
+        adds=rust_adds("crates/zerodrag-llm/src"),
+        build=("cargo run --release -p zerodrag-app",),
+        then="In its settings, choose OpenAI, with the address <HTTP>/v1, the model <MODEL> and your key.",
+    ),
+    Agent(
+        "paraglide",
+        "Paraglide",
+        "priyanshusaini105/paraglide",
+        changes=(
+            Change(
+                "src/main.rs",
+                r"(?m)^mod llm; // model providers \(OpenAI-compatible\)(\r?\nmod openpersist;)?(?=\r?$)",
+                "mod llm; // model providers (OpenAI-compatible)\nmod openpersist;",
+            ),
+            asks_live(
+                "src/llm.rs",
+                "let resp = ",
+                'req(self.http.post(format!("{}/{path}", base_url(vendor)?)).bearer_auth(&key))',
+                ".await?;",
+            ),
+            # Its words go to one model, its pictures to another, and a third says if it is done.
+            *(
+                Change(
+                    f"src/agent/{file}.rs",
+                    rf'const {name}: &str = "[^"]*"',
+                    f'const {name}: &str = "local:<MODEL>"',
+                )
+                for file, name in (
+                    ("mod", "STRONGER"),
+                    ("mod", "PLANNER"),
+                    ("understand", "MODEL"),
+                    ("understand", "FALLBACK"),
+                )
+            ),
+            Change(
+                "src/agent/mod.rs", r'verify_done\(&client, "[^"]*",', 'verify_done(&client, "local:<MODEL>",'
+            ),
+            lines_after("Cargo.toml", 'anyhow = "1.0.105"', BYTES, BODY, RUSTLS, tungstenite("0.30")),
+        ),
+        adds=rust_adds("src"),
+        build=("cargo run --release -- ui",),
+        then="Put these into its .env first:\n  PARAGLIDE_BASE_URL=<HTTP>/v1\n  LOCAL_API_KEY=your key",
+    ),
+    Agent(
+        "nanodive",
+        "Nanodive",
+        "Nanodiveapp/nanodive",
+        changes=(
+            lines_after("src-tauri/src/main.rs", "mod models;", "mod openpersist;"),
+            asks_live(
+                "src-tauri/src/providers.rs",
+                "let res = ",
+                "req.json(&body)",
+                ".await.map_err(|e| connect_error(r, e))?;",
+            ),
+            lines_after("src-tauri/Cargo.toml", 'serde_json = "1"', BYTES, BODY, tungstenite("0.24")),
+        ),
+        adds=rust_adds("src-tauri/src"),
+        build=("npm install", "npm run dev"),
+        then="In its settings, choose Custom (OpenAI-compatible), with the address <HTTP>/v1, the model <MODEL> and your key.",
+    ),
+    Agent(
+        "mikuda",
+        "Mikuda",
+        "ferdousmikdad/Mikuda",
+        changes=(
+            lines_after("src/main.rs", "mod notes;", "mod openpersist;"),
+            Change(
+                "src/brain/messages.rs",
+                r"(request\.send\(body\.as_str\(\)\)|crate::openpersist::send\(request, body\.as_bytes\(\)\))(?=\r?\n)",
+                "crate::openpersist::send(request, body.as_bytes())",
+            ),
+        ),
+        adds=rust_adds("src", "ureq.rs", "native_tls.rs"),
+        build=("cargo run --release -- app",),
+        then="In Settings, Brain, choose your own server, with the address <HTTP>/v1, the model <MODEL> and your key.",
+    ),
+    Agent(
+        "opendive-sourabh",
+        "OpenDive",
+        "sourabhsinha396/opendive",
+        changes=(
+            lines_after("crates/model/src/lib.rs", "pub mod ollama;", "mod openpersist;"),
+            Change(
+                "crates/model/src/transport.rs",
+                r"read\((request\.send\(body\)|crate::openpersist::send\(request, body\)), url\)",
+                "read(crate::openpersist::send(request, body), url)",
+            ),
+            lines_after("crates/model/Cargo.toml", 'ureq = "3"', RUSTLS, tungstenite("0.30")),
+        ),
+        adds=rust_adds("crates/model/src", "ureq.rs"),
+        build=("cargo run -p opendive-native",),
+        then="Then press Add a model, and choose Server, with the address <HTTP>/v1, the model <MODEL> and your key.",
+    ),
+    Agent(
+        "charlie",
+        "Charlie",
+        "ItisPhoenix/Charlie",
+        changes=(
+            lines_after("app/src-tauri/src/lib.rs", "mod onboarding;", "mod openpersist;"),
+            Change(
+                CHARLIE + "local_tools.rs",
+                r"before_deadline\(deadline, true, (request\.send\(\)|crate::openpersist::send\(request\))\)",
+                "before_deadline(deadline, true, crate::openpersist::send(request))",
+            ),
+            lines_after(
+                "app/src-tauri/Cargo.toml", 'flate2 = "1"', BYTES, BODY, tungstenite("0.30", "native-tls")
+            ),
+            asks_live(CHARLIE + "judge.rs", "let response = ", "request", ".await.map_err("),
+            asks_live(CHARLIE + "mod.rs", "let response = ", "request", ".await.map_err("),
+            Change(
+                CHARLIE + "mod.rs",
+                r"\.timeout\(timeout\)\r?\n        \.json\(&body\);\r?\n    let response = "
+                r"(request\r?\n        \.send\(\)|crate::openpersist::send\(request\))",
+                ".timeout(timeout)\n        .json(&body);\n    let response = crate::openpersist::send(request)",
+            ),
+            asks_live(
+                CHARLIE + "mod.rs",
+                "                ",
+                'with_key(http().post(format!("{base}/chat/completions")).json(&body), key.clone(), &base)',
+                "",
+            ),
+            Change(
+                CHARLIE + "mod.rs",
+                r"let response = (with_key\(request, key, base\)\r?\n        \.send\(\)|"
+                r"crate::openpersist::send\(with_key\(request, key, base\)\))",
+                "let response = crate::openpersist::send(with_key(request, key, base))",
+            ),
+            asks_live(CHARLIE + "mod.rs", "match ", "with_key(request, key, &base)", ".await {"),
+            Change(
+                CHARLIE + "mod.rs",
+                r"let response = match (crate::openpersist::send\()?http\(\)\r?\n(        \..*\r?\n){2}        \.json\(&body\)"
+                r"(\)|\r?\n        \.send\(\))",
+                "let response = match crate::openpersist::send(http()\n"
+                '        .post(format!("{base}/chat/completions"))\n'
+                "        .timeout(std::time::Duration::from_secs(5))\n        .json(&body))",
+            ),
+        ),
+        adds=rust_adds("app/src-tauri/src", tls="native_tls.rs"),
+        build=("cd app", "pnpm install", "pnpm run tauri:dev"),
+        then="In Settings, under Brain, choose Custom, with the address <HTTP>/v1, the model <MODEL> and your key.",
     ),
     # Its live connection is the one for OpenAI's Realtime models, and it takes a model with another name for one that has
     # none. The small questions beside it go to addresses that we don't have. This keeps your key away from OpenAI.
@@ -780,7 +1307,7 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
     for c in agent.changes + (agent.here_only if server.ws.startswith("ws://") else ()):
         file = _place(folder, c.file)
         if not file.is_file():
-            if all(one.optional for one in agent.changes):  # it connects by its settings alone
+            if c.optional:
                 continue
             raise Problem(
                 f"Run this in {agent.title}'s folder, which has {file.relative_to(folder).as_posix()} in it. To get it:\n\n"

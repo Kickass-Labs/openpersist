@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from .openpersist_chat import LONGEST, Chat, Failed, from_thread
 
 FROM_THE_MODEL = ("assistant", "call", "result")  # what only the model or a call can have put there
+SESSIONS = 4  # for each model, before one is used for another conversation
 NOTE = 200  # letters: what an agent puts in the place of something old is no longer than this
 
 
@@ -36,10 +37,31 @@ class Client:
                 await answer.aclose()
 
 
+_sessions = {}
+
+
+def free_calls(address, model, key, messages):
+    """The free session that holds most of this conversation already."""
+    place = address, model, key, asyncio.get_running_loop()  # a connection belongs to one loop
+    sessions = _sessions.setdefault(place, [])
+    rules, items = _items(messages)
+
+    def kept(session):
+        same = session.socket and session.rules and session.rules[0] == rules
+        return 1 + len(session._compare(items)[0]) if same else 0
+
+    session = max((s for s in sessions if not s.busy), key=kept, default=None)
+    if session is None or (not kept(session) and len(sessions) < SESSIONS):
+        sessions.append(session := Calls(address, model, key))
+    session.busy = True
+    return session
+
+
 class Calls(Chat):
     """A session that also has functions. What it holds are items: a text, a picture, a call or a result each."""
 
     async def _agree(self, asked):
+        self.asked = asked
         await self._ready()
         rules, items = _items(asked["messages"])
         functions = [{"type": "function", **tool["function"]} for tool in asked["tools"]]
@@ -129,7 +151,7 @@ class Calls(Chat):
 
     async def _answer(self, most):
         asked = f"ask_{uuid.uuid4().hex[:20]}"
-        response = {"tool_choice": "auto" if self.rules[1] else "none", "max_output_tokens": most}
+        response = self._wanted() | {"max_output_tokens": most}
         self.answering = True
         await self._send("response.create", response=response, frame_after=None, event_id=asked)
         trouble, calls = "", 0
@@ -137,6 +159,10 @@ class Calls(Chat):
             event = await self._event()
             if event["type"] == "response.output_text.delta":
                 yield _chunk(content=event["delta"])
+            elif event["type"] == "response.function_call_arguments.done" and "tools" in response:
+                self.held.pop()
+                await self._send("conversation.item.delete", item_id=event["item_id"])
+                yield _chunk(content=event["arguments"])
             elif event["type"] == "response.function_call_arguments.done":
                 function = SimpleNamespace(name=event["name"], arguments=event["arguments"])
                 call = {"index": calls, "id": event["call_id"], "type": "function", "function": function}
@@ -152,6 +178,22 @@ class Calls(Chat):
             raise Failed(f"{self.model} gave no answer. {trouble}".strip())
         self.cut = done["status"] == "incomplete"
         yield _chunk("length" if self.cut else "tool_calls" if calls else "stop")
+
+    def _wanted(self):
+        """What the agent asked for besides the conversation."""
+        form = (self.asked.get("response_format") or {}).get("json_schema")
+        if form and not self.rules[1]:
+            # The arguments of a call always fit its form.
+            answer = {"type": "function", "name": "answer", "parameters": form["schema"]}
+            answer["description"] = form.get("description") or "Gives your answer."
+            return {"tools": [answer], "tool_choice": {"type": "function", "name": "answer"}}
+        choice = self.asked.get("tool_choice") or "auto"
+        if isinstance(choice, dict):
+            choice = {"type": "function", "name": choice["function"]["name"]}
+        wanted = {"tool_choice": choice if self.rules[1] else "none"}
+        if self.asked.get("parallel_tool_calls") is False:
+            wanted["parallel_tool_calls"] = False
+        return wanted
 
     def _note(self, event):
         if event["type"] == "response.output_text.done":

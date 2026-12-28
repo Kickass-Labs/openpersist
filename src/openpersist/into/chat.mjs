@@ -67,7 +67,8 @@ export async function fetch(url, init) {
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }
 
-function ours(url) {
+/** If a request to this address takes the live connection. */
+export function ours(url) {
   const [a, b] = [new URL(url), new URL(SERVER)];
   const host = a.hostname === b.hostname || (HERE.includes(a.hostname) && HERE.includes(b.hostname));
   return host && a.port === b.port && a.pathname.endsWith('/chat/completions');

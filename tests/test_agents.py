@@ -389,14 +389,72 @@ ASKING = {
         "server/llm.ts": "import fs from 'node:fs';\n",
         "config.json": '{"provider": "claude", "local": {\n  "url": "http://localhost:1/v1/",\n  "fast": "a"\n}}',
     },
+    "osmodive": {
+        "Sources/DiveCore/ServerSession.swift": "        net = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)\n"
+    },
+    "openskydive-ullrai": {
+        "Sources/OpenSkydive/OpenRouter.swift": 'URL(string: "https://a.example/api/v1/chat/completions")!\n'
+        "URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)\n"
+    },
+    "cloudglide": {
+        "Sources/CloudglideProviders/DirectAPIProviders.swift": "URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)\n",
+        "Sources/CloudglideProviders/STTProviders.swift": 'URL(string: "https://a.example/v1")!,\n    apiKey: key,\n    model: resolvedModel\n'
+        'URL(string: "https://a.example/v1")!,\n    apiKey: key,\n    model: env\n',
+    },
+    "altitude": {"Sources/AltitudeCore/Providers.swift": "try await URLSession.shared.bytes(for: request)\n"},
+    "mindsurf": {
+        "Sources/Jarvis/Brain/LLMTypes.swift": "URLSession(configuration: cfg, delegate: self, delegateQueue: nil)\n"
+        "URLSession(configuration: cfg, delegate: sharedDelegate, delegateQueue: nil)\n"
+    },
+    "kelpie": {"packages/core/src/models/chat.ts": "import { apiUrl } from '@kelpie/protocol';\n"},
+    "bungee": {
+        "packages/providers/src/shared/http.ts": "import { Agent, fetch as undiciFetch } from 'undici';\n"
+    },
+    "dsdivex": {"lib/agent.js": "'use strict';\n\nconst fs = require('fs');\n"},
 }
 
 
+# These have a live connection of their own.
+LIVE = {
+    "openskydive-rikin": {
+        "src/realtime/openai.rs": 'pub const DEFAULT_MODEL: &str = "a";\nconst URL: &str = "wss://a.example/v1/realtime";\n'
+    },
+    "airflow": {
+        "runtime/realtime/openai.py": 'ENDPOINT_URL = "wss://a.example/v1/realtime"\n',
+        "data/realtimeopenai.yaml": "# model: is below\nmodel: a\nvoice: b\n",
+        "runtime/realtime/openaiwire.py": 'TRANSCRIPT = (\n    "response.audio_transcript.delta",\n)\n',
+    },
+    "tiptour": {
+        "TipTour/Voice/LiveVoiceClient.swift": '? "wss://a.example/v1/realtime?model=\\(provider.modelID)"\n'
+    },
+}
+
+
+def written(folder, files, newline):
+    for file, text in files.items():
+        (folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text(text, newline=newline)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("name", LIVE)
+def test_an_agent_with_a_live_connection_gets_our_address_and_model(tmp_path, name, newline):
+    written(tmp_path, LIVE[name], newline)
+    agent = find(name, tmp_path)
+    connect(agent, HERE, tmp_path)
+    once = {file: (tmp_path / file).read_text() for file in LIVE[name]}
+    connect(agent, HERE, tmp_path)
+    assert once == {file: (tmp_path / file).read_text() for file in LIVE[name]}
+    text = "".join(once.values())
+    assert "ws://127.0.0.1:8080/v1/realtime" in text
+    assert "gemma-4-12b" in text
+    assert "a.example" not in text
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
 @pytest.mark.parametrize("name", ASKING)
-def test_an_agent_that_only_asks_gets_a_live_connection(tmp_path, name):
-    for file, text in ASKING[name].items():
-        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / file).write_text(text)
+def test_an_agent_that_only_asks_gets_a_live_connection(tmp_path, name, newline):
+    written(tmp_path, ASKING[name], newline)
     agent = find(name, tmp_path)
     connect(agent, HERE, tmp_path)
     once = {file: (tmp_path / file).read_text() for file in ASKING[name]}
@@ -446,6 +504,95 @@ def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, n
         assert "<HTTP>" not in text and "<MODEL>" not in text
     assert any('"websockets>=15"' in text for text in once.values())
     assert "<" not in said
+
+
+# These ask with a client that we give a live connection, which takes several files.
+CLIENTS = {
+    "pombagira": {
+        "src/pombagira/brain.py": "\nimport httpx\nself.client = httpx.Client(\n    timeout=9,\n)\n",
+        "scripts/app-requirements.txt": "a\nhttpx\nb\n",
+    },
+    "line": {
+        "backend/app/llm/openai_compat.py": "\nfrom openai import AsyncOpenAI, BadRequestError\n"
+        "from ..config import settings\nAsyncOpenAI(api_key=self._api_key, base_url=self._base_url, timeout=120,\n",
+        "backend/requirements.txt": "a\nhttpx>=0.27\nb\n",
+    },
+    "parachute": {
+        "src/parachute/models.py": "\nimport httpx\nself.client = httpx.AsyncClient(timeout=9)\n",
+        "pyproject.toml": 'dependencies = ["websockets>=12", "httpx>=0.27"]\n',
+    },
+    "opendive-sahil": {
+        "fastcu/agent/openai_responses.py": "        self.open = opener or urllib.request.urlopen\n",
+        "requirements.txt": "a\npyyaml\nb\n",
+    },
+    "qwendive": {
+        "server/gateway.py": "\nfrom PIL import Image\n_http = httpx.AsyncClient(\n    timeout=9,\n)\n",
+        "requirements-server.txt": "websockets>=12.0\nb\n",
+    },
+    "wingmode": {
+        "crates/wingmode-models/src/lib.rs": "\nmod lines;\n",
+        "crates/wingmode-models/src/openai_compat.rs": "let resp = http.send().await.map_err(|e| self.network(e))?;\n",
+        "crates/wingmode-models/Cargo.toml": "\nanthropic.workspace = true\n",
+    },
+    "zerodrag": {
+        "crates/zerodrag-llm/src/lib.rs": "\npub mod openai_compat;\n",
+        "crates/zerodrag-llm/src/openai_compat.rs": "let response = self.http.execute(request).await.map_err(|e| {\n",
+        "crates/zerodrag-llm/Cargo.toml": '\nbase64 = "0.22"\n',
+    },
+    "paraglide": {
+        "src/main.rs": "mod llm; // model providers (OpenAI-compatible)\n",
+        "src/llm.rs": 'let resp = req(self.http.post(format!("{}/{path}", base_url(vendor)?)).bearer_auth(&key)).send().await?;\n',
+        "src/agent/mod.rs": 'const STRONGER: &str = "a:b";\nconst PLANNER: &str = "a:b";\nverify_done(&client, "a", &request)\n',
+        "src/agent/understand.rs": 'pub const MODEL: &str = "a:b";\npub const FALLBACK: &str = "a:b";\n',
+        "Cargo.toml": '\nanyhow = "1.0.105"\n',
+    },
+    "nanodive": {
+        "src-tauri/src/main.rs": "\nmod models;\n",
+        "src-tauri/src/providers.rs": "let res = req.json(&body).send().await.map_err(|e| connect_error(r, e))?;\n",
+        "src-tauri/Cargo.toml": '\nserde_json = "1"\n',
+    },
+    "mikuda": {
+        "src/main.rs": "\nmod notes;\n",
+        "src/brain/messages.rs": "        request.send(body.as_str())\n",
+    },
+    "opendive-sourabh": {
+        "crates/model/src/lib.rs": "\npub mod ollama;\n",
+        "crates/model/src/transport.rs": "        read(request.send(body), url)\n",
+        "crates/model/Cargo.toml": '\nureq = "3"\n',
+    },
+    "charlie": {
+        "app/src-tauri/src/lib.rs": "\nmod onboarding;\n",
+        "app/src-tauri/Cargo.toml": '\nflate2 = "1"\n',
+        "app/src-tauri/src/brain/local_tools.rs": "super::before_deadline(deadline, true, request.send());\n",
+        "app/src-tauri/src/brain/judge.rs": "let response = request.send().await.map_err(|error|\n",
+        "app/src-tauri/src/brain/mod.rs": "let response = request.send().await.map_err(|error| {\n"
+        "        .timeout(timeout)\n        .json(&body);\n    let response = request\n        .send()\n"
+        '                with_key(http().post(format!("{base}/chat/completions")).json(&body), key.clone(), &base).send()\n'
+        "    let response = with_key(request, key, base)\n        .send()\n"
+        "    let response = match with_key(request, key, &base).send().await {\n"
+        '    let response = match http()\n        .post(format!("{base}/chat/completions"))\n'
+        "        .timeout(std::time::Duration::from_secs(5))\n        .json(&body)\n        .send()\n",
+    },
+}
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("name", CLIENTS)
+def test_the_client_of_an_agent_gets_a_live_connection(tmp_path, name, newline):
+    written(tmp_path, CLIENTS[name], newline)
+    agent = find(name, tmp_path)
+    said = connect(agent, HERE, tmp_path)
+    for file, text in CLIENTS[name].items():
+        now = (tmp_path / file).read_text()
+        assert now != text
+        assert ".send()" not in now
+    for _, ours in agent.adds:
+        text = (tmp_path / ours).read_text()
+        assert not any(gap in text for gap in ("<WS>", "<HTTP>", "<MODEL>"))
+    assert "<" not in said
+    once = {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()}
+    connect(agent, HERE, tmp_path)
+    assert once == {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()}
 
 
 def test_a_mac_app_gets_its_settings(tmp_path, monkeypatch):

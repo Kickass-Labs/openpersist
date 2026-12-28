@@ -116,6 +116,9 @@ NO_EFFECT = (
     "(The screen looks the same as before your last call. If that call should have changed something on it, it had no "
     "effect.)"
 )
+SOMETHING_ELSE = (
+    " Don't do the same again. Do something else, such as the opposite direction or another place."
+)
 # Told only that, Gemma 4 12B did the same again for a minute, and counting the times for it didn't help. So it may then call
 # nothing, and the user hears of it.
 STUCK = (
@@ -267,6 +270,7 @@ class Answer:
         self.again = False  # whether the model chose to wait, and only the screen is new
         self.still = 0  # seconds that not even that has changed
         self.no_effect = False  # whether an app that shows its screen sent no picture after the last call
+        self.same = False  # whether it sent one, and that shows the same as before
         self.told = False  # whether the client knows of it
         self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
         self.text, self.calls, self.output = "", [], []
@@ -393,6 +397,7 @@ class Conversation:
             str, dict
         ] = {}  # what stands for the results of calls that the client was talked out of
         self._live = False  # whether the client shows a screen, also as messages with only a picture
+        self._moves: set[str] = set()  # functions that have changed what an app shows in messages
         self._result_at: float | None = None  # when the last result came, until a picture comes after it
         self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
@@ -1582,6 +1587,9 @@ class Conversation:
         # The first picture after a call can be from before the app has reacted. Gemma 4 12B then chose an entry of a menu
         # that was closed already, and did a finished task again.
         anew = LOOKS_ANEW if self._history and self._history[-1]["role"] == "tool" else 0
+        if not answer.no_effect and await self._changed_nothing():
+            answer.no_effect = answer.same = True
+            self._in_vain[self._last_step()] += 1
         await self._take_note()
         while True:
             self._newer = False
@@ -1655,6 +1663,32 @@ class Conversation:
         if self._ahead:
             await self._ahead.make_way(prompt)
         await self._stream(answer, prompt)
+
+    async def _changed_nothing(self) -> bool:
+        """Whether an app that sends its screen as messages shows the same after the last step as before it. Holo4 35B
+        scrolled up at the top of a page until MiniSkydive's 36 steps were over."""
+        done = [i for i, message in enumerate(self._history) if message["role"] == "assistant"]
+        if not done:
+            return False
+        after_call = self._history[-1]["role"] == "tool" and not any(map(self._is_new, self._said))
+        # MiniSkydive has the model write its commands as text, and asks for each next step in words
+        in_words = not self.options.tools and all(part["type"] != "input_audio" for part in self._said)
+        if not (after_call or in_words):
+            return False
+        turns = [m["content"] if m["role"] == "user" else [] for m in self._history] + [self._said]
+
+        def newest(turns: list[list[dict]]) -> Part | None:
+            shown = [part for turn in turns for part in turn if _kind(part) == "image_url"]
+            return next((part for part in reversed(shown) if part.item_id in self._pictures), None)
+
+        before, after = newest(turns[: done[-1]]), newest(turns[done[-1] :])
+        if before is None or after is None:
+            return False
+        if not await asyncio.to_thread(_same, before, after):
+            self._moves |= self._last_names()
+            return False
+        # Some functions show nothing on the screen, such as one that says something to the user
+        return in_words or bool(self._last_names() & self._moves)
 
     async def _take_note(self) -> None:
         """Has the model write down what pages said whose pictures the next prompt leaves out. A screen that only changed a
@@ -1775,11 +1809,13 @@ class Conversation:
                 ]
                 more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
                 hint = [_words(REPORTS.format(others=more))]
+        elif answer.no_effect and not self.options.tools:
+            hint = [_words(NO_EFFECT.replace("call", "step") + SOMETHING_ELSE)]
         elif self._history and self._history[-1]["role"] == "tool" and not any(map(self._is_new, said)):
             if self._is_stuck(answer):
                 hint = [_words(STUCK.format(times=self._in_vain[self._last_step()]))]
             elif answer.no_effect:
-                hint = [_words(NO_EFFECT)]
+                hint = [_words(NO_EFFECT + (SOMETHING_ELSE if answer.same else ""))]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             content = answer.frames + self._with_words(said) + hint
@@ -2178,12 +2214,23 @@ def _pixels(frame: dict) -> np.ndarray | None:
         return None
 
 
-def _small(picture: dict) -> np.ndarray | None:
+def _same(a: dict, b: dict) -> bool:
+    """Whether two screens show the same. A text cursor may blink, as it does in MiniSkydive's own window."""
+    if a["image_url"]["url"] == b["image_url"]["url"]:
+        return True
+    one, other = _small(a, (720, 450)), _small(b, (720, 450))
+    if one is None or other is None:
+        return False
+    rows, columns = np.nonzero(np.abs(one - other) > 25)
+    return not len(rows) or np.ptp(columns) < 2 and np.ptp(rows) < 25
+
+
+def _small(picture: dict, size: tuple[int, int] = (64, 40)) -> np.ndarray | None:
     """How a page looks from afar: enough to tell it from another one."""
     try:
         with Image.open(io.BytesIO(base64.b64decode(picture["image_url"]["url"].partition(",")[2]))) as image:
-            image.draft("L", (256, 160))
-            return np.asarray(image.convert("L").resize((64, 40), Image.Resampling.BOX), dtype=np.int16)
+            image.draft("L", (size[0] * 4, size[1] * 4))
+            return np.asarray(image.convert("L").resize(size, Image.Resampling.BOX), dtype=np.int16)
     except (OSError, ValueError):
         return None
 
