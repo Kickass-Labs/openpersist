@@ -1,0 +1,38 @@
+name: Add a project to Rankings
+description: An open source computer use or voice agent for openpersist.dev/rankings
+title: "Rankings: "
+body:
+  - type: input
+    id: repository
+    attributes:
+      label: GitHub repository
+      placeholder: https://github.com/you/your-agent
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations:
+      required: true
+  - type: checkboxes
+    id: runs-on
+    attributes:
+      label: Runs on
+      options:
+        - label: Mac
+        - label: Windows
+        - label: Linux
+        - label: Phone
+  - type: checkboxes
+    id: models
+    attributes:
+      label: Models
+      options:
+        - label: OpenAI
+        - label: Claude
+        - label: Gemini
+        - label: Qwen
+        - label: DeepSeek
+        - label: OpenRouter
+        - label: Local
