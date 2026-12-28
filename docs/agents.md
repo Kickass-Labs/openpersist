@@ -40,6 +40,13 @@ The [quick start](start.md) shows both parts.
 | [Echo](#echo) | Windows |
 | [SkydiveKit](#skydivekit) | Mac |
 | [Lingyu](#lingyu) | Windows, Mac |
+| [Benson](#benson) | Mac |
+| [Wingsuit](#wingsuit) | Mac |
+| [Open Voice Cursor](#open-voice-cursor) | Mac |
+| [Airglide](#airglide) | Mac |
+| [Notchling](#notchling) | Mac |
+| [OpenSkydive, by nafisfaysal](#openskydive-by-nafisfaysal) | Mac |
+| [Glide](#glide) | Mac |
 | [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
@@ -70,7 +77,7 @@ make app
 open app/build/Freefall.app
 ```
 
-The rest is the same, and any text will do as the key.
+The rest is the same, and any word will do as the key.
 
 The app's live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
 
@@ -318,6 +325,97 @@ npm install
 
 Then run the line that `connect` printed, and choose GPT-4o Realtime in its settings.
 
+## Benson
+
+```
+git clone https://github.com/kenveroworks/benson
+cd benson
+openpersist connect benson
+./scripts/build_app.sh
+open build/Benson.app
+```
+
+Then, in its settings, choose the provider Local or custom, and fill in the Base URL, Model ID and key that `connect` printed. This is the Mac app. Its Windows and Linux apps can't connect yet.
+
+## Wingsuit
+
+```
+git clone https://github.com/loperdev/wingsuit
+cd wingsuit
+openpersist connect wingsuit
+bin/build
+open build/Wingsuit.app
+```
+
+It uses your model right away. For a server with keys, put yours into `~/.wingsuit.env`:
+
+```
+WINGSUIT_API_KEY=your key
+```
+
+## Open Voice Cursor
+
+```
+git clone https://github.com/voice-cursor/open-voice-cursor
+cd open-voice-cursor
+openpersist connect open-voice-cursor
+CODESIGN_IDENTITY=- Scripts/try.sh
+```
+
+Then choose Check Model under Local model in its settings. It only takes a model on the same Mac, and typed requests.
+
+## Airglide
+
+```
+git clone https://github.com/castor639/airglide
+cd airglide
+openpersist connect airglide
+./build.sh
+open dist/Airglide.app
+```
+
+Then add a model in its settings: OpenAI compatible, with the URL and model that `connect` printed, and your key. This is the Mac app.
+
+## Notchling
+
+```
+git clone https://github.com/Souravdey777/notchling
+cd notchling
+openpersist connect notchling
+npm ci
+npm run package -- --install
+```
+
+For a server with keys, put yours into `~/.bob/.env`:
+
+```
+LOCAL_API_KEY=your key
+```
+
+## OpenSkydive, by nafisfaysal
+
+```
+git clone https://github.com/nafisfaysal/OpenSkydive
+cd OpenSkydive
+openpersist connect openskydive-nafis
+./scripts/build.sh
+open dist/OpenSkydive.app
+```
+
+Then choose TrustedRouter in its settings, and paste your key. TrustedRouter is now your model.
+
+## Glide
+
+```
+git clone https://github.com/kendrekaran/glide
+cd glide
+openpersist connect glide
+scripts/build_app.sh
+open build/Glide.app
+```
+
+Then, in its settings, choose Other OpenAI-compatible API, and fill in the base URL, model and key that `connect` printed.
+
 ## Hermes Talk
 
 The voice plugin of [Hermes Agent](https://github.com/NousResearch/hermes-agent) has a setting for a server of your own. With [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk#readme) installed and `openpersist up` running:
@@ -346,7 +444,7 @@ An agent can connect if it has a live mode in OpenAI's Realtime format. Look in 
 | --- | --- | --- |
 | Address, in place of `wss://api.openai.com` | `ws://127.0.0.1:8080` | `wss://live.example.com` |
 | Model, in place of `gpt-realtime` | what it printed, such as `gemma-4-12b` | one of those in `GET /v1/models` |
-| Key | any text | your key |
+| Key | any word | your key |
 
 If it checks the key first, change `https://api.openai.com/v1/models` there too.
 
@@ -358,4 +456,4 @@ Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and do
 Change only the address, the model and the key. Show me what you will change before you change it.
 ```
 
-Agents that send screenshots over ordinary requests have no live connection to point here. Among them are localdive, Wingsuit, airglide, Glide, NanoSkydive and Skyfall. With our [Python client](python.md) you can give one a live mode: one function that takes the screenshot, and one for each thing the agent can do.
+Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python, `chat.mjs` for JavaScript and `OpenpersistChat.swift` for a Mac app. They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.

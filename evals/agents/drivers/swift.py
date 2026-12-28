@@ -1,0 +1,147 @@
+"""Builds and runs the part of a Mac app that asks its model, on any computer with Swift.
+
+The windows of these apps need a Mac, their requests do not: this takes the files that make them, as `openpersist
+connect` left them, puts the little that only a Mac has beside them (mac/mac.swift), and a driver of ours on top.
+Needs `swiftc` on the PATH, and a libcurl that speaks WebSockets, whose folder CURL can name.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+# Where the files are, which ones, and what has to be different in them away from a Mac. A name with two texts: only what is between them.
+PARTS = {
+    "wingsuit": ("Sources", ["LLM"], ()),
+    "airglide": (
+        "Sources/Airglide",
+        [
+            *(
+                "Action",
+                "ChatCompletionFields",
+                "Client",
+                "ModelReply",
+            ),
+            ("Shortcuts", "struct KeyShortcut", "\n}\n"),
+            ("ProviderLimits", "import Foundation", "\n@MainActor"),
+            ("ProviderCatalog", "import Foundation", "\n/// Coordinates async"),
+            ("IntentPlanner", "struct PlannerCapabilities", "\n}\n"),
+            ("ReviewPolicy", "enum ConsentRequirement", "\nstruct ReviewContext"),
+            ("MacTools", "struct MacCommand", "\n    static func direct"),
+            ("Preferences", "final class KeyMemory", "\n}\n"),
+        ],
+        (),
+    ),
+    "open-voice-cursor": (
+        "Sources",
+        [
+            *("SkySteerCore/*", "Providers/*", ("Providers/Prompt", "public enum Prompt", "\n}\n")),
+            *(
+                "LiveBrain/API",
+                ("LiveBrain/EarlierScreens", "struct EarlierScreen", "\n}\n"),
+                "LiveBrain/Commands",
+                "LiveBrain/BuildInfo",
+            ),
+            ("LiveBrain/RunLog", "func tokenFields", "\n}\n"),
+            ("LiveBrain/Screen", "public func nowMs", "\n/// One captured"),
+            ("LiveBrain/Screen", "public struct LiveFrame", "\n}\n"),
+        ],
+        ((r"import (Providers|SkySteerCore)\n|\n    public func cgImage\(\)(.|\n)*?\n    }(?=\n)", ""),),
+    ),
+    "benson": (
+        "Sources/Jarvis",
+        [
+            *("Brain/CustomOpenAIClient", "Brain/LLMRequestTrace", "Brain/LLMResilience", "Brain/LLMTypes"),
+            *("Brain/ModelPromptProfile", "Brain/OpenRouterCatalog", "Brain/OpenRouterRouting"),
+            *("Brain/ProviderCachePolicy", "App/StageTimingRecorder"),
+            "Brain/OfferedActions",
+        ],
+        (),
+    ),
+    "glide": (
+        "Sources/GlideCore",
+        ["*"],
+        (
+            (r"URLError\.Code\(rawValue: rawCode\)", r"\g<0>!"),
+            (r"\n    public static func flags(.|\n)*?\n    }(?=\n)", ""),
+        ),
+    ),
+    "openskydive-nafis": (
+        "Sources/OpenSkydive",
+        ["Planning", "Domain", ("ControlRoles", "enum ControlRole", "\n    static func labels")],
+        ((r"import FoundationModels\n|@Generable\n|    @Guide\((.|\n)*?\)\n(?=    var )", ""),),
+    ),
+}
+SKIP = {"Microphone", "VoiceInput", "ResponsesSocket", "Prompt"}  # unless a part of it is named
+
+
+def sources(repo: Path, name: str, to: Path) -> list[Path]:
+    folder, parts, differences = PARTS[name]
+    texts = {}
+    for part in parts:
+        file, first, last = (part, "", "") if isinstance(part, str) else part
+        for path in sorted((repo / folder).glob(f"{file}.swift")):
+            if path.stem in SKIP and not first:
+                continue
+            text = path.read_text().replace("configuration.waitsForConnectivity = false\n", "")
+            if first:
+                start = text.index(first)
+                text = text[start : text.index(last, start)] + "\n}\n" * (last[1] in "} ")
+            for pattern, other in differences:
+                text = re.sub(pattern, other, text)
+            texts[path.name] = texts.get(path.name, "import Foundation\n") + text
+    ours = next((repo / folder).rglob("OpenpersistChat.swift"))
+    texts[ours.name] = ours.read_text()
+    texts["main.swift"] = (HERE / "mac" / f"{name}.swift").read_text()
+    for file, text in texts.items():
+        (to / file).write_text(text)
+    return [to / file for file in texts]
+
+
+def main():
+    repo, name = Path(sys.argv[1]), sys.argv[2]
+    built = Path(os.environ["FILES"]) / "built" / name
+    shutil.rmtree(built, ignore_errors=True)
+    built.mkdir(parents=True)
+    libraries = Path(shutil.which("swiftc")).resolve().parents[1] / "lib/swift/linux"
+    env = os.environ | {"LD_LIBRARY_PATH": f"{libraries}"}
+
+    def swiftc(*arguments):
+        done = subprocess.run(
+            ["swiftc", "-swift-version", "5", "-suppress-warnings", *arguments],
+            cwd=built,
+            env=env,
+            check=False,
+        )
+        if done.returncode:
+            sys.exit(done.returncode)
+
+    module = ("-parse-as-library", "-emit-module", "-I", ".", "-module-name")
+    swiftc(*module, "Mac", "-emit-object", "-o", "Mac.o", HERE / "mac" / "mac.swift")
+    (built / "same.swift").write_text("@_exported import Mac\n")
+    for frameworks in ("os", "OSLog", "CoreGraphics", "Security", "AppKit", "AVFoundation", "CryptoKit"):
+        swiftc(*module, frameworks, "same.swift")
+    mac = ("-Xfrontend", "-import-module", "-Xfrontend", "Mac")
+    swiftc(
+        "-I",
+        ".",
+        *mac,
+        "-module-name",
+        "Agent",
+        "-package-name",
+        "agent",
+        "-o",
+        "agent",
+        "Mac.o",
+        *sources(repo, name, built),
+    )
+    curl = os.environ.get("CURL", "")
+    env["LD_LIBRARY_PATH"] = f"{curl}:{libraries}"
+    sys.exit(subprocess.run([built / "agent"], env=env, check=False).returncode)
+
+
+if __name__ == "__main__":
+    main()

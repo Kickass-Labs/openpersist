@@ -46,7 +46,9 @@ class Server:
         if not isinstance(text, str):
             return text
         host = urlsplit(self.ws).hostname
-        for name, value in (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host)):
+        port = str(urlsplit(self.http).port or 443)
+        given = (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host), ("PORT", port))
+        for name, value in given:
             text = text.replace(f"<{name}>", value)
         return text
 
@@ -74,6 +76,8 @@ class Agent:
     values: tuple[tuple[str, str, str | bool | int], ...] = ()  # table, setting, value
     fresh: tuple[tuple[str, str, str], ...] = ()  # the same, only for someone who has not set it up yet
     app: str = ""  # its name for `defaults`, on a Mac
+    defaults: tuple[tuple[str, str], ...] = ()  # what its app does not read from a file
+    only_here: bool = False  # it takes no address, only a port on this computer
     start: str = ""  # run with the key in OPENAI_API_KEY
     env: tuple[tuple[str, str], ...] = ()  # what else it is started with
     build: tuple[str, ...] = ()  # commands in its folder, after connecting
@@ -92,6 +96,18 @@ def opensky(folder: str) -> Change:
 
 
 OPENSKY = opensky("app")
+
+
+# Where a Mac app makes the session for its requests. Those that go to us take the live connection from then on.
+def session(file: str, delegate: str, name: str = "configuration") -> Change:
+    before = re.escape(delegate)
+    return Change(
+        file,
+        rf"URLSession\(configuration: (OpenpersistChat\.into\({name}\)|{name}), delegate: {before},",
+        f"URLSession(configuration: OpenpersistChat.into({name}), delegate: {delegate},",
+    )
+
+
 AGAIN = "If you used it before, choose OpenAI's Realtime connection in its settings."
 # They ask here if a key is good before they take it.
 OPENSKY_KEY = Change(
@@ -133,6 +149,7 @@ FREEFALL_ADDS = (
     ("freefall.py", "<PACKAGE>/providers/openai_realtime.py"),
 )
 PLANNER = ("", "provider", "openai-realtime:<MODEL>")
+LIVE = (("liveProvider", "openai-realtime:<MODEL>"),)
 FREEFALL_SETTINGS = (
     ("", "live_provider", "openai-realtime:<MODEL>"),
     ("", "decider", "local"),  # its safety check, which would otherwise ask an OpenAI model at our address
@@ -149,6 +166,7 @@ AGENTS = (
         settings=".config/freefall/config.toml",
         values=(*FREEFALL_SETTINGS, PLANNER),
         app="ai.freefall.app",
+        defaults=LIVE,
         build=("make app", "open app/build/Freefall.app"),
         terminal='uv run freefall run --live --text "Open the calculator"',
         download=True,
@@ -162,6 +180,7 @@ AGENTS = (
         settings=".config/stardive/config.toml",
         values=FREEFALL_SETTINGS,
         app="com.starixs.StarDive",
+        defaults=LIVE,
         build=("make app-adhoc", "make open"),
         then="Paste your key as OPENAI_API_KEY in its settings for models, and start Live voice.",
     ),
@@ -172,6 +191,7 @@ AGENTS = (
         settings=".config/openskydive/config.toml",
         values=FREEFALL_SETTINGS,
         app="ai.openskydive.app",
+        defaults=LIVE,
         then="Quit Open Skydive if it is open, and open it again. Paste your key under Settings > Models > API keys > "
         "OPENAI_API_KEY, and turn on Live.",
     ),
@@ -254,6 +274,116 @@ AGENTS = (
         ),
         then="Quit Echo if it is open, and open it again. Paste your key under API keys > OpenAI in its menu, where "
         "GPT-6 Luna now means <MODEL>. After an update of Echo, run this again.",
+    ),
+    # The next ones ask a model with a request for every step. `into` has the live connection that they get.
+    Agent(
+        "wingsuit",
+        "Wingsuit",
+        "loperdev/wingsuit",
+        (
+            Change(
+                "Sources/LLM.swift",
+                r"(URLSession\.shared|OpenpersistChat\.session)\.data\(for: r\)",
+                "OpenpersistChat.session.data(for: r)",
+            ),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/OpenpersistChat.swift"),),
+        app="ai.fyltre.wingsuit",
+        defaults=(
+            ("provider", "custom"),
+            ("baseURL", "<HTTP>/v1"),
+            ("fastModel", "<MODEL>"),
+            ("strongModel", "<MODEL>"),
+        ),
+        build=("bin/build", "open build/Wingsuit.app"),
+        then="Put your key into ~/.wingsuit.env as WINGSUIT_API_KEY=...",
+    ),
+    Agent(
+        "open-voice-cursor",
+        "Open Voice Cursor",
+        "voice-cursor/open-voice-cursor",
+        (session("Sources/Providers/HTTP.swift", "RedirectBlocker()"),),
+        adds=(("OpenpersistChat.swift", "Sources/Providers/OpenpersistChat.swift"),),
+        app="io.github.withalignai.skysteer",
+        defaults=(("provider", "local"), ("localPort", "<PORT>"), ("localModel", "<MODEL>")),
+        only_here=True,
+        build=("CODESIGN_IDENTITY=- Scripts/try.sh",),
+        then="In its settings, choose Check Model under Local model.",
+    ),
+    Agent(
+        "airglide",
+        "Airglide",
+        "castor639/airglide",
+        (
+            Change(
+                "Sources/Airglide/Client.swift",
+                r"static let network = URLSession\(configuration: (\.ephemeral|OpenpersistChat\.into\(\.ephemeral\)),",
+                "static let network = URLSession(configuration: OpenpersistChat.into(.ephemeral),",
+            ),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/Airglide/OpenpersistChat.swift"),),
+        build=("./build.sh", "open dist/Airglide.app"),
+        then="In its settings, add a model: OpenAI compatible, <HTTP>/v1/chat/completions, <MODEL> and your key.",
+    ),
+    Agent(
+        "benson",
+        "Benson",
+        "kenveroworks/benson",
+        (
+            session("Sources/Jarvis/Brain/LLMTypes.swift", "sharedDelegate", "cfg"),
+            session("Sources/Jarvis/Brain/LLMTypes.swift", "self", "cfg"),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/Jarvis/Brain/OpenpersistChat.swift"),),
+        build=("./scripts/build_app.sh", "open build/Benson.app"),
+        then="In its settings, choose the provider Local or custom, with <HTTP>/v1 as the Base URL, <MODEL> as the "
+        "Model ID, and your key.",
+    ),
+    Agent(
+        "glide",
+        "Glide",
+        "kendrekaran/glide",
+        (session("Sources/GlideCore/HTTPModelSession.swift", "HTTPRedirectGuard.shared"),),
+        adds=(("OpenpersistChat.swift", "Sources/GlideCore/OpenpersistChat.swift"),),
+        build=("scripts/build_app.sh", "open build/Glide.app"),
+        then="In its settings, choose Other OpenAI-compatible API, with <HTTP>/v1 as the base URL, <MODEL> as the "
+        "model, and your key.",
+    ),
+    Agent(
+        "openskydive-nafis",
+        "OpenSkydive",
+        "nafisfaysal/OpenSkydive",
+        (
+            Change(
+                "Sources/OpenSkydive/Planning.swift",
+                rf': "{SITE}/v1/chat/completions"',
+                ': "<HTTP>/v1/chat/completions"',
+            ),
+            session("Sources/OpenSkydive/Planning.swift", "Network()", "config"),
+        ),
+        adds=(("OpenpersistChat.swift", "Sources/OpenSkydive/OpenpersistChat.swift"),),
+        build=("./scripts/build.sh", "open dist/OpenSkydive.app"),
+        then="In its settings, choose TrustedRouter, which now means <MODEL>, and paste your key.",
+    ),
+    Agent(
+        "notchling",
+        "Notchling",
+        "Souravdey777/notchling",
+        (
+            Change(
+                "server/llm.ts",
+                r"(import \{ fetch \} from './openpersist\.mjs';\r?\n)?import fs from 'node:fs';",
+                "import { fetch } from './openpersist.mjs';\nimport fs from 'node:fs';",
+            ),
+            Change("config.json", r'"provider": "[^"]*"', '"provider": "local"'),
+            Change(
+                "config.json",
+                r'"local": \{\s*"url": "[^"]*",\s*"fast": "[^"]*"',
+                '"local": {\n      "url": "<HTTP>/v1/",\n      "fast": "<MODEL>"',
+            ),
+        ),
+        adds=(("chat.mjs", "server/openpersist.mjs"),),
+        build=("npm ci", "npm run package -- --install"),
+        then="Put your key into ~/.bob/.env as LOCAL_API_KEY=...",
     ),
     Agent(
         "deskdive",
@@ -514,7 +644,7 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
                 agent = replace(agent, values=tuple(v for v in agent.values if v != PLANNER))
             continue
         before[file] = file.read_text(encoding="utf-8") if file.exists() else ""
-        texts[file] = (Path(__file__).parent / "into" / ours).read_text(encoding="utf-8")
+        texts[file] = server.fill((Path(__file__).parent / "into" / ours).read_text(encoding="utf-8"))
     if agent.settings:
         file = (folder if agent.settings_here else Path.home()) / agent.settings
         before[file] = file.read_bytes().decode("utf-8-sig") if file.exists() else ""
@@ -584,11 +714,16 @@ def _check(file: Path, before: str, after: str, agent: Agent, server: Server) ->
 
 def connect(agent: Agent, server: Server, folder: Path) -> str:
     """Does it, and says what is left to do."""
-    changed = change(agent, server, folder)
-    if agent.app and sys.platform == "darwin":  # its app does not read this one from the settings file
-        subprocess.run(
-            ["defaults", "write", agent.app, "liveProvider", f"openai-realtime:{server.model}"], check=True
+    if agent.only_here and not server.here:
+        raise Problem(
+            f"{agent.title} only talks to a model on the computer it runs on. Start one there with `openpersist up`."
         )
+    changed = change(agent, server, folder)
+    if sys.platform == "darwin":
+        for name, value in agent.defaults:
+            value = server.fill(value)
+            kind = ["-int"] if value.isdigit() else []
+            subprocess.run(["defaults", "write", agent.app, name, *kind, value], check=True)
     said = [f"{agent.title} now uses {server.model} at {server.ws}." if agent.values or agent.changes else ""]
     for file in changed:
         said.append(f"  changed {file.relative_to(folder) if file.is_relative_to(folder) else file}")
@@ -603,7 +738,7 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
     if agent.then:
         said += ["", server.fill(agent.then)]
         if not server.key and "key" in agent.then:
-            said += ["This server has no keys, so any text will do as the key."]
+            said += ["This server has no keys, so any word will do as the key."]
     return "\n".join(said).strip()
 
 
