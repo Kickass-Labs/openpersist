@@ -45,8 +45,11 @@ The [quick start](start.md) shows both parts.
 | [Open Voice Cursor](#open-voice-cursor) | Mac |
 | [Airglide](#airglide) | Mac |
 | [Notchling](#notchling) | Mac |
+| [open-skydive, by Steelman](#open-skydive-by-steelman) | Mac |
 | [OpenSkydive, by nafisfaysal](#openskydive-by-nafisfaysal) | Mac |
 | [Glide](#glide) | Mac |
+| [NanoSkydive](#nanoskydive) | Mac, Linux |
+| [opensky, by Abhishek764](#opensky-by-abhishek764) | Windows, Mac, Linux |
 | [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
@@ -392,6 +395,22 @@ For a server with keys, put yours into `~/.bob/.env`:
 LOCAL_API_KEY=your key
 ```
 
+## open-skydive, by Steelman
+
+```
+git clone --recurse-submodules https://github.com/Steelman-Labs/open-skydive.git
+cd open-skydive
+openpersist connect openskydive-steelman
+uv sync
+cp .env.example .env
+```
+
+Put the three lines that `connect` printed into `.env`, and start it:
+
+```
+uv run open-skydive
+```
+
 ## OpenSkydive, by nafisfaysal
 
 ```
@@ -415,6 +434,34 @@ open build/Glide.app
 ```
 
 Then, in its settings, choose Other OpenAI-compatible API, and fill in the base URL, model and key that `connect` printed.
+
+## NanoSkydive
+
+```
+git clone https://github.com/TianyuCodings/NanoSkydive
+cd NanoSkydive
+openpersist connect nanoskydive
+uv run nano.py --live "open the calculator and compute 12*7"
+```
+
+Without `--live` it only shows what it would do. For a server with keys, put yours into `.env`:
+
+```
+NANOSKYDIVE_API_KEY=your key
+```
+
+## opensky, by Abhishek764
+
+```
+git clone https://github.com/Abhishek764/opensky
+cd opensky
+openpersist connect opensky-abhishek
+pip install -e .
+opensky init --provider openpersist --base-url http://127.0.0.1:8080/v1 --model gemma-4-12b
+opensky run "open the calculator"
+```
+
+`connect` prints the `init` line with your address and model. For a server with keys, set `OPENSKY_API_KEY` to yours. This is opensky in a terminal; its desktop app needs a build of your own.
 
 ## Hermes Talk
 
@@ -456,4 +503,4 @@ Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and do
 Change only the address, the model and the key. Show me what you will change before you change it.
 ```
 
-Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python, `chat.mjs` for JavaScript and `OpenpersistChat.swift` for a Mac app. They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.
+Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python (with `calls.py` for functions), `chat.mjs` for JavaScript and `OpenpersistChat.swift` for a Mac app. They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.

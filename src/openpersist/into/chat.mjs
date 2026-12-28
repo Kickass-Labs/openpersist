@@ -17,7 +17,9 @@ export async function fetch(url, init) {
   if (init?.method !== 'POST' || !ours(url)) return globalThis.fetch(url, init);
   const asked = JSON.parse(init.body);
   const key = new Headers(init.headers).get('authorization')?.replace(/^Bearer /i, '') ?? '';
-  const parts = answer(asked, key, init.signal);
+  const stopped = new AbortController(); // ends the wait for the next piece, which could be long
+  const signal = init.signal ? AbortSignal.any([init.signal, stopped.signal]) : stopped.signal;
+  const parts = answer(asked, key, signal);
   let first;
   try {
     first = await parts.next(); // so that a refusal has its status
@@ -57,7 +59,10 @@ export async function fetch(url, init) {
       controller.close();
       await parts.return();
     },
-    cancel: () => parts.return(),
+    cancel() {
+      stopped.abort();
+      return parts.return();
+    },
   });
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }
@@ -215,14 +220,12 @@ class Session {
       if (event.type === 'response.output_text.delta') {
         text += event.delta;
         yield { text: event.delta };
-      } else if (event.type === 'response.output_text.done') {
-        this.held.push({ kind: 'assistant', text: event.text, id: event.item_id });
       } else if (event.type === 'response.function_call_arguments.done' && response.tools) {
+        this.held.pop();
         this.send('conversation.item.delete', { item_id: event.item_id });
         yield { text: event.arguments };
       } else if (event.type === 'response.function_call_arguments.done') {
-        const { name, call_id, item_id } = event;
-        this.held.push({ kind: 'call', call: call_id, name, arguments: event.arguments, id: item_id });
+        const { name, call_id } = event;
         calls++;
         yield { call: { id: call_id, type: 'function', function: { name, arguments: event.arguments } } };
       } else if (event.type === 'error') {
@@ -271,6 +274,10 @@ class Session {
     signal?.throwIfAborted();
     const event = this.events.shift();
     if (event.type === 'response.done') this.answering = false;
+    // What the model wrote is in the session too, also when nobody waits for it.
+    const { item_id: id, call_id: call, name, text } = event;
+    if (event.type === 'response.output_text.done') this.held.push({ kind: 'assistant', text, id });
+    if (event.type === 'response.function_call_arguments.done') this.held.push({ kind: 'call', call, name, arguments: event.arguments, id });
     return event;
   }
 

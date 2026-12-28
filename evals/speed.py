@@ -44,7 +44,9 @@ async def main() -> None:
     p.add_argument("model")
     p.add_argument("--rounds", type=int, default=20)
     p.add_argument("--speech", help="a 16-bit mono WAV of a question")
+    p.add_argument("--seed", type=int, default=1, help="another one gives other pictures")
     a = p.parse_args()
+    random.seed(a.seed)
     pressed = []
 
     async def press(colour: str) -> str:

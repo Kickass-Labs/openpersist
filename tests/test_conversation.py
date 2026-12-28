@@ -1693,3 +1693,54 @@ async def test_a_model_is_told_which_rule_its_call_broke_however_long_the_call_w
         await send(socket, "response.create")
         assert len(json.loads(the_call(await until(socket, "response.done"))["arguments"])["steps"]) == 1
     assert 'steps must keep to {"maxItems": 1}' in engine.prompts[1][-1]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("later", [False, True])
+async def test_an_agent_that_is_talked_to_during_a_call_gets_an_answer_without_its_result(store, later):
+    """Opensky drops the call and never says how it went. It then showed "Thinking" for good."""
+    engine = Talker([press("Paris")], [press("London")], ["Done."])
+    async with serving(engine, store=store, app="") as url:
+        async with connect(url) as socket:
+            session = await begin(socket)
+            await type_text(socket, "Press Paris.")
+            await send(socket, "response.create")
+            first = the_call(await until(socket, "response.done"))
+            await type_text(socket, "Wait, the other one.")
+            await send(socket, "response.create")
+            async with asyncio.timeout(5):
+                second = the_call(await until(socket, "response.done"))
+            *_, asked, left, said = engine.prompts[-1]
+            assert asked["tool_calls"][0]["id"] == left["tool_call_id"] == first["call_id"]
+            assert left["content"].startswith("Unknown")
+            assert "the other one" in json.dumps(said)
+            if later:  # it is still taken, for the next answer
+                await answer(socket, first, "Pressed.")
+            await answer(socket, second)
+            for _ in range(2 if later else 1):
+                assert (await until(socket, "conversation.item.done"))[-1]["item"][
+                    "type"
+                ] == "function_call_output"
+        # Also after a break
+        async with connect(f"{url}{'&' if '?' in url else '?'}session={session['id']}") as socket:
+            assert (await receive(socket))["session"]["unconfirmed_calls"] == []
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+            results = [m["content"] for m in engine.prompts[-1] if m["role"] == "tool"]
+            assert results[0] == "Pressed." if later else results[0].startswith("Unknown")
+            assert len(results) == 2
+
+
+async def test_a_picture_alone_doesnt_drop_a_call_that_has_no_result_yet(store):
+    engine = Talker([press("Paris")], ["Done."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Press Paris.")
+        await send(socket, "response.create")
+        call = the_call(await until(socket, "response.done"))
+        await show_in_message(socket, IMAGE + "1")
+        await send(socket, "response.create")
+        await asyncio.sleep(0.2)
+        assert len(engine.prompts) == 1
+        await answer(socket, call)
+        await until(socket, "response.done")
+        assert not any("Unknown" in str(m["content"]) for m in engine.prompts[-1])

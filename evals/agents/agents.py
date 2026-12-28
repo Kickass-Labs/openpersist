@@ -82,6 +82,28 @@ AGENTS = {
         [['click "Export"\n'], ["done Exported.\n"], ['click "Export"\n'], ["done Exported again.\n"]],
     ),
     "echo": Agent("deegolol/echo", "7b57c7d", ("python", "planner.py", "{repo}"), PLANNER),
+    "nanoskydive": Agent(
+        "TianyuCodings/NanoSkydive",
+        "2b945f0",
+        ("python", "nanoskydive.py", "{repo}"),
+        [["click 842 484\n", "click 136 319\nok"]]
+        + [['do "click both circles"\n'], ["click 842 484\nclick 136 319\n", "ok"]],
+    ),
+    "opensky-abhishek": Agent(
+        "Abhishek764/opensky",
+        "75002a0",
+        ("python", "opensky-abhishek.py", "{repo}"),
+        [[call("click", x=530, y=506)], ["Exported."]]
+        + [[call("click", x=530, y=506), call("click", x=540, y=506)], ["Exported twice."]]
+        + [[call("click", x=530, y=506)], ["Exported again."], ["Once ", "upon ", "a time"], ["A story."]],
+    ),
+    "openskydive-steelman": Agent(
+        "Steelman-Labs/open-skydive",
+        "b7ad4c9",
+        ("python", "openskydive-steelman.py", "{repo}"),
+        [['```json\n{"actions"', ": [", "]}\n```"], ['{"actions"', ": []}"]]
+        + [['{"summary": "They exported."}'], ['{"verdict": "approve", "rest": "and close it"}']],
+    ),
     "divemakeup": Agent(
         "web-casa/divemakeup",
         "49a84cd",

@@ -381,15 +381,13 @@ private struct OpenpersistItem {
             func field(_ name: String) -> String { last[name] as? String ?? "" }
             switch field("type") {
             case "response.output_text.delta": give(.text(field("delta")))
-            case "response.output_text.done": held.append(OpenpersistItem(kind: .assistant, text: field("text"), id: field("item_id")))
             case "response.function_call_arguments.done" where formed:
+                held.removeLast()
                 try await send("conversation.item.delete", ["item_id": field("item_id")])
                 give(.text(field("arguments")))
             case "response.function_call_arguments.done":
-                let call = OpenpersistItem(kind: .call, text: field("arguments"), call: field("call_id"), name: field("name"), id: field("item_id"))
-                held.append(call)
                 calls += 1
-                give(.call(id: call.call, name: call.name, arguments: call.text))
+                give(.call(id: field("call_id"), name: field("name"), arguments: field("arguments")))
             case "error":
                 let error = last["error"] as? [String: Any]
                 trouble = error?["message"] as? String ?? ""
@@ -456,7 +454,14 @@ private struct OpenpersistItem {
         }
         try Task.checkCancellation()
         let event = OpenpersistChat.object(events.removeFirst())
-        if event["type"] as? String == "response.done" { answering = false }
+        func field(_ name: String) -> String { event[name] as? String ?? "" }
+        switch field("type") { // what the model wrote is in the session too, also when nobody waits for it
+        case "response.output_text.done": held.append(OpenpersistItem(kind: .assistant, text: field("text"), id: field("item_id")))
+        case "response.function_call_arguments.done":
+            held.append(OpenpersistItem(kind: .call, text: field("arguments"), call: field("call_id"), name: field("name"), id: field("item_id")))
+        case "response.done": answering = false
+        default: break
+        }
         return event
     }
 

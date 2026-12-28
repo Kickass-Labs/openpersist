@@ -14,7 +14,7 @@ It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyD
 
 ## These work
 
-Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, Lingyu and the seven above Hermes Talk on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, Lingyu and the ten above Hermes Talk on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
@@ -42,8 +42,11 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | f81054c |
 | [Airglide](https://github.com/castor639/airglide) (written requests) | bcf369a |
 | [Notchling](https://github.com/Souravdey777/notchling) (written requests) | 94881c9 |
+| [open-skydive](https://github.com/Steelman-Labs/open-skydive) (Steelman, written requests) | b7ad4c9 |
 | [OpenSkydive](https://github.com/nafisfaysal/OpenSkydive) (nafisfaysal, written requests) | cbc92f4 |
 | [Glide](https://github.com/kendrekaran/glide) (written requests) | c319bca |
+| [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) (written requests, on its own practice screen) | 2b945f0 |
+| [opensky](https://github.com/Abhishek764/opensky) (Abhishek764, written requests) | 75002a0 |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk), over its setting for a server of your own | 6772e9b |
 
 And these [frameworks](../../docs/frameworks.md), each with a small agent that has one function:
@@ -65,7 +68,9 @@ TerpPilot is the exception to most of this, because its connection is ours: [`te
 
 OpenUltron, Echo and the typed requests of Freefall also use a connection of ours: [`chat.py`](../../src/openpersist/into/chat.py) and [`freefall.py`](../../src/openpersist/into/freefall.py). Their own code makes the request and reads the answer. OpenUltron was run on Linux, with its tools answered by a script.
 
-Benson, Wingsuit, Open Voice Cursor, Airglide, Glide and OpenSkydive (nafisfaysal) are Mac apps with [`OpenpersistChat.swift`](../../src/openpersist/into/OpenpersistChat.swift), and Notchling has [`chat.mjs`](../../src/openpersist/into/chat.mjs). The files with which they ask their model were run on Linux, as `connect` left them. The whole apps were not built.
+Benson, Wingsuit, Open Voice Cursor, Airglide, Glide and OpenSkydive (nafisfaysal) are Mac apps with [`OpenpersistChat.swift`](../../src/openpersist/into/OpenpersistChat.swift), and Notchling has [`chat.mjs`](../../src/openpersist/into/chat.mjs). The files with which they ask their model were run on Linux, as `connect` left them. The whole apps were not built then. On 2026-12-28 Benson and Wingsuit were built on a Mac, with Gemma 4 E4B behind them: they answered simple typed requests and opened Calculator.
+
+NanoSkydive, opensky (Abhishek764) and open-skydive (Steelman) are in Python and also use `chat.py`. opensky gets [`calls.py`](../../src/openpersist/into/calls.py) for its functions.
 
 TerpPilot was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The median job took as long (2.2 s), and so did the card. Where both gave the same answers, the next one began about 0.04 s later with openpersist, because it has the question read in a request of its own first. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
 

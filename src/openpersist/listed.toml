@@ -32,6 +32,13 @@ weights = "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"
 download = 4
 hears = true
 
+["nemotron-3.5-bolt-e4b"]
+name = "Nemotron 3.5 Bolt E4B"
+maker = "NVIDIA"
+weights = "unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL"
+download = 6
+hears = false
+
 ["gemma-4-26b"]
 name = "Gemma 4 26B"
 maker = "Google"

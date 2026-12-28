@@ -109,6 +109,12 @@ def session(file: str, delegate: str, name: str = "configuration") -> Change:
     )
 
 
+# What ours needs besides the packages of an agent in Python. `after` is one of those.
+def needs(after: str, *packages: str) -> Change:
+    more = "".join(f', "{package}"' for package in packages)
+    return Change("pyproject.toml", rf'"{re.escape(after)}"({re.escape(more)})?,', f'"{after}"{more},')
+
+
 # Opensky's own words for its other connections say so, those for the live one don't, and OpenDive's neither. The model then
 # gives "type" a place, which both leave out, so the text lands nowhere. Holo4 35B always scrolled up to get further down,
 # although Opensky's description of dy says which way is which.
@@ -396,6 +402,86 @@ AGENTS = (
         adds=(("chat.mjs", "server/openpersist.mjs"),),
         build=("npm ci", "npm run package -- --install"),
         then="Put your key into ~/.bob/.env as LOCAL_API_KEY=...",
+    ),
+    Agent(
+        "nanoskydive",
+        "NanoSkydive",
+        "TianyuCodings/NanoSkydive",
+        (
+            Change(
+                "nano.py",
+                r"(        if self\.url\.geturl\(\) == '[^']*':\r?\n((            .*)?\r?\n){4})?        vendor = \{",
+                """        if self.url.geturl() == '<HTTP>/v1':
+            from openpersist_nano import answer
+
+            yield from answer(self, system, text, image, deadline)
+            return
+        vendor = {""",
+            ),
+            Change(
+                "nano.py",
+                r"(?<=os\.environ\.get\('NANOSKYDIVE_BASE_URL'\) or )'[^']+'",
+                "'<HTTP>/v1'",
+            ),
+            Change("nano.py", r"'--instruct', default='[^']+'", "'--instruct', default='<MODEL>'"),
+            Change("nano.py", r"'--decide', default='[^']+'", "'--decide', default='<MODEL>'"),
+            needs("pillow>=11", "certifi", "websockets>=15"),
+        ),
+        adds=(("chat.py", "openpersist_chat.py"), ("nanoskydive.py", "openpersist_nano.py")),
+        build=('uv run nano.py --live "open the calculator and compute 12*7"',),
+        then="Put your key into .env as NANOSKYDIVE_API_KEY=... first.",
+    ),
+    Agent(
+        "opensky-abhishek",
+        "opensky",
+        "Abhishek764/opensky",
+        (
+            Change(
+                "src/opensky/llm.py",
+                r"(    if cfg\.provider == \"openpersist\":\r?\n((        .*)?\r?\n)+)?    from opensky\.api_client import connect\r?\n",
+                """    if cfg.provider == "openpersist":
+        from opensky.openpersist import Client
+
+        return Client(*cfg.resolve())
+    from opensky.api_client import connect
+""",
+            ),
+            needs("openai>=1.40", "websockets>=15"),
+        ),
+        adds=(("chat.py", "src/opensky/openpersist_chat.py"), ("calls.py", "src/opensky/openpersist.py")),
+        build=(
+            "pip install -e .",
+            "opensky init --provider openpersist --base-url <HTTP>/v1 --model <MODEL>",
+            'opensky run "open the calculator"',
+        ),
+        then="Set OPENSKY_API_KEY to your key first.",
+    ),
+    Agent(
+        "openskydive-steelman",
+        "open-skydive",
+        "Steelman-Labs/open-skydive",
+        (
+            Change(
+                "src/open_skydive/agent/model.py",
+                r"on_text: TextHandler \| None\) -> Any:\r?\n(        from \.openpersist import (.*\n)+?\n)?(?=        headers = )",
+                """on_text: TextHandler | None) -> Any:
+        from .openpersist import Failed, respond
+
+        try:
+            return await respond(self._url.removesuffix("/responses"), self._key, body, on_text)
+        except Failed as error:
+            raise _Transient(self._redact(str(error))) from None
+
+""",
+            ),
+            needs("httpx>=0.27,<1", "websockets>=15"),
+        ),
+        adds=(
+            ("chat.py", "src/open_skydive/agent/openpersist_chat.py"),
+            ("steelman.py", "src/open_skydive/agent/openpersist.py"),
+        ),
+        then="Put these into its .env, and start it again:\n  OPENAI_BASE_URL=<HTTP>/v1\n  OPENAI_MODEL=<MODEL>\n"
+        "  OPENAI_API_KEY=your key",
     ),
     Agent(
         "deskdive",
@@ -760,7 +846,7 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
     if agent.start:
         commands.append(starting(agent, server.key))
     if commands:
-        said += ["", "Now run:", "", *(f"  {command}" for command in commands)]
+        said += ["", "Now run:", "", *(f"  {server.fill(command)}" for command in commands)]
     if agent.then:
         said += ["", server.fill(agent.then)]
         if not server.key and "key" in agent.then:

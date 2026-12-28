@@ -69,8 +69,11 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) | Mac | `openpersist connect open-voice-cursor` | [Steps](docs/agents.md#open-voice-cursor) |
 | [Airglide](https://github.com/castor639/airglide) | Mac | `openpersist connect airglide` | [Steps](docs/agents.md#airglide) |
 | [Notchling](https://github.com/Souravdey777/notchling) | Mac | `openpersist connect notchling` | [Steps](docs/agents.md#notchling) |
+| [open-skydive, by Steelman](https://github.com/Steelman-Labs/open-skydive) | Mac | `openpersist connect openskydive-steelman` | [Steps](docs/agents.md#open-skydive-by-steelman) |
 | [OpenSkydive, by nafisfaysal](https://github.com/nafisfaysal/OpenSkydive) | Mac | `openpersist connect openskydive-nafis` | [Steps](docs/agents.md#openskydive-by-nafisfaysal) |
 | [Glide](https://github.com/kendrekaran/glide) | Mac | `openpersist connect glide` | [Steps](docs/agents.md#glide) |
+| [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) | Mac, Linux | `openpersist connect nanoskydive` | [Steps](docs/agents.md#nanoskydive) |
+| [opensky, by Abhishek764](https://github.com/Abhishek764/opensky) | Windows, Mac, Linux | `openpersist connect opensky-abhishek` | [Steps](docs/agents.md#opensky-by-abhishek764) |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk) | Windows, Mac, Linux | Its own settings | [Steps](docs/agents.md#hermes-talk) |
 
 **Built on a framework?** [Pipecat, LiveKit, Strands, LangChain and OpenAI's Agents SDK](docs/frameworks.md) work with a changed address.

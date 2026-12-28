@@ -195,7 +195,7 @@ def test_the_guide_has_every_agent_as_it_is_connected():
         [part] = [p for p in parts if f"github.com/{agent.repository}" in p and "openpersist connect" in p]
         assert f"openpersist connect {agent.name}\n" in part
         for command in agent.build:
-            assert command in part, (agent.repository, command)
+            assert HERE.fill(command) in part, (agent.repository, command)
 
 
 def test_freefall_on_a_mac_gets_its_own_setting(home, monkeypatch):
@@ -409,6 +409,43 @@ def test_an_agent_that_only_asks_gets_a_live_connection(tmp_path, name):
     added = (tmp_path / ours).read_text()
     assert "ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b" in added
     assert "<WS>" not in added
+
+
+PYTHON = {
+    "nanoskydive": {
+        "nano.py": "url = os.environ.get('NANOSKYDIVE_BASE_URL') or 'https://a.example/v1'\n"
+        "class Model:\n    def stream(self):\n        vendor = {}\n"
+        "ap.add_argument('--instruct', default='a')\nap.add_argument('--decide', default='a')\n",
+        "pyproject.toml": 'dependencies = [\n  "pillow>=11",\n]\n',
+    },
+    "opensky-abhishek": {
+        "src/opensky/llm.py": "def make_client(cfg):\n    from opensky.api_client import connect\n",
+        "pyproject.toml": 'dependencies = [\n  "openai>=1.40",\n]\n',
+    },
+    "openskydive-steelman": {
+        "src/open_skydive/agent/model.py": "    async def _attempt(self, body, on_text: TextHandler | None) -> Any:\n"
+        '        headers = {"Authorization": self._key}\n',
+        "pyproject.toml": 'dependencies = [\n    "httpx>=0.27,<1",\n]\n',
+    },
+}
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])  # Git on Windows writes the second
+@pytest.mark.parametrize("name", PYTHON)
+def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, name, newline):
+    for file, text in PYTHON[name].items():
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text(text, newline=newline)
+    agent = find(name, tmp_path)
+    said = connect(agent, HERE, tmp_path)
+    once = {file: file.read_text() for file in tmp_path.rglob("*.*") if file.is_file()}
+    assert len(once) == len(PYTHON[name]) + len(agent.adds)
+    connect(agent, HERE, tmp_path)
+    for file, text in once.items():
+        assert text == file.read_text()
+        assert "<HTTP>" not in text and "<MODEL>" not in text
+    assert any('"websockets>=15"' in text for text in once.values())
+    assert "<" not in said
 
 
 def test_an_agent_without_an_address_needs_a_server_here(tmp_path):
