@@ -312,6 +312,27 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
     assert events[-1]["response"]["status"] == "completed"
 
 
+async def test_what_was_asked_while_the_server_was_away_is_answered_once(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.05)
+    engine = Talker(*[[Unavailable("away")]] * 4, ["One, two."], ["Three."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for text in ("one?", "two?"):
+            await type_text(socket, text)
+            await send(socket, "response.create")
+            if text == "one?":
+                await until(socket, "response.created")
+        first = (await until(socket, "response.done"))[-1]["response"]
+        second = (await until(socket, "response.done"))[-1]["response"]
+        await type_text(socket, "three?")
+        await send(socket, "response.create")
+        third = (await until(socket, "response.done"))[-1]["response"]
+    assert [r["status"] for r in (first, second, third)] == ["completed"] * 3
+    assert [len(r["output"]) for r in (first, second, third)] == [1, 0, 1]
+    assert "two?" in json.dumps(engine.prompts[4])
+    assert "Go on" not in json.dumps(engine.prompts)
+
+
 async def test_a_model_that_wakes_up_in_time_is_no_error(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
     engine = Talker(*[[Unavailable("starting")]] * 4, ["Hello."])

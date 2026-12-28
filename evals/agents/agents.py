@@ -268,7 +268,7 @@ AGENTS = {
         ],
     ),
     "glide": mac(
-        "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word "] * 2000, ["Welcome."]]
+        "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word ", 60], ["Welcome."]]
     ),
     "openskydive-nafis": mac(
         "nafisfaysal/OpenSkydive", "cbc92f4", [[step("click", target=1)], [step("done", text="Exported.")]]

@@ -24,7 +24,7 @@ SAID = "Press the export button"
 
 
 class Scripted(ModelServer):
-    """Gives its answers in order. An answer is a list of texts and calls."""
+    """Gives its answers in order. An answer is a list of texts, calls and seconds of silence."""
 
     model, hears = "test", True
 
@@ -43,6 +43,8 @@ class Scripted(ModelServer):
         for part in answer:
             if isinstance(part, str):
                 yield part
+            elif isinstance(part, int):
+                await asyncio.sleep(part)
             else:
                 arguments = json.dumps(part["arguments"])
                 if "$FRAME" in arguments:

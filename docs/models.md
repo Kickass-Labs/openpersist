@@ -96,13 +96,32 @@ Each of these fits on one GPU, and ran in vLLM with openpersist. [How fast and h
 | MiniCPM-V 4.7 35B A3B | 48 GB | Speech and simple screens. It often misses buttons |
 | Ling 3.2 Air | 96 GB | Speech. Not for clicks: it presses too high |
 
+These are larger. We ran each on two B300, 576 GB together:
+
+| Model | Download | Take it for |
+| --- | --- | --- |
+| GLM-5.3-Flash | 328 GB | Using a computer, [in pixels](#where-a-model-clicks) |
+| Hy4.1 flash, 4-bit | 215 GB | Speech and screens |
+| DeepSeek V4.1 Flash | 510 GB | Speech and screens, [in pixels](#where-a-model-clicks) |
+
 If your app has a function for scrolling, say in its description which way a positive number goes. Holo4 took a negative one for down each time.
 
 If you try Holo-3.1, end each request with "Use your function." Without it, the 4B called one in 1 of 10 requests, and with it in 10 of 10.
 
-With Holo4, MiniCPM-V and Ling, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
+With Holo4, MiniCPM-V, Ling and these three, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
 
-[How to start them](server.md#start-the-model-server). Kimi K3.1 Pro, DeepSeek V4.1 Flash, Hy4.1 and GLM-5.3-Flash need several GPUs. We have not run them.
+[How to start them](server.md#start-the-model-server). We have not run Kimi K3.1 Pro.
+
+### Where a model clicks
+
+Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Two give pixels of the picture you sent, even when they are asked for 0 to 1000:
+
+| Model | |
+| --- | --- |
+| GLM-5.3-Flash | Pixels, each time. Read that way, it hit 36 of 36 moving buttons |
+| DeepSeek V4.1 Flash | 0 to 1000 for the first press in a session, and pixels from then on: 33 of 33 |
+
+So with these two, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press.
 
 ## A model server that already runs
 
