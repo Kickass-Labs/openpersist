@@ -17,7 +17,9 @@ export async function fetch(url, init) {
   if (init?.method !== 'POST' || !ours(url)) return globalThis.fetch(url, init);
   const asked = JSON.parse(init.body);
   const key = new Headers(init.headers).get('authorization')?.replace(/^Bearer /i, '') ?? '';
-  const parts = answer(asked, key, init.signal);
+  const stopped = new AbortController(); // ends the wait for the next piece, which could be long
+  const signal = init.signal ? AbortSignal.any([init.signal, stopped.signal]) : stopped.signal;
+  const parts = answer(asked, key, signal);
   let first;
   try {
     first = await parts.next(); // so that a refusal has its status
@@ -57,7 +59,10 @@ export async function fetch(url, init) {
       controller.close();
       await parts.return();
     },
-    cancel: () => parts.return(),
+    cancel() {
+      stopped.abort();
+      return parts.return();
+    },
   });
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }

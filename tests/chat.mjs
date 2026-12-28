@@ -13,6 +13,7 @@ for (const messages of JSON.parse(readFileSync(0, 'utf8'))) {
     let text = '';
     while (!text) text = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)).choices[0].delta.content;
     said.push(text);
+    await new Promise((later) => setTimeout(later, 50)); // by then the next piece is waited for
     await reader.cancel();
     continue;
   }
