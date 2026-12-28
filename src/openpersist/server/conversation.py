@@ -1686,14 +1686,16 @@ class Conversation:
         for some in (pages[i : i + PAGES] for i in range(0, len(pages), PAGES)):
             words = _words(TAKE_NOTE.format(asked="\n".join(asked[-3:])[-KEEP_LETTERS:]))
             try:
-                note = await self.engine.complete(
-                    [{"role": "user", "content": [*some, words]}],
-                    NOTE_TOKENS,
-                    customer=self.customer,
-                    session=self.id,
-                )
-            except EngineError as e:  # the answer matters more
-                log.warning("session %s: nothing noted from earlier screens: %s", self.id, e)
+                async with asyncio.timeout(self.engine.silence):  # someone waits for the answer behind it
+                    note = await self.engine.complete(
+                        [{"role": "user", "content": [*some, words]}],
+                        NOTE_TOKENS,
+                        customer=self.customer,
+                        session=self.id,
+                    )
+            except (EngineError, TimeoutError) as e:  # the answer matters more
+                why = str(e) or "the model server went silent"
+                log.warning("session %s: nothing noted from earlier screens: %s", self.id, why)
                 return
             self.used += note.used
             if (text := note.strip()) and text.lower().strip(".") != "nothing":
