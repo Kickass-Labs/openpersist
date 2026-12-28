@@ -2,6 +2,13 @@
 
 A ready-made app on top of openpersist: you give the model a page and a goal, and it controls one browser window until it is done. It has its own kind of session (`&app=browser`), which holds the model to a few actions, stops it from pressing one spot again and again, and turns old screens into notes.
 
+Install it with what it needs for a browser, also if you have openpersist already:
+
+```
+uv tool install "openpersist[browser]" --with-executables-from playwright
+playwright install chromium
+```
+
 Start a server with the model that it was made for:
 
 ```
@@ -13,9 +20,7 @@ Then, in a second window:
 ```
 git clone https://github.com/Kickass-Labs/openpersist
 cd openpersist
-pip install -e '.[browser]'
-playwright install chromium
-python -m http.server 8000 --bind 127.0.0.1 --directory examples      # leave it running, and go on in a third window
+uv run --no-project python -m http.server 8000 --bind 127.0.0.1 --directory examples      # leave it running, and go on in a third window
 openpersist http://127.0.0.1:8000/demo.html "Export the report, then download it once it is ready."
 ```
 

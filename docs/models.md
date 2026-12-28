@@ -59,7 +59,7 @@ Then start one:
 openpersist up --model gemma4:e4b
 ```
 
-Without `--model`, `openpersist up` takes the one from the table that suits your computer, if you downloaded it before. If not, it takes the best one that Ollama, LM Studio or llama.cpp has here. If there is none, it downloads its own, once, 4 to 8 GB, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp). A model in vLLM is only taken if you name it.
+Without `--model`, `openpersist up` takes the one from the table that suits your computer, if you downloaded it before. If not, it takes the best one that Ollama, LM Studio or llama.cpp has here. If there is none, it downloads its own, once, 4.5 to 9 GB with the one that writes down speech, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp). A model in vLLM is only taken if you name it.
 
 Before a model from another program is used, `up` tries it: the model gets two pictures and has to call a function with what it sees. If that goes wrong, you are told what happened, instead of finding out in your app.
 
@@ -95,6 +95,9 @@ Each of these fits on one GPU, and ran in vLLM with openpersist. [How fast and h
 | Inkling 2 Mini | 48 GB | Thinks a moment before it acts |
 | MiniCPM-V 4.7 35B A3B | 48 GB | Speech and simple screens. It often misses buttons |
 | Ling 3.2 Air | 96 GB | Speech. Not for clicks: it presses too high |
+| Muse Glimmer 1.5 | 96 GB | Speech and simple screens. It always thinks first, so a call begins after 2.8 s |
+| Agent-Venus 35B | 96 GB | Speech and simple screens. It [mixes two scales](#where-a-model-clicks) when it clicks |
+| Qwen3.8 Flash Next, 4-bit | 288 GB, one B300 | Speech and using a computer. The quickest of these. Its licence asks for a separate one if your business is hosting models, or an assistant for coding or office work |
 
 These are larger. We ran each on two B300, 576 GB together:
 
@@ -102,6 +105,7 @@ These are larger. We ran each on two B300, 576 GB together:
 | --- | --- | --- |
 | GLM-5.3-Flash | 328 GB | Using a computer, [in pixels](#where-a-model-clicks) |
 | Hy4.1 flash, 4-bit | 215 GB | Speech and screens |
+| Ling 3.3 flash, 4-bit | 342 GB | Speech and using a computer, [in pixels](#where-a-model-clicks) |
 | DeepSeek V4.1 Flash | 510 GB | Speech and screens, [in pixels](#where-a-model-clicks) |
 
 Kimi K3.1 Pro is a 1,561 GB download and ran on eight B300, 2,304 GB together. It took 26 minutes to load. We tried it with a few buttons and requests only, not with moving buttons.
@@ -110,20 +114,21 @@ If your app has a function for scrolling, say in its description which way a pos
 
 If you try Holo-3.1, end each request with "Use your function." Without it, the 4B called one in 1 of 10 requests, and with it in 10 of 10.
 
-With Holo4, MiniCPM-V, Ling and these three, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
+With Holo4, MiniCPM-V, Ling, Agent-Venus, Qwen3.8 Flash Next, GLM-5.3-Flash, Hy4.1 flash and DeepSeek V4.1 Flash, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
 
 [How to start them](server.md#start-the-model-server).
 
 ### Where a model clicks
 
-Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Two give pixels of the picture you sent, even when they are asked for 0 to 1000:
+Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Four give pixels of the picture you sent, some or all of the time, even when they are asked for 0 to 1000:
 
 | Model | |
 | --- | --- |
-| GLM-5.3-Flash | Pixels, each time. Read that way, it hit 36 of 36 moving buttons |
+| GLM-5.3-Flash, Ling 3.3 flash | Pixels, each time. Read that way, each hit 36 of 36 moving buttons |
 | DeepSeek V4.1 Flash | 0 to 1000 for the first press in a session, and pixels from then on: 33 of 33 |
+| Agent-Venus 35B | Now one, now the other: of 36 presses, 25 fit pixels and 9 fit 0 to 1000 |
 
-So with these two, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press.
+So with these, except Agent-Venus, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press. For Agent-Venus we know no way yet.
 
 ## A model server that already runs
 
@@ -163,7 +168,7 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 
 | Model | |
 | --- | --- |
-| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, Kimi K3.1 Pro, GLM-4.6V, Ling, Holo4, MiniCPM-V 4.7 | Don't think when asked not to |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, Kimi K3.1 Pro, GLM-4.6V, Ling, Holo4, Agent-Venus 35B, MiniCPM-V 4.7 | Don't think when asked not to |
 | MiniMax M3, Hy4 | The same, with a word of their own |
 | Mistral's | Only think when asked to |
 | Muse Glimmer, GLM-5.3-Flash, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
@@ -192,7 +197,7 @@ Every model gets speech as text. A small speech model writes it down while someo
 
 On a server of your own, [give it one in its settings](server.md#write-speech-down). [How well each one writes](evals.md#how-well-speech-is-written-down) is measured.
 
-Check the licences before you sell something with them. Both Nemotrons allow it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
+Check the licences before you sell something with them. Nemotron 3.5 ASR allows it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
 
 ## What makes a model work well
 

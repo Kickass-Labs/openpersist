@@ -180,6 +180,7 @@ async def test_what_is_not_supported_is_named_and_the_rest_applies(store):
         asked = {"instructions": "Help.", "tracing": "auto", "prompt": None}
         turns = {"type": "semantic_vad", "eagerness": "low", "create_response": False}
         asked["audio"] = {"input": {"turn_detection": turns, "noise_reduction": {"type": "near_field"}}}
+        asked["audio"]["input"]["transcription"] = {"languages": ["de"], "keywords": ["Kiel"]}
         await send(socket, "session.update", session=asked)
         session = (await receive(socket))["session"]
         assert session["instructions"] == "Help."
@@ -187,6 +188,7 @@ async def test_what_is_not_supported_is_named_and_the_rest_applies(store):
         assert (turns["type"], turns["create_response"]) == ("server_vad", False)
         turned = "audio.input.turn_detection"
         expected = {"tracing", "audio.input.noise_reduction", f"{turned}.type", f"{turned}.eagerness"}
+        expected |= {f"audio.input.transcription.{name}" for name in ("languages", "keywords")}
         assert set(session["not_supported"]) == expected
         await send(socket, "session.update", session={"instrutions": "Help.", "voice": "marin"})
         assert (await receive(socket))["type"] == "session.updated"
@@ -247,7 +249,7 @@ async def test_a_picture_may_come_without_its_kind(store):
 
 async def test_the_name_of_an_openai_model_means_the_first_one_here(store):
     async with serving(Talker(["Hi."]), store=store, app="") as url:
-        for name in ("gpt-realtime", "gpt-realtime-2.1", "gpt-4o-realtime-preview"):
+        for name in ("gpt-realtime", "gpt-realtime-2.1", "gpt-4o-realtime-preview", "gpt-audio-1.5"):
             async with connect(url.replace("model=test", f"model={name}")) as socket:
                 assert (await receive(socket))["session"]["model"] == "test"
         with pytest.raises(InvalidStatus):

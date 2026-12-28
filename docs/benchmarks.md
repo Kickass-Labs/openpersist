@@ -29,7 +29,7 @@ It costs work: with a new picture every second, the RTX 4080 was busy for 19% of
 
 ## Models
 
-The model gets a new screen with a button on it and has to call a function with the button's colour, 20 times. Then it gets 12 spoken requests in a computer's voice. Both are easy on purpose: they show whether a model works with openpersist, and how fast, not how clever it is. `evals/speed.py` and `evals/spoken.py`
+The model gets a new screen with a button on it and has to call a function with the button's colour, 20 times. Then it gets 12 spoken requests in a computer's voice. Both are easy on purpose: they show whether a model works with openpersist, and how fast, not how clever it is. These are other runs than the ones above, so a time can differ a little. `evals/speed.py` and `evals/spoken.py`
 
 | Model | Computer | Right calls | A call begins | Spoken requests right |
 | --- | --- | --- | --- | --- |
@@ -51,12 +51,15 @@ The model gets a new screen with a button on it and has to call a function with 
 | Qwen3.8 27B | L40S | 20 of 20 | 1.24 s | 12 of 12 |
 | MiniCPM-V 4.7 35B A3B | L40S | 20 of 20 | 0.40 s | 12 of 12 |
 | Holo4 35B A3B | L40S | 20 of 20 | 0.41 s | 12 of 12 |
+| Agent-Venus 35B | RTX PRO 6000 | 20 of 20 | 0.34 s | 12 of 12 |
 | Ling 3.2 Air | RTX PRO 6000 | 20 of 20 | 0.42 s | 12 of 12 |
 | Nemotron 3.5 Super | RTX PRO 6000 | 20 of 20 | 0.48 s | 12 of 12 |
 | Muse Glimmer 1.5 | RTX PRO 6000 | 20 of 20 | 2.83 s | 12 of 12 |
+| Qwen3.8 Flash Next, 4-bit | one B300 | 20 of 20 | 0.17 s | 12 of 12 |
 | Hy4.1 flash, 4-bit | two B300 | 20 of 20 | 0.22 s | 12 of 12 |
 | GLM-5.3-Flash | two B300 | 20 of 20 | 0.23 s | 12 of 12 |
 | DeepSeek V4.1 Flash | two B300 | 20 of 20 | 0.26 s | 12 of 12 |
+| Ling 3.3 flash, 4-bit | two B300 | 20 of 20 | 0.58 s | 12 of 12 |
 | Kimi K3.1 Pro | eight B300, in Asia | 20 of 20 | 0.60 s | 3 of 3, then the machine was gone |
 
 llama.cpp on the RTX 4080 and the MacBook, vLLM on the others. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times. Holo-3.1 was right once or twice, at 4B and 9B: after its first call it answered in words. Granite Vision 5.0 4B wrote its instructions back instead of a call.
@@ -67,12 +70,14 @@ The first call of a session, with 100 other pictures on the RTX 4080: Gemma 4 E4
 
 ### Moving buttons
 
-A button that is somewhere else after each press, on a screen of 960 by 600. `evals/steps.py --help`
+A button that is somewhere else after each press, on a screen of 960 by 600. `evals/steps.py URL --tasks pages --most 6 --rounds 3`
 
 | Model | Computer | Hit |
 | --- | --- | --- |
 | Holo4 35B A3B | L40S | 36 of 36 |
+| Qwen3.8 Flash Next, 4-bit | one B300 | 36 of 36 |
 | GLM-5.3-Flash | two B300 | 36 of 36 in pixels, 0 on our scale |
+| Ling 3.3 flash, 4-bit | two B300 | 36 of 36 in pixels, 0 on our scale |
 | DeepSeek V4.1 Flash | two B300 | 36 of 36 with [pixels from the second press on](models.md#where-a-model-clicks), 3 on our scale |
 | UI-Venus 2 9B | RTX 4080 | 36 of 36, but it [often presses again](models.md#models-that-dont-work) |
 | Holo-3.1 4B | RTX 4080 | 36 of 36 |
@@ -84,6 +89,7 @@ A button that is somewhere else after each press, on a screen of 960 by 600. `ev
 | Nemotron 3.5 Bolt E4B | RTX 4080 | 14 of 36 |
 | Gemma 4 12B | RTX 4080 | 13 of 36 |
 | MiniCPM-V 4.7 35B A3B | L40S | 9 of 36 |
+| Agent-Venus 35B | RTX PRO 6000 | 9 of 36 |
 | Ministral 3 14B | RTX 4080 | 6 of 36 |
 | MiniCPM-V 4.7 1B | RTX 4080 | 4 of 36 |
 | Ministral 3 3B | RTX 4080 | 2 of 36 |

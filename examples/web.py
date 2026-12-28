@@ -35,8 +35,7 @@ def access(server: str, key: str, model: str) -> dict:
             return json.load(answer)
 
     models = {m["id"]: m["input_modalities"] for m in call("/v1/models")["data"]}
-    if not model and len(models) == 1:
-        [model] = models
+    model = model or next(iter(models))
     if model not in models:
         raise ValueError(f"name one of the server's models: {', '.join(models)}")
     short = call("/v1/realtime/client_secrets", "POST")["value"] if key else None

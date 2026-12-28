@@ -44,4 +44,4 @@ npm install ws@8.23.2
 
 ## What this can't say
 
-The practice app is simple, and a stand-in takes the place of Freefall's window, so nothing here is about real apps, macOS or a microphone. Requests are typed.
+The practice app is simple, so its results say nothing about real apps. Stand-ins take the place of the agents' windows, and requests are typed, so nothing here is about macOS or a microphone.

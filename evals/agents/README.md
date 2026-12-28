@@ -14,7 +14,7 @@ It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyD
 
 ## These work
 
-Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to opensky (Abhishek764) on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to Charlie on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
@@ -61,7 +61,7 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Bungee](https://github.com/sherwinvishesh/bungee) (written requests) | cbd90c0 |
 | [DSDiveX](https://github.com/FangKuaiAAA/DSDiveX) (written requests) | 2711540 |
 | [Pombagira](https://github.com/lorenzo-leuck/pombagira-computer-use) (written requests) | 7ee0801 |
-| [Line](https://github.com/PHANTOMTONYT/line) (written requests) | 5d7476b |
+| [Line](https://github.com/iamsaipreetham/line) (written requests) | 5d7476b |
 | [Parachute](https://github.com/andrewmlu/parachute) (written requests) | 6faab15 |
 | [OpenDive](https://github.com/sahilmahendrakar/opendive) (sahilmahendrakar, written requests) | e9e71e0 |
 | [QwenDive](https://github.com/SSS-Sunshine/QwenDive) (written requests) | 60c7cba |
@@ -87,7 +87,7 @@ And these [frameworks](../../docs/frameworks.md), each with a small agent that h
 
 [Our adapter for Freefall](../freefall/README.md) is another way in, which also picks up a session after a break.
 
-What was run is the part of each agent that talks to the model. Its window, its setup screens, its microphone and its hands on a real screen were not: what the guide says about those comes from reading its code. We answer in text, so an agent's voice stays silent. After a break these agents start a new session, as they do with OpenAI.
+What was run is the part of each agent that talks to the model. Its window, its setup screens, its microphone and its hands on a real screen were not: what the guide says about those comes from reading its code. We answer in text, so a voice that comes from the live model stays silent. After a break these agents start a new session, as they do with OpenAI.
 
 TerpPilot is the exception to most of this, because its connection is ours: [`terppilot.py`](../../src/openpersist/into/terppilot.py), which `connect` puts into it. It goes on in the same session after a break, and speaks with its own voice. It was run on Linux, where TerpPilot's parts for Windows are empty.
 

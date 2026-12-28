@@ -79,7 +79,7 @@ The [quick start](start.md) shows both parts.
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
-Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent. TerpPilot, OpenUltron and Echo do speak, with voices of their own.
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent whose voice comes from the live model stays silent. One with a voice of its own, such as TerpPilot, OpenUltron or Echo, still speaks.
 
 ## Freefall
 
@@ -266,6 +266,8 @@ Then run the line that `connect` printed. It starts Opendive with your key.
 
 ## Opendive, by BOT-HARI-01
 
+It needs `ffmpeg`, and GStreamer with `pipewiresrc`.
+
 ```
 git clone https://github.com/BOT-HARI-01/opendive
 cd opendive
@@ -300,7 +302,7 @@ openpersist connect openskydive
 scripts/start.sh
 ```
 
-On Windows, the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
+On Linux, first run `sudo apt install $(cat scripts/linux-packages.txt)`. On Windows, it also needs the Visual Studio C++ Build Tools and .NET Framework 4.8, and the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
 
 ## Open Skydive, by Valen-Team
 
@@ -602,6 +604,7 @@ git clone https://github.com/carbongotfound/altitude
 cd altitude
 openpersist connect altitude
 scripts/build-app.sh
+open ~/Applications/Altitude.app
 ```
 
 Then, in its settings, choose OpenAI as the provider, and fill in the base URL, model and key that `connect` printed.
@@ -660,10 +663,11 @@ git clone https://github.com/FangKuaiAAA/DSDiveX
 cd DSDiveX
 openpersist connect dsdivex
 npm install
+swiftc -O native/helper.swift -o native/helper
 npm start
 ```
 
-Then, under Model & Endpoint, fill in the address, model and key that `connect` printed.
+Its window is in Chinese. Under 模型与端点 (Model & Endpoint), fill in the address, model and key that `connect` printed. You can type to it. To talk to it, follow [its other steps](https://github.com/FangKuaiAAA/DSDiveX/blob/main/README.en.md#161-install-dependencies) too.
 
 ## Pombagira
 
@@ -684,13 +688,13 @@ Then open Pombagira:
 ## Line
 
 ```
-git clone https://github.com/PHANTOMTONYT/line
+git clone https://github.com/iamsaipreetham/line
 cd line
 openpersist connect line
 install.bat
 ```
 
-Then, in Line, under You > API keys, choose Add your own type, and fill in the address, model and key that `connect` printed. The one by iamsaipreetham connects the same way.
+Then, in Line, under You > API keys, choose Add your own type, and fill in the address, model and key that `connect` printed.
 
 ## Parachute
 
@@ -859,7 +863,7 @@ For a server somewhere else, use its `wss://` address, and put your key in `TALK
 ## Change or undo it
 
 - **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
-- **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
+- **Undo:** Delete the files that `connect` listed as added, and use `git checkout` with those of the agent's code that it listed as changed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name. For Echo, run its installer again.
 
 It changes the address, the model and what checks the key. In Freefall, Echo, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. With a server on your computer, Freefall and StarDive also go without their `check` tool, which can't look at the screen offline. The live model sees the screen itself. It never writes your key down.
 
@@ -883,4 +887,4 @@ Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and do
 Change only the address, the model and the key. Show me what you will change before you change it.
 ```
 
-Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python (with `calls.py` for functions), `chat.mjs` for JavaScript and `OpenpersistChat.swift` for a Mac app. They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.
+Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python (with `calls.py` for functions), `chat.mjs` for JavaScript, `OpenpersistChat.swift` for a Mac app and `chat.rs` for Rust (with `reqwest.rs` or `ureq.rs`). They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.

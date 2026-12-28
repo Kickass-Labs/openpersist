@@ -1,5 +1,5 @@
 From 20c149035caf642daaf99fdb2ceaaee4279b4d75 Mon Sep 17 00:00:00 2001
-From: openpersist <noreply@anthropic.com>
+From: openpersist <openpersist@example.invalid>
 Date: Wed, 23 Dec 2026 16:43:12 +0000
 Subject: [PATCH] Add openpersist as a live backend
 

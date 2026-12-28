@@ -31,7 +31,7 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-The tests use a scripted model, so they need no graphics card. The same tests run on Linux, Windows and a Mac when you open a pull request. [AGENTS.md](AGENTS.md#where-things-are) says where things are in the code.
+The tests use a scripted model, so they need no graphics card. When you open a pull request, all of them run on Linux, and those that need no browser also on Windows and a Mac. [AGENTS.md](AGENTS.md#where-things-are) says where things are in the code.
 
 - Add a test that fails without your change.
 - If the change alters what someone sees or types, change the page in `docs` with it.

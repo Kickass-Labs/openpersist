@@ -9,7 +9,7 @@ Live sessions between an app and an open model: video, sound and text go in, tex
 ```bash
 pip install -e '.[dev]' && playwright install chromium
 pytest                                   # a scripted model, so no graphics card is needed
-pytest tests/test_client.py -k early     # some of them
+pytest tests/test_client.py -k proxy     # some of them
 ruff check . && ruff format --check .
 ```
 

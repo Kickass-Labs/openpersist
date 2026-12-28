@@ -504,6 +504,7 @@ def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, n
         assert "<HTTP>" not in text and "<MODEL>" not in text
     assert any('"websockets>=15"' in text for text in once.values())
     assert "<" not in said
+    assert all(f"added {Path(place)}" in said for _, place in agent.adds)
 
 
 # These ask with a client that we give a live connection, which takes several files.

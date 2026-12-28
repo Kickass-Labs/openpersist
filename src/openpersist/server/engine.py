@@ -429,7 +429,7 @@ class ModelServer:
         lists: dict[int, Lists] = {}
         given = {tool["name"]: tool["parameters"] for tool in tools}
         full = False  # whether a call was ended because its list was full
-        thoughts, bare = Thoughts(), BareCall([*given])
+        thoughts, bare = Thoughts(), BareCall(given)
         used, too_long, complete, thought = None, False, False, False
         try:
             async with self._http.stream(

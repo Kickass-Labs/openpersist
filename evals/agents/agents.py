@@ -364,7 +364,7 @@ AGENTS = {
         [["loo", "k"], ["click Exp", "ort\ndone Exp", "orted."], ["open files\n", 1, "open mail\n"], ["yes"]],
     ),
     "line": Agent(
-        "PHANTOMTONYT/line",
+        "iamsaipreetham/line",
         "5d7476b",
         ("python", "line.py", "{repo}"),
         [[call("pc_click")], ["Exported."], ['{"x"', ": 530}"], ["Hello."]],

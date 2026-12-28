@@ -78,7 +78,7 @@ These are its settings:
 | `MODEL` | The model's name, for the model server and for apps | needed |
 | `HEARS` | `1` if the model takes sound | no |
 | `MODELS` | A file with [several models](#several-models-on-one-server), or the text of one where you can't have a file. In place of all of the above | none |
-| `MAX_SESSIONS` | Sessions at once | `4` |
+| `MAX_SESSIONS` | Sessions at once, on all models together | `4` |
 | `ORIGINS` | Web pages that may connect, with spaces between them | none |
 | `SESSIONS_FILE` | Where sessions are saved | `sessions.db` |
 | `ICE_SERVERS` | For [WebRTC](#webrtc): STUN and TURN servers, as JSON in the form that browsers take | none |
@@ -106,15 +106,15 @@ vllm serve google/gemma-4-12B-it-qat-w4a16-ct \
 | `--enable-prefix-caching` | Without it, the model reads the whole session again for each answer |
 | `--limit-mm-per-prompt` | vLLM may refuse prompts with several pictures or recordings without it |
 
-The last two flags depend on the model. If they are missing for one of these, `openpersist up --at` says so:
+The parsers depend on the model. If they are missing for one of these, `openpersist up --at` says so:
 
 | Model | Flags | Tried by us |
 | --- | --- | --- |
 | Gemma 4 | `--tool-call-parser=gemma4`, and the chat template above | yes |
 | Qwen4 | `--tool-call-parser=qwen4 --reasoning-parser=qwen4`, vLLM 0.36 or newer, `thoughts = 60` [in the list of models](#several-models-on-one-server), and `--trust-remote-code`, which runs a program of Qwen's from Hugging Face | yes |
-| Agent-Venus 35B | As Qwen4, on which it is built: `--tool-call-parser=qwen4 --reasoning-parser=qwen4` | |
+| Agent-Venus 35B | As Qwen4, on which it is built: `--tool-call-parser=qwen4 --reasoning-parser=qwen4` and `--trust-remote-code` | yes |
 | Agent-Venus 125B | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3` | |
-| Qwen3.8 | `--tool-call-parser=qwen3_coder` | yes |
+| Qwen3.8 | `--tool-call-parser=qwen3_coder` | yes, 27B and Flash Next |
 | Qwen3.5 | `--tool-call-parser=qwen3_xml` | yes |
 | UI-Venus 2 | `--tool-call-parser=qwen3_xml --reasoning-parser=qwen3` | in llama.cpp. [It repeats its calls](models.md#models-that-dont-work) |
 | Inkling 2 | `--tool-call-parser=inkling`, and no `--reasoning-parser`: openpersist itself says when it may think | yes |
@@ -129,7 +129,7 @@ The last two flags depend on the model. If they are missing for one of these, `o
 | Ministral 3 | `--tool-call-parser=mistral` | in llama.cpp |
 | NemoChonk | `--tool-call-parser=mistral --reasoning-parser=mistral --tokenizer-mode=mistral` | |
 | Holo4 | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3`, and `--limit-mm-per-prompt='{"image":6,"video":0}'` | yes |
-| Ling 3 | `--tool-call-parser=ling3 --reasoning-parser=ling3`, and `--trust-remote-code`, which runs programs of Ant's from Hugging Face | yes, 3.2 Air |
+| Ling 3 | `--tool-call-parser=ling3 --reasoning-parser=ling3`, and `--trust-remote-code`, which runs programs of Ant's from Hugging Face. 3.3 flash needs a vLLM newer than 0.36.0, such as the image `vllm/vllm-openai:nightly` | yes, 3.2 Air and 3.3 flash |
 | LFM3 | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3` | |
 | Qwen3-VL | `--tool-call-parser=hermes` | |
 | MiniCPM-V | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3`, and `--limit-mm-per-prompt='{"image":6,"video":0}'`. Without the last one, vLLM keeps memory free for video, and 4.7 35B didn't start on 48 GB | yes, 4.7 35B |
@@ -214,6 +214,7 @@ Apps can't pick `speech`. With `hears = true` as well, the model that answers ge
 | `ws://.../v1/realtime?model=NAME` | [The live connection](protocol.md) |
 | `POST /v1/realtime/calls?model=NAME` | The same [over WebRTC](protocol.md#over-webrtc) |
 | `GET /v1/models` | The models, and what each takes |
+| `POST /v1/realtime/client_secrets?seconds=60` | [A short-lived key for a web page](web.md#keys), if the server has a `SERVER_KEY` |
 | `GET /health` | `ok` while the server runs |
 
 ## Answers that start sooner
@@ -256,7 +257,7 @@ The model made as many mistakes with it as without. The error came later because
 
 ## WebRTC
 
-Install openpersist with it, which adds about 120 MB. `openpersist up` and `openpersist-server` then both offer it:
+Install openpersist with it, which adds about 130 MB. `openpersist up` and `openpersist-server` then both offer it:
 
 ```
 uv tool install "openpersist[webrtc]"
@@ -266,7 +267,7 @@ All sessions share one UDP port, with the same number as the server's own: 8080,
 
 - **On your own computer:** nothing to set up.
 - **On a server elsewhere:** let UDP port 8080 in. With Docker, add `-p 8080:8080/udp`.
-- **Where no UDP gets in**, as at Railway or Render: run `openpersist-server` and name a TURN server, which passes everything on. Clients need no setting for it.
+- **Where no UDP gets in**, as at Railway or Render: run `openpersist-server` and name a TURN server, which passes everything on. Clients need no setting for it. With `ICE_SERVERS`, sessions don't use the shared port.
 
   ```
   ICE_SERVERS=[{"urls": ["turns:turn.example.com:443?transport=tcp"], "username": "...", "credential": "..."}]

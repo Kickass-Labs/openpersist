@@ -137,8 +137,14 @@ def test_for_all_projects_it_goes_into_the_home_folder(home, monkeypatch):
     command(monkeypatch, "skill", "--user")
     assert {file.name for file in home.iterdir()} == {".agents", ".claude"}
     (home / ".hermes").mkdir()  # only for those who have it
+    monkeypatch.setattr(sys, "platform", "linux")
     command(monkeypatch, "skill", "--user")
     assert (home / ".hermes/skills/openpersist/SKILL.md").exists()
+    (home / "Local/hermes").mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "Local"))
+    command(monkeypatch, "skill", "--user")
+    assert (home / "Local/hermes/skills/openpersist/SKILL.md").exists()
 
 
 def test_the_documentation_is_printed(capsys, monkeypatch):

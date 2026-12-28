@@ -198,6 +198,7 @@ OPENAIS = {
     *(
         "include",
         "model",
+        "prompt",
         "reasoning",
         "speed",
         "temperature",
@@ -206,7 +207,10 @@ OPENAIS = {
         "voice",
     ),
     "audio.input.noise_reduction",
-    *(f"audio.input.transcription.{name}" for name in ("delay", "language", "prompt")),
+    *(
+        f"audio.input.transcription.{name}"
+        for name in ("delay", "keywords", "language", "languages", "prompt")
+    ),
     *(f"audio.input.turn_detection.{name}" for name in ("eagerness", "idle_timeout_ms")),
     SEMANTIC,
 }

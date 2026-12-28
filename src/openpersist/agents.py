@@ -631,7 +631,7 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
             ),
         ),
         adds=(("chat.mjs", "lib/openpersist.mjs"),),
-        build=("npm install", "npm start"),
+        build=("npm install", "swiftc -O native/helper.swift -o native/helper", "npm start"),
         then="Under Model & Endpoint, enter <HTTP>/v1 as the address, <MODEL> as the model, and your key.",
     ),
     Agent(
@@ -735,7 +735,7 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
     Agent(
         "line",
         "Line",
-        "PHANTOMTONYT/line",
+        "iamsaipreetham/line",
         changes=(
             Change(
                 "backend/app/llm/openai_compat.py",
@@ -1409,8 +1409,10 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
             subprocess.run(["defaults", "write", agent.app, name, server.fill(value)], check=True)
     connected = agent.values or any(not c.optional for c in agent.changes)
     said = [f"{agent.title} now uses {server.model} at {server.ws}." if connected else ""]
+    added = {_place(folder, place) for _, place in agent.adds}
     for file in changed:
-        said.append(f"  changed {file.relative_to(folder) if file.is_relative_to(folder) else file}")
+        what = "added" if file in added else "changed"
+        said.append(f"  {what} {file.relative_to(folder) if file.is_relative_to(folder) else file}")
     terminal = agent.terminal and sys.platform != "darwin"
     if terminal:
         agent = replace(agent, build=(), start=agent.terminal, then="")
@@ -1423,7 +1425,7 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
         said += ["", server.fill(agent.then)]
         if not server.key and "key" in agent.then:
             said += ["This server has no keys, so any word will do as the key."]
-    return "\n".join(said).strip()
+    return "\n".join(said).strip("\n")
 
 
 def starting(agent: Agent, key: bool, windows: bool = os.name == "nt") -> str:
