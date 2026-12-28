@@ -338,3 +338,66 @@ def test_freefall_is_started_in_a_terminal_where_it_has_no_app(tmp_path, home, m
     monkeypatch.setattr(agents.sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", lambda *_, **__: None)
     assert "make app" in connect(find("freefall", tmp_path), HERE, tmp_path)
+
+
+# What each of these agents asks its model with, as far as `connect` changes it.
+ASKING = {
+    "wingsuit": {"Sources/LLM.swift": "try await URLSession.shared.data(for: r)\n"},
+    "open-voice-cursor": {
+        "Sources/Providers/HTTP.swift": "URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)\n"
+    },
+    "airglide": {
+        "Sources/Airglide/Client.swift": "static let network = URLSession(configuration: .ephemeral, delegate: Policy())\n"
+    },
+    "benson": {
+        "Sources/Jarvis/Brain/LLMTypes.swift": "URLSession(configuration: cfg, delegate: self, delegateQueue: nil)\n"
+        "URLSession(configuration: cfg, delegate: sharedDelegate, delegateQueue: nil)\n"
+    },
+    "glide": {
+        "Sources/GlideCore/HTTPModelSession.swift": "URLSession(configuration: configuration, "
+        "delegate: HTTPRedirectGuard.shared, delegateQueue: nil)\n"
+    },
+    "openskydive-nafis": {
+        "Sources/OpenSkydive/Planning.swift": '? "https://a.example/v1/chat/completions"\n'
+        ': "https://b.example/v1/chat/completions"\nURLSession(configuration: config, delegate: Network(), delegateQueue: nil)\n'
+    },
+    "notchling": {
+        "server/llm.ts": "import fs from 'node:fs';\n",
+        "config.json": '{"provider": "claude", "local": {\n  "url": "http://localhost:1/v1/",\n  "fast": "a"\n}}',
+    },
+}
+
+
+@pytest.mark.parametrize("name", ASKING)
+def test_an_agent_that_only_asks_gets_a_live_connection(tmp_path, name):
+    for file, text in ASKING[name].items():
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text(text)
+    agent = find(name, tmp_path)
+    connect(agent, HERE, tmp_path)
+    once = {file: (tmp_path / file).read_text() for file in ASKING[name]}
+    connect(agent, HERE, tmp_path)
+    for file, text in once.items():
+        assert text != ASKING[name][file]
+        assert text.count("\n") == (tmp_path / file).read_text().count("\n")
+        assert text == (tmp_path / file).read_text()
+    [(_, ours)] = agent.adds
+    added = (tmp_path / ours).read_text()
+    assert "ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b" in added
+    assert "<WS>" not in added
+
+
+def test_an_agent_without_an_address_needs_a_server_here(tmp_path):
+    with pytest.raises(Problem, match="only talks to a model on the computer"):
+        connect(find("open voice cursor", tmp_path), AWAY, tmp_path)
+
+
+def test_a_mac_app_gets_its_settings(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(agents.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", lambda command, **_: ran.append(command[3:]))
+    for file, text in ASKING["open-voice-cursor"].items():
+        (tmp_path / file).parent.mkdir(parents=True)
+        (tmp_path / file).write_text(text)
+    connect(find("open voice cursor", tmp_path), HERE, tmp_path)
+    assert ran == [["provider", "local"], ["localPort", "-int", "8080"], ["localModel", "gemma-4-12b"]]

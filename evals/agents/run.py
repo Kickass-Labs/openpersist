@@ -29,7 +29,7 @@ def quiet(*command, folder=None):
 
 
 def prepare(folder: Path):
-    """A picture of a screen, the recording at two rates, a certificate for localhost, and two Node packages."""
+    """A picture of a screen, the recording at two rates, a certificate for localhost, and three Node packages."""
     picture = Image.new("RGB", (1280, 800), "white")
     draw = ImageDraw.Draw(picture)
     draw.rectangle((460, 480, 600, 532), fill="blue")
@@ -51,8 +51,8 @@ def prepare(folder: Path):
         )
         both = (folder / "key.pem").read_text() + (folder / "certificate.pem").read_text()
         (folder / "localhost.pem").write_text(both)
-    if not (folder / "node_modules" / "tsx").exists():
-        quiet("npm", "install", "--prefix", str(folder), "ws@8", "tsx@4")
+    if not (folder / "node_modules" / "@anthropic-ai").exists():
+        quiet("npm", "install", "--prefix", str(folder), "ws@8", "tsx@4", "@anthropic-ai/sdk@1")
 
 
 def fetch(name: str, agent: Agent, folder: Path) -> Path:
@@ -109,7 +109,7 @@ async def test(name: str, agent: Agent, folder: Path) -> bool:
     repo = fetch(name, agent, folder) if agent.repository else folder
     packages = install(name, agent, folder) if agent.needs else folder
     drivers = HERE / "drivers"
-    command = [part.format(repo=repo, packages=packages) for part in agent.run]
+    command = [part.format(repo=repo, packages=packages, name=name) for part in agent.run]
     if command[0] == "python":
         command[0] = str(python(packages)) if agent.needs else sys.executable
     command = [str(drivers / part) if (drivers / part).is_file() else part for part in command]

@@ -64,6 +64,13 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Echo](https://github.com/deegolol/echo) | Windows | `openpersist connect echo` | [Steps](docs/agents.md#echo) |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | Mac | `openpersist connect skydivekit` | [Steps](docs/agents.md#skydivekit) |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | Windows, Mac | `openpersist connect lingyu` | [Steps](docs/agents.md#lingyu) |
+| [Benson](https://github.com/kenveroworks/benson) | Mac | `openpersist connect benson` | [Steps](docs/agents.md#benson) |
+| [Wingsuit](https://github.com/loperdev/wingsuit) | Mac | `openpersist connect wingsuit` | [Steps](docs/agents.md#wingsuit) |
+| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) | Mac | `openpersist connect open-voice-cursor` | [Steps](docs/agents.md#open-voice-cursor) |
+| [Airglide](https://github.com/castor639/airglide) | Mac | `openpersist connect airglide` | [Steps](docs/agents.md#airglide) |
+| [Notchling](https://github.com/Souravdey777/notchling) | Mac | `openpersist connect notchling` | [Steps](docs/agents.md#notchling) |
+| [OpenSkydive, by nafisfaysal](https://github.com/nafisfaysal/OpenSkydive) | Mac | `openpersist connect openskydive-nafis` | [Steps](docs/agents.md#openskydive-by-nafisfaysal) |
+| [Glide](https://github.com/kendrekaran/glide) | Mac | `openpersist connect glide` | [Steps](docs/agents.md#glide) |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk) | Windows, Mac, Linux | Its own settings | [Steps](docs/agents.md#hermes-talk) |
 
 **Built on a framework?** [Pipecat, LiveKit, Strands, LangChain and OpenAI's Agents SDK](docs/frameworks.md) work with a changed address.

@@ -10,11 +10,11 @@ python evals/agents/run.py ~/agents                # all of them
 python evals/agents/run.py ~/agents freefall jiwa  # some of them
 ```
 
-It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyDrive, whose first build takes several minutes, and Go for Dive Makeup. The folder keeps the agents' code, and for each run `NAME.events` (everything that went over the connection) and `NAME.output`.
+It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyDrive, whose first build takes several minutes, Go for Dive Makeup, and Swift for six Mac apps ([`swift.py`](drivers/swift.py) says how). The folder keeps the agents' code, and for each run `NAME.events` (everything that went over the connection) and `NAME.output`.
 
 ## These work
 
-Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit and Lingyu on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, Lingyu and the seven above Hermes Talk on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
@@ -37,6 +37,13 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Echo](https://github.com/deegolol/echo) (written requests: it writes down speech itself) | 7b57c7d |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | 996fee4 |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | 18ae998 |
+| [Benson](https://github.com/kenveroworks/benson) (written requests) | be447fe |
+| [Wingsuit](https://github.com/loperdev/wingsuit) (written requests) | df6657e |
+| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | f81054c |
+| [Airglide](https://github.com/castor639/airglide) (written requests) | bcf369a |
+| [Notchling](https://github.com/Souravdey777/notchling) (written requests) | 94881c9 |
+| [OpenSkydive](https://github.com/nafisfaysal/OpenSkydive) (nafisfaysal, written requests) | cbc92f4 |
+| [Glide](https://github.com/kendrekaran/glide) (written requests) | c319bca |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk), over its setting for a server of your own | 6772e9b |
 
 And these [frameworks](../../docs/frameworks.md), each with a small agent that has one function:
@@ -58,13 +65,15 @@ TerpPilot is the exception to most of this, because its connection is ours: [`te
 
 OpenUltron, Echo and the typed requests of Freefall also use a connection of ours: [`chat.py`](../../src/openpersist/into/chat.py) and [`freefall.py`](../../src/openpersist/into/freefall.py). Their own code makes the request and reads the answer. OpenUltron was run on Linux, with its tools answered by a script.
 
+Benson, Wingsuit, Open Voice Cursor, Airglide, Glide and OpenSkydive (nafisfaysal) are Mac apps with [`OpenpersistChat.swift`](../../src/openpersist/into/OpenpersistChat.swift), and Notchling has [`chat.mjs`](../../src/openpersist/into/chat.mjs). The files with which they ask their model were run on Linux, as `connect` left them. The whole apps were not built.
+
 TerpPilot was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The median job took as long (2.2 s), and so did the card. Where both gave the same answers, the next one began about 0.04 s later with openpersist, because it has the question read in a request of its own first. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
 
 ## These can't connect as they are
 
 Found by reading their code, not by running them.
 
-- They send screenshots over ordinary HTTP requests and have no live connection: localdive, Wingsuit, airglide, Benson, Glide, Kalino, roomkit-oskv, NanoSkydive, OpenSkydive (nafisfaysal), Open Skydive (Steelman Labs), OpenSky (Abhishek764).
+- They send screenshots over ordinary HTTP requests and have no live connection: localdive, Kalino, roomkit-oskv, NanoSkydive, Open Skydive (Steelman Labs), OpenSky (Abhishek764).
 - Skyfall accepts only models on the same computer, over HTTP.
 - iCode Dive and Oxidive have a live connection, but in another provider's format or only to addresses they fix themselves.
 - skyphone and Joyride use OpenAI's own Skydive through a ChatGPT account.

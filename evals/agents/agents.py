@@ -31,6 +31,16 @@ def framework(driver: str, *needs: str) -> Agent:
     return Agent("", "", command, PRESS, needs=needs, connect=False)
 
 
+def mac(repository: str, commit: str, answers: list) -> Agent:
+    """A Mac app in Swift, whose own requests to its model also run elsewhere. See drivers/swift.py."""
+    return Agent(repository, commit, ("python", "swift.py", "{repo}", "{name}"), answers)
+
+
+def step(action: str, **more) -> dict:
+    empty = {"text": "", "target": 0, "x": -1, "y": -1, "endX": -1, "endY": -1, "reason": ""}
+    return call("answer", action=action, **empty | more)
+
+
 OPENSKY = [
     *typed_then_spoken(call("desktop", steps=[{"action": "click", "x": 530, "y": 506, "effect": "none"}])),
     ["One done."],
@@ -201,6 +211,57 @@ AGENTS = {
             "pillow==12.*",
             "psutil==7.*",
         ),
+    ),
+    "wingsuit": mac(
+        "loperdev/wingsuit",
+        "df6657e",
+        [[call("left_click", coordinate=[530, 506])], [call("screenshot")], ["Exported."]],
+    ),
+    "airglide": mac(
+        "castor639/airglide",
+        "bcf369a",
+        [
+            ['{"action":"done","message":"ok"}'],
+            ['{"action":"click",', '"x":0.41,"y":0.63}'],
+            ['{"action":"done","message":"Exported."}'],
+        ],
+    ),
+    "open-voice-cursor": mac(
+        "voice-cursor/open-voice-cursor", "f81054c", [["click 530 ", "506\n"], ["done Exported.\n"]]
+    ),
+    "benson": mac(
+        "kenveroworks/benson",
+        "be447fe",
+        [
+            [
+                call(
+                    "execute_batch",
+                    plan="Press it.",
+                    actions=[{"op": "click", "x": 530, "y": 506}],
+                    more_steps=True,
+                )
+            ],
+            [call("execute_batch", say="Exported.", plan="", actions=[], more_steps=False)],
+            [call("execute_batch", say="Exported again.", plan="", actions=[], more_steps=False)],
+        ],
+    ),
+    "glide": mac(
+        "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word "] * 2000, ["Welcome."]]
+    ),
+    "openskydive-nafis": mac(
+        "nafisfaysal/OpenSkydive", "cbc92f4", [[step("click", target=1)], [step("done", text="Exported.")]]
+    ),
+    "notchling": Agent(
+        "Souravdey777/notchling",
+        "94881c9",
+        ("node", "notchling.ts", "{repo}"),
+        [
+            ["Pressing. ", call("press", button="export")],
+            ["Exported."],
+            ['{"safe": ', "true}"],
+            ["word "] * 20_000,
+            ["Welcome."],
+        ],
     ),
     "hermes-talk": Agent(
         "TheSmokeDev/hermes-talk",
