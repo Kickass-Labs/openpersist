@@ -249,7 +249,7 @@ AGENTS = {
         ],
     ),
     "open-voice-cursor": mac(
-        "voice-cursor/open-voice-cursor", "f81054c", [["click 530 ", "506\n"], ["done Exported.\n"]]
+        "voice-cursor/open-voice-cursor", "fc9fa72", [['["click",530,', "506]\n"], ['["finish"]\n']]
     ),
     "benson": mac(
         "kenveroworks/benson",

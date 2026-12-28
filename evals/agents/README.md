@@ -39,7 +39,7 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | 18ae998 |
 | [Benson](https://github.com/kenveroworks/benson) (written requests) | be447fe |
 | [Wingsuit](https://github.com/loperdev/wingsuit) (written requests) | df6657e |
-| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | f81054c |
+| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | fc9fa72 |
 | [Airglide](https://github.com/castor639/airglide) (written requests) | bcf369a |
 | [Notchling](https://github.com/Souravdey777/notchling) (written requests) | 94881c9 |
 | [open-skydive](https://github.com/Steelman-Labs/open-skydive) (Steelman, written requests) | b7ad4c9 |

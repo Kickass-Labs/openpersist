@@ -365,7 +365,7 @@ openpersist connect open-voice-cursor
 CODESIGN_IDENTITY=- Scripts/try.sh
 ```
 
-Then choose Check Model under Local model in its settings. It only takes a model on the same Mac, and typed requests.
+Then, in its settings, under Models, add another provider with the address and key that `connect` printed, and choose your model. This is for version 0.2 and later. Its voice model is a setting of its own.
 
 ## Airglide
 

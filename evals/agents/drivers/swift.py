@@ -35,22 +35,7 @@ PARTS = {
         ],
         (),
     ),
-    "open-voice-cursor": (
-        "Sources",
-        [
-            *("SkySteerCore/*", "Providers/*", ("Providers/Prompt", "public enum Prompt", "\n}\n")),
-            *(
-                "LiveBrain/API",
-                ("LiveBrain/EarlierScreens", "struct EarlierScreen", "\n}\n"),
-                "LiveBrain/Commands",
-                "LiveBrain/BuildInfo",
-            ),
-            ("LiveBrain/RunLog", "func tokenFields", "\n}\n"),
-            ("LiveBrain/Screen", "public func nowMs", "\n/// One captured"),
-            ("LiveBrain/Screen", "public struct LiveFrame", "\n}\n"),
-        ],
-        ((r"import (Providers|SkySteerCore)\n|\n    public func cgImage\(\)(.|\n)*?\n    }(?=\n)", ""),),
-    ),
+    "open-voice-cursor": ("Sources/Providers", ["Models/*", "Transport/*", "Check/ModelCheck*"], ()),
     "benson": (
         "Sources/Jarvis",
         [

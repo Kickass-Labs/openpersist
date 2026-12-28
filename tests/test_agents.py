@@ -368,7 +368,7 @@ def test_freefall_is_started_in_a_terminal_where_it_has_no_app(tmp_path, home, m
 ASKING = {
     "wingsuit": {"Sources/LLM.swift": "try await URLSession.shared.data(for: r)\n"},
     "open-voice-cursor": {
-        "Sources/Providers/HTTP.swift": "URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)\n"
+        "Sources/Providers/Transport/HTTP.swift": "URLSession(configuration: configuration, delegate: RedirectBlocker(), delegateQueue: nil)\n"
     },
     "airglide": {
         "Sources/Airglide/Client.swift": "static let network = URLSession(configuration: .ephemeral, delegate: Policy())\n"
@@ -448,17 +448,18 @@ def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, n
     assert "<" not in said
 
 
-def test_an_agent_without_an_address_needs_a_server_here(tmp_path):
-    with pytest.raises(Problem, match="only talks to a model on the computer"):
-        connect(find("open voice cursor", tmp_path), AWAY, tmp_path)
-
-
 def test_a_mac_app_gets_its_settings(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(agents.sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", lambda command, **_: ran.append(command[3:]))
-    for file, text in ASKING["open-voice-cursor"].items():
+    for file, text in ASKING["wingsuit"].items():
         (tmp_path / file).parent.mkdir(parents=True)
         (tmp_path / file).write_text(text)
-    connect(find("open voice cursor", tmp_path), HERE, tmp_path)
-    assert ran == [["provider", "local"], ["localPort", "-int", "8080"], ["localModel", "gemma-4-12b"]]
+    connect(find("wingsuit", tmp_path), HERE, tmp_path)
+    model = "gemma-4-12b"
+    assert ran == [
+        ["provider", "custom"],
+        ["baseURL", "http://127.0.0.1:8080/v1"],
+        ["fastModel", model],
+        ["strongModel", model],
+    ]
