@@ -234,3 +234,20 @@ async def test_what_a_stopped_answer_wrote_is_gone_in_javascript(from_javascript
     answers = await from_javascript({"stop": [said("user", "a")]}, [said("user", "a"), said("user", "b")])
     assert answers["said"] == ["Half ", "Whole."]
     assert "Half" not in str(from_javascript.engine.prompts[-1])
+
+
+@pytest.mark.parametrize("written", [[], ["Half "]])
+async def test_an_answer_can_be_stopped_while_the_model_is_silent(ask, written):
+    ask.engine.answers = [[*written, FOREVER], ["Whole."]]
+
+    async def wait():
+        async for _ in chat.free_chat(ask.address, "test").ask([said("user", "a")]):
+            pass
+
+    waiting = asyncio.create_task(wait())
+    await asyncio.sleep(0.3)
+    waiting.cancel()
+    await asyncio.wait([waiting], timeout=5)
+    assert waiting.cancelled()
+    assert await asyncio.wait_for(ask(said("user", "b")), 5) == "Whole."
+    assert len(conversations(ask)) == 1

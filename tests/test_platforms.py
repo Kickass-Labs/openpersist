@@ -492,6 +492,24 @@ async def test_inkling_is_asked_in_its_own_way_whatever_it_is_called(servers):
         assert type(platforms.connect(found)) is kind
 
 
+async def test_windows_finds_lm_studio_while_its_server_is_off(servers, monkeypatch):
+    monkeypatch.setattr(
+        platforms.shutil, "which", lambda program: program.endswith("lms.exe") and program or None
+    )
+    _, notes = await platforms.here()
+    assert any("LM Studio is installed" in note for note in notes)
+
+
+async def test_vllm_is_known_whichever_of_its_two_servers_runs(servers):
+    url = "http://127.0.0.1:8000"
+    for name in ("vllm", "vllm-frontend-rs"):
+        models = {"data": [{"id": "glm-5.3-flash", "root": "zai-org/GLM-5.3-Flash", "owned_by": name}]}
+        servers[0][url] = VLLM | {"/v1/models": models}
+        [found] = await platforms.at(url)
+        assert type(platforms.connect(found)) is VLLMServer
+        assert "--reasoning-parser=glm47" in found.start_with
+
+
 async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
     servers, monkeypatch, capsys, tmp_path
 ):

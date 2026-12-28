@@ -54,8 +54,13 @@ The model gets a new screen with a button on it and has to call a function with 
 | Ling 3.2 Air | RTX PRO 6000 | 20 of 20 | 0.42 s | 12 of 12 |
 | Nemotron 3.5 Super | RTX PRO 6000 | 20 of 20 | 0.48 s | 12 of 12 |
 | Muse Glimmer 1.5 | RTX PRO 6000 | 20 of 20 | 2.83 s | 12 of 12 |
+| Hy4.1 flash, 4-bit | two B300 | 20 of 20 | 0.22 s | 12 of 12 |
+| GLM-5.3-Flash | two B300 | 20 of 20 | 0.23 s | 12 of 12 |
+| DeepSeek V4.1 Flash | two B300 | 20 of 20 | 0.26 s | 12 of 12 |
 
-llama.cpp on the RTX 4080 and the MacBook, vLLM on the other two. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times. Holo-3.1 was right once or twice, at 4B and 9B: after its first call it answered in words. Granite Vision 5.0 4B wrote its instructions back instead of a call.
+llama.cpp on the RTX 4080 and the MacBook, vLLM on the others. Some small models did worse: LFM3-VL 2B was right 16 times of 20, and Qwen3-VL 2B 9 times. Holo-3.1 was right once or twice, at 4B and 9B: after its first call it answered in words. Granite Vision 5.0 4B wrote its instructions back instead of a call.
+
+LM Studio 0.4.32 on the RTX 4080, with Gemma 4 E4B: 19 of 20, 0.17 s, 12 of 12.
 
 The first call of a session, with 100 other pictures on the RTX 4080: Gemma 4 E4B was right 100 times and Nemotron 3.5 Bolt E4B 98 times. In 23 of those, Nemotron wrote the call as plain text, and versions up to 0.10 took that for words.
 
@@ -66,9 +71,12 @@ A button that is somewhere else after each press, on a screen of 960 by 600. `ev
 | Model | Computer | Hit |
 | --- | --- | --- |
 | Holo4 35B A3B | L40S | 36 of 36 |
+| GLM-5.3-Flash | two B300 | 36 of 36 in pixels, 0 on our scale |
+| DeepSeek V4.1 Flash | two B300 | 36 of 36 with [pixels from the second press on](models.md#where-a-model-clicks), 3 on our scale |
 | Holo-3.1 4B | RTX 4080 | 36 of 36 |
 | Holo-3.1 9B | RTX 4080 | 35 of 36 |
 | Qwen3.5 4B | RTX 4080 | 26 of 36 |
+| Hy4.1 flash, 4-bit | two B300 | 25 of 36 |
 | Qwen3-VL 8B | RTX 4080 | 23 of 36 |
 | Gemma 4 E4B | RTX 4080 | 15 of 36 |
 | Nemotron 3.5 Bolt E4B | RTX 4080 | 14 of 36 |
@@ -154,7 +162,7 @@ A model can [call functions while someone is still speaking](protocol.md#acting-
 
 ## Agents
 
-[30 open source agents](agents.md) and [six frameworks](frameworks.md) held a session and did what the model asked. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
+[31 open source agents](agents.md) and [six frameworks](frameworks.md) held a session and did what the model asked. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
 
 TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
 

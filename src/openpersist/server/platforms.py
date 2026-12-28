@@ -159,7 +159,8 @@ async def _ollama(http: httpx.AsyncClient) -> list[Found] | None:
 
 async def _vllm(http: httpx.AsyncClient) -> list[Found] | None:
     models = (await _get(http, "/v1/models")).get("data", [])
-    if not any(model.get("owned_by") == "vllm" for model in models):
+    # Its server written in Rust, which it needs for some models' pictures, says "vllm-frontend-rs".
+    if not any(str(model.get("owned_by")).startswith("vllm") for model in models):
         return None
     found = []
     for model in models:
@@ -317,7 +318,9 @@ async def here() -> tuple[list[Found], list[str]]:
                 notes.append(f"A server on this computer was not understood: {answer!r}")
     running = {model.platform for model in found}
     for name, platform in PLATFORMS.items():
-        program = platform.program and shutil.which(os.path.expanduser(platform.program))
+        program = os.path.expanduser(platform.program)
+        # Before Python 3.12, Windows only finds a program in a folder by its whole name.
+        program = program and (shutil.which(program) or shutil.which(f"{program}.exe"))
         if program and name not in running and not any(name in note for note in notes):
             notes.append(f"{name} is installed, but offers no model now. {platform.start}.")
     return found, notes

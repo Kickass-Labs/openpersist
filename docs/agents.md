@@ -40,6 +40,7 @@ The [quick start](start.md) shows both parts.
 | [Echo](#echo) | Windows |
 | [SkydiveKit](#skydivekit) | Mac |
 | [Lingyu](#lingyu) | Windows, Mac |
+| [Blueski](#blueski) | Windows, Mac |
 | [Benson](#benson) | Mac |
 | [Wingsuit](#wingsuit) | Mac |
 | [Open Voice Cursor](#open-voice-cursor) | Mac |
@@ -328,6 +329,21 @@ npm install
 
 Then run the line that `connect` printed, and choose GPT-4o Realtime in its settings.
 
+## Blueski
+
+It needs [Rust](https://rustup.rs), and on Windows also Python and the Visual Studio Build Tools with C++.
+
+```
+git clone https://github.com/gvbytes/BlueSki
+cd BlueSki
+openpersist connect blueski
+./scripts/install.sh --install-applications --open
+```
+
+On Windows, the last line is `.\windows\build.ps1 -Install`.
+
+Then choose OpenAI in its settings and put in your key. On Windows, choose it under Voice too. It answers in writing. Tasks that follow something in the camera picture need one of its other models.
+
 ## Benson
 
 ```
@@ -365,7 +381,7 @@ openpersist connect open-voice-cursor
 CODESIGN_IDENTITY=- Scripts/try.sh
 ```
 
-Then choose Check Model under Local model in its settings. It only takes a model on the same Mac, and typed requests.
+Then, in its settings, under Models, add another provider with the address and key that `connect` printed, and choose your model. This is for version 0.2 and later. Its voice model is a setting of its own.
 
 ## Airglide
 

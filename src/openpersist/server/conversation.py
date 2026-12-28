@@ -396,6 +396,7 @@ class Conversation:
         self._result_at: float | None = None  # when the last result came, until a picture comes after it
         self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
+        self._covered = False  # whether what that one is about is in the answer before it
         self._watching = False  # whether the model wants to look again when the screen changes
         self._patience = LOOK_AGAIN  # seconds until it is asked again although no picture came as a message
         self._leaving: list[str] = []  # deleted pictures that the next answer still sees
@@ -1266,7 +1267,12 @@ class Conversation:
                 self._due, self._postponed, self._more, self._last_words = False, True, True, ""
             if self._due:
                 again = self._looks_again()
+                covered = self._covered and self._asked and not (self._once or self._said or self._frame)
+                self._covered = False
                 self._due = self._watching = self._more = self._asked = False
+                if covered:
+                    await self._answer_nothing()
+                    continue
                 if again:
                     self._forget_pictures()
                 known, self._recalled, check, self._check = self._recalled, None, self._check, None
@@ -1280,6 +1286,13 @@ class Conversation:
                 await self._answer(early=True)
             if self._ahead:
                 self._ahead.answered()
+
+    async def _answer_nothing(self) -> None:
+        """Ends an answer that was asked for while the model server was away. The one before it already saw everything.
+        Asked once more, the model has nothing to answer, and says something like "Please provide more context"."""
+        answer = Answer(self.options, False)
+        await self._begin(answer)
+        await self._send("response.done", response=answer.end(self.model, "completed"))
 
     def _looks_again(self) -> bool:
         """Whether the model chose to wait, and nothing was asked since."""
@@ -1565,7 +1578,7 @@ class Conversation:
             self._ahead.hurry()
         with suppress(TimeoutError):  # then it answers from the sound alone, if it can hear
             await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
-        pause, told, began, wrong_call = 0, False, time.monotonic(), []
+        pause, told, away, began, wrong_call = 0, False, False, time.monotonic(), []
         # The first picture after a call can be from before the app has reacted. Gemma 4 12B then chose an entry of a menu
         # that was closed already, and did a finished task again.
         anew = LOOKS_ANEW if self._history and self._history[-1]["role"] == "tool" else 0
@@ -1574,6 +1587,7 @@ class Conversation:
             self._newer = False
             try:
                 prompt = self._prompt(answer) + wrong_call
+                self._covered = away and self._asked and not self._once
                 answer.asked = True
                 self._let_go()
                 if self._ahead:
@@ -1605,6 +1619,7 @@ class Conversation:
             except Unavailable as e:
                 if answer.text:  # the client already has a part of it
                     raise
+                away = True
                 await self._take_back(answer)
                 log.warning("session %s: no answer yet: %s", self.id, e)
                 metrics.add("openpersist_model_away_total", model=self.model)
@@ -1671,14 +1686,16 @@ class Conversation:
         for some in (pages[i : i + PAGES] for i in range(0, len(pages), PAGES)):
             words = _words(TAKE_NOTE.format(asked="\n".join(asked[-3:])[-KEEP_LETTERS:]))
             try:
-                note = await self.engine.complete(
-                    [{"role": "user", "content": [*some, words]}],
-                    NOTE_TOKENS,
-                    customer=self.customer,
-                    session=self.id,
-                )
-            except EngineError as e:  # the answer matters more
-                log.warning("session %s: nothing noted from earlier screens: %s", self.id, e)
+                async with asyncio.timeout(self.engine.silence):  # someone waits for the answer behind it
+                    note = await self.engine.complete(
+                        [{"role": "user", "content": [*some, words]}],
+                        NOTE_TOKENS,
+                        customer=self.customer,
+                        session=self.id,
+                    )
+            except (EngineError, TimeoutError) as e:  # the answer matters more
+                why = str(e) or "the model server went silent"
+                log.warning("session %s: nothing noted from earlier screens: %s", self.id, why)
                 return
             self.used += note.used
             if (text := note.strip()) and text.lower().strip(".") != "nothing":

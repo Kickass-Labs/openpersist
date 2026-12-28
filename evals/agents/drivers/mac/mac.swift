@@ -109,7 +109,19 @@ private final class Arrivals: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 }
 
-public final class CGImage: @unchecked Sendable {}
+extension URLSessionWebSocketTask {
+    /// A Mac gives a long message as one, Linux in pieces. Every message here is JSON, so it is whole when it can be read.
+    public func receiveWhole(after before: String = "", _ done: @escaping @Sendable (Result<Message, Error>) -> Void) {
+        receive { result in
+            guard case .success(.string(let piece)) = result else { return done(result) }
+            let text = before + piece
+            if (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil { return done(.success(.string(text))) }
+            self.receiveWhole(after: text, done)
+        }
+    }
+}
+
+public final class CGImage: @unchecked Sendable { public init() {} }
 public typealias CFAbsoluteTime = Double
 public func CFAbsoluteTimeGetCurrent() -> CFAbsoluteTime { Date.timeIntervalSinceReferenceDate }
 

@@ -46,8 +46,7 @@ class Server:
         if not isinstance(text, str):
             return text
         host = urlsplit(self.ws).hostname
-        port = str(urlsplit(self.http).port or 443)
-        given = (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host), ("PORT", port))
+        given = (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host))
         for name, value in given:
             text = text.replace(f"<{name}>", value)
         return text
@@ -78,7 +77,6 @@ class Agent:
     fresh: tuple[tuple[str, str, str], ...] = ()  # the same, only for someone who has not set it up yet
     app: str = ""  # its name for `defaults`, on a Mac
     defaults: tuple[tuple[str, str], ...] = ()  # what its app does not read from a file
-    only_here: bool = False  # it takes no address, only a port on this computer
     start: str = ""  # run with the key in OPENAI_API_KEY
     env: tuple[tuple[str, str], ...] = ()  # what else it is started with
     build: tuple[str, ...] = ()  # commands in its folder, after connecting
@@ -320,13 +318,10 @@ AGENTS = (
         "open-voice-cursor",
         "Open Voice Cursor",
         "voice-cursor/open-voice-cursor",
-        (session("Sources/Providers/HTTP.swift", "RedirectBlocker()"),),
-        adds=(("OpenpersistChat.swift", "Sources/Providers/OpenpersistChat.swift"),),
-        app="io.github.withalignai.skysteer",
-        defaults=(("provider", "local"), ("localPort", "<PORT>"), ("localModel", "<MODEL>")),
-        only_here=True,
+        (session("Sources/Providers/Transport/HTTP.swift", "RedirectBlocker()"),),
+        adds=(("OpenpersistChat.swift", "Sources/Providers/Transport/OpenpersistChat.swift"),),
         build=("CODESIGN_IDENTITY=- Scripts/try.sh",),
-        then="In its settings, choose Check Model under Local model.",
+        then="In its settings, under Models, add another provider: <HTTP>/v1 and your key. Then choose <MODEL>.",
     ),
     Agent(
         "airglide",
@@ -482,6 +477,62 @@ AGENTS = (
         ),
         then="Put these into its .env, and start it again:\n  OPENAI_BASE_URL=<HTTP>/v1\n  OPENAI_MODEL=<MODEL>\n"
         "  OPENAI_API_KEY=your key",
+    ),
+    # Its live connection is the one for OpenAI's Realtime models, and it takes a model with another name for one that has
+    # none. The small questions beside it go to addresses that we don't have. This keeps your key away from OpenAI.
+    Agent(
+        "blueski",
+        "Blueski",
+        "gvbytes/BlueSki",
+        (
+            Change(
+                "app/Sources/GeminiLive.swift",
+                rf'"{ADDRESS}/v1/realtime\?model=[^"]+"',
+                '"<WS>/v1/realtime?model=<MODEL>"',
+            ),
+            # Over WebRTC it draws a picture once, and a still screen then never arrives.
+            Change(
+                "app/Sources/GeminiLive.swift",
+                r"if primaryMode == \.openAIRealtime && voiceEnabled( && false)? \{",
+                "if primaryMode == .openAIRealtime && voiceEnabled && false {",
+            ),
+            Change(
+                "app/Sources/Providers.swift",
+                r'return (low\.contains\("realtime"\) \|\| low\.contains\("terra"\) \|\| hasCustomRTC|!low\.isEmpty)',
+                "return !low.isEmpty",
+            ),
+            Change(
+                "app/Sources/Providers.swift",
+                r'base = "https?://[^/"\\]+/v1/"',
+                'base = "<HTTP>/v1/"',
+            ),
+            Change(
+                "app/Sources/OpenAIResponsesSocket.swift", rf'"{ADDRESS}/v1/responses"', '"<WS>/v1/responses"'
+            ),
+            Change(
+                "windows/src/voice/live.rs",
+                rf'Wire::OpenAi => (with_model\("{ADDRESS}/v1/realtime"\)\?|"{ADDRESS}/v1/realtime\?model=[^"]+"\.into\(\)),',
+                'Wire::OpenAi => "<WS>/v1/realtime?model=<MODEL>".into(),',
+            ),
+            Change(
+                "windows/src/voice/live.rs",
+                r'(url::Url::parse_with_params\("[^"]+/v1/realtime/calls", \[\("model", &cfg\.model\)\]\)\.ok\(\)\?\.into\(\)'
+                r'|"[^"]+/v1/realtime/calls\?model=[^"]+"\.into\(\))',
+                '"<HTTP>/v1/realtime/calls?model=<MODEL>".into()',
+            ),
+            Change(
+                "windows/src/brain/mod.rs",
+                r"Kind::OpenAi( if live)? => Some\(P::OpenAi\)",
+                "Kind::OpenAi => Some(P::OpenAi)",
+            ),
+            Change(
+                "windows/src/brain/http.rs", rf'Kind::OpenAi => "{SITE}/v1/"', 'Kind::OpenAi => "<HTTP>/v1/"'
+            ),
+            Change("windows/src/brain/responses.rs", rf'"{ADDRESS}/v1/responses"', '"<WS>/v1/responses"'),
+        ),
+        build=("./scripts/install.sh --install-applications --open",),
+        then="In its settings, choose OpenAI and put in your key. On Windows, build it with "
+        "`.\\windows\\build.ps1 -Install` instead, and choose OpenAI under Voice too.",
     ),
     Agent(
         "deskdive",
@@ -825,16 +876,10 @@ def _check(file: Path, before: str, after: str, agent: Agent, server: Server) ->
 
 def connect(agent: Agent, server: Server, folder: Path) -> str:
     """Does it, and says what is left to do."""
-    if agent.only_here and not server.here:
-        raise Problem(
-            f"{agent.title} only talks to a model on the computer it runs on. Start one there with `openpersist up`."
-        )
     changed = change(agent, server, folder)
     if sys.platform == "darwin":
         for name, value in agent.defaults:
-            value = server.fill(value)
-            kind = ["-int"] if value.isdigit() else []
-            subprocess.run(["defaults", "write", agent.app, name, *kind, value], check=True)
+            subprocess.run(["defaults", "write", agent.app, name, server.fill(value)], check=True)
     connected = agent.values or any(not c.optional for c in agent.changes)
     said = [f"{agent.title} now uses {server.model} at {server.ws}." if connected else ""]
     for file in changed:

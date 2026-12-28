@@ -37,9 +37,10 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Echo](https://github.com/deegolol/echo) (written requests: it writes down speech itself) | 7b57c7d |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | 996fee4 |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | 18ae998 |
+| [Blueski](https://github.com/gvbytes/BlueSki) (Mac, and Windows as `blueski-windows`) | 6a4fa4f |
 | [Benson](https://github.com/kenveroworks/benson) (written requests) | be447fe |
 | [Wingsuit](https://github.com/loperdev/wingsuit) (written requests) | df6657e |
-| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | f81054c |
+| [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) (written requests) | fc9fa72 |
 | [Airglide](https://github.com/castor639/airglide) (written requests) | bcf369a |
 | [Notchling](https://github.com/Souravdey777/notchling) (written requests) | 94881c9 |
 | [open-skydive](https://github.com/Steelman-Labs/open-skydive) (Steelman, written requests) | b7ad4c9 |
@@ -67,6 +68,8 @@ What was run is the part of each agent that talks to the model. Its window, its 
 TerpPilot is the exception to most of this, because its connection is ours: [`terppilot.py`](../../src/openpersist/into/terppilot.py), which `connect` puts into it. It goes on in the same session after a break, and speaks with its own voice. It was run on Linux, where TerpPilot's parts for Windows are empty.
 
 OpenUltron, Echo and the typed requests of Freefall also use a connection of ours: [`chat.py`](../../src/openpersist/into/chat.py) and [`freefall.py`](../../src/openpersist/into/freefall.py). Their own code makes the request and reads the answer. OpenUltron was run on Linux, with its tools answered by a script.
+
+Blueski's live connections for Mac and Windows were run on Linux, as `connect` left them, over WebSockets, which is how its Mac app now talks too. The whole apps were not built. Its Windows app speaks over WebRTC when it can. Only the page of its Mac app was tried that way, in Chromium.
 
 Benson, Wingsuit, Open Voice Cursor, Airglide, Glide and OpenSkydive (nafisfaysal) are Mac apps with [`OpenpersistChat.swift`](../../src/openpersist/into/OpenpersistChat.swift), and Notchling has [`chat.mjs`](../../src/openpersist/into/chat.mjs). The files with which they ask their model were run on Linux, as `connect` left them. The whole apps were not built then. On 2026-12-28 Benson and Wingsuit were built on a Mac, with Gemma 4 E4B behind them: they answered simple typed requests and opened Calculator.
 

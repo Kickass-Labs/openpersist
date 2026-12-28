@@ -117,11 +117,11 @@ The last two flags depend on the model. If they are missing for one of these, `o
 | Inkling 2 | `--tool-call-parser=inkling`, and no `--reasoning-parser`: openpersist itself says when it may think | yes |
 | Muse Glimmer | `--tool-call-parser=muse_glimmer --reasoning-parser=muse_glimmer`. vLLM 0.36.0 only loads the full version, 60 GB | yes |
 | Nemotron 3 and 3.5 | `--tool-call-parser=qwen3_coder --reasoning-parser=nemotron_v3`, vLLM 0.36 or newer, and `--trust-remote-code`, which runs programs of NVIDIA's from Hugging Face | yes, 3.5 Super |
-| DeepSeek V4.1 | `--tool-call-parser=deepseek_v41 --reasoning-parser=deepseek_v41` | |
+| DeepSeek V4.1 | `--tool-call-parser=deepseek_v41 --reasoning-parser=deepseek_v41`, and `--tokenizer-mode=deepseek_v41`. On two GPUs also `--engram-config='{"cpu_offload":true}'`, with 256 GB of memory in the computer | yes, Flash |
 | Kimi K3 and K3.1 | `--tool-call-parser=kimi_k3 --reasoning-parser=kimi_k3` | |
-| GLM-5 | `--tool-call-parser=glm47 --reasoning-parser=glm47` | |
+| GLM-5 | `--tool-call-parser=glm47 --reasoning-parser=glm47`, and `VLLM_USE_RUST_FRONTEND=1` in front of the command: without it, vLLM 0.36.0 takes no pictures for GLM | yes, 5.3 Flash |
 | GLM-4.6V | `--tool-call-parser=glm45 --reasoning-parser=glm45` | |
-| Hy4 | `--tool-call-parser=hy_v4 --reasoning-parser=hy_v4` | |
+| Hy4 | `--tool-call-parser=hy_v4 --reasoning-parser=hy_v4`. 4.1 flash needs Tencent's own image, `vllm/vllm-openai:hy41-flash` | yes, 4.1 flash |
 | MiniMax M3 | `--tool-call-parser=minimax_m3 --reasoning-parser=minimax_m3` | |
 | Ministral 3 | `--tool-call-parser=mistral` | in llama.cpp |
 | NemoChonk | `--tool-call-parser=mistral --reasoning-parser=mistral --tokenizer-mode=mistral` | |

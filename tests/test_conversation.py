@@ -312,6 +312,27 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
     assert events[-1]["response"]["status"] == "completed"
 
 
+async def test_what_was_asked_while_the_server_was_away_is_answered_once(store, monkeypatch):
+    monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.05)
+    engine = Talker(*[[Unavailable("away")]] * 4, ["One, two."], ["Three."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        for text in ("one?", "two?"):
+            await type_text(socket, text)
+            await send(socket, "response.create")
+            if text == "one?":
+                await until(socket, "response.created")
+        first = (await until(socket, "response.done"))[-1]["response"]
+        second = (await until(socket, "response.done"))[-1]["response"]
+        await type_text(socket, "three?")
+        await send(socket, "response.create")
+        third = (await until(socket, "response.done"))[-1]["response"]
+    assert [r["status"] for r in (first, second, third)] == ["completed"] * 3
+    assert [len(r["output"]) for r in (first, second, third)] == [1, 0, 1]
+    assert "two?" in json.dumps(engine.prompts[4])
+    assert "Go on" not in json.dumps(engine.prompts)
+
+
 async def test_a_model_that_wakes_up_in_time_is_no_error(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
     engine = Talker(*[[Unavailable("starting")]] * 4, ["Hello."])
@@ -1545,6 +1566,21 @@ async def test_an_answer_comes_even_if_nothing_could_be_noted(store):
         await fill_in(url, [page(0), *(page(2, n) for n in range(8))])
     assert len(engine.prompts) == 9
     assert "It is no longer kept" in json.dumps(engine.prompts[-1])
+
+
+async def test_an_answer_comes_even_if_a_note_gets_lost_on_the_way(store):
+    """Opensky showed "Thinking" until its session ended, because nothing said how long a note may take."""
+
+    class Lost(Talker):
+        silence = 0.2
+
+        async def complete(self, *_, **__):
+            await asyncio.sleep(60)
+
+    engine = Lost(*[[press("Next")]] * 9)
+    async with asyncio.timeout(20), serving(engine, store=store, app="") as url:
+        await fill_in(url, [page(0), *(page(2, n) for n in range(8))])
+    assert len(engine.prompts) == 9
 
 
 async def test_a_question_while_a_model_waits_is_answered_as_one(store, monkeypatch):

@@ -191,6 +191,17 @@ AGENTS = {
         ("npx", "tsx", "bothari.mts", "{repo}"),
         typed_then_spoken(call("act", lines=["click 530 506"])),
     ),
+    "blueski": mac(
+        "gvbytes/BlueSki",
+        "6a4fa4f",
+        typed_then_spoken(call("desktop", steps=[{"action": "click_xy", "argument": "414,632"}])),
+    ),
+    "blueski-windows": Agent(
+        "gvbytes/BlueSki",
+        "6a4fa4f",
+        ("python", "blueski.py", "{repo}"),
+        typed_then_spoken(call("desktop", steps=[{"action": "click_xy", "argument": "414,632"}])),
+    ),
     "openskydrive": Agent(
         "OpenSkyDrive/openskydrive",
         "f1d18ba",
@@ -249,7 +260,7 @@ AGENTS = {
         ],
     ),
     "open-voice-cursor": mac(
-        "voice-cursor/open-voice-cursor", "f81054c", [["click 530 ", "506\n"], ["done Exported.\n"]]
+        "voice-cursor/open-voice-cursor", "fc9fa72", [['["click",530,', "506]\n"], ['["finish"]\n']]
     ),
     "benson": mac(
         "kenveroworks/benson",
@@ -268,7 +279,7 @@ AGENTS = {
         ],
     ),
     "glide": mac(
-        "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word "] * 2000, ["Welcome."]]
+        "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word ", 60], ["Welcome."]]
     ),
     "openskydive-nafis": mac(
         "nafisfaysal/OpenSkydive", "cbc92f4", [[step("click", target=1)], [step("done", text="Exported.")]]
