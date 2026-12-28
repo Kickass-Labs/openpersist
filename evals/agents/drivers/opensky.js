@@ -1,10 +1,10 @@
-// The live client of Opensky, Jiwa and elreco's Opendive, which share it: app/realtime.js.
+// The live client of Opensky and of the agents that grew out of it, which share it: app/realtime.js.
 const fs = require("fs"), path = require("path"), Module = require("module");
 const repo = path.resolve(process.argv[2]), files = process.env.FILES;
 const WebSocket = require(path.join(files, "node_modules/ws"));
 const load = Module._load;
 Module._load = (name, ...rest) => (name === "ws" ? WebSocket : load(name, ...rest));
-const Live = require(path.join(repo, "app/realtime.js"));
+const Live = require(path.join(repo, process.argv[3] ?? "app", "realtime.js"));
 
 const picture = "data:image/jpeg;base64," + fs.readFileSync(path.join(files, "frame.jpg")).toString("base64");
 const speech = fs.readFileSync(path.join(files, "speech24.pcm"));

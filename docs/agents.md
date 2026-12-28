@@ -21,26 +21,34 @@ The [quick start](start.md) shows both parts.
 
 | Agent | Runs on |
 | --- | --- |
-| [Freefall](#freefall) | Mac |
+| [Freefall](#freefall) | Windows, Mac |
 | [TerpPilot](#terppilot) | Windows |
+| [OpenUltron](#openultron) | Windows |
 | [Open Skydive, by Anil-matcha](#open-skydive-by-anil-matcha) | Mac |
 | [StarDive](#stardive) | Mac |
 | [DeskDive](#deskdive) | Windows, Mac, Linux |
+| [Dive Makeup](#dive-makeup) | Windows, Mac, Linux |
 | [MiniSkydive](#miniskydive) | Windows, Mac, Linux |
 | [Opensky](#opensky) | Windows, Mac, Linux |
+| [AnyDive](#anydive) | Windows, Mac, Linux |
 | [Jiwa](#jiwa) | Windows, Mac |
 | [Opendive, by elreco](#opendive-by-elreco) | Windows, Mac, Linux |
 | [Opendive, by BOT-HARI-01](#opendive-by-bot-hari-01) | Linux |
 | [OpenSkyDrive](#openskydrive) | Mac |
 | [openSkydive, by ThinkFlowLab](#openskydive-by-thinkflowlab) | Windows, Mac, Linux |
 | [Open Skydive, by Valen-Team](#open-skydive-by-valen-team) | Windows, Mac, Linux |
+| [Echo](#echo) | Windows |
+| [SkydiveKit](#skydivekit) | Mac |
+| [Lingyu](#lingyu) | Windows, Mac |
 | [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
-Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent. TerpPilot does speak, with a voice of its own.
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent. TerpPilot, OpenUltron and Echo do speak, with voices of their own.
 
 ## Freefall
+
+### On a Mac
 
 With a server somewhere else, use the [app you download](https://github.com/walidboulanouar/freefall/releases):
 
@@ -64,7 +72,21 @@ open app/build/Freefall.app
 
 The rest is the same, and any text will do as the key.
 
-Its live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
+The app's live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
+
+### On Windows
+
+In PowerShell:
+
+```
+git clone https://github.com/walidboulanouar/freefall
+cd freefall
+openpersist connect freefall
+```
+
+It prints a line that starts Freefall with a request. Put your own request in it.
+
+Agents that grew out of Freefall connect with the same command, in their folder.
 
 ## TerpPilot
 
@@ -85,6 +107,19 @@ Press Ctrl+Alt+K and type, or Ctrl+Alt+L and talk.
 TerpPilot has no live connection of its own, so this adds one: a file, and a few lines in its `src/brain.py`. Your model decides what to do. TerpPilot still listens, speaks and asks before anything risky.
 
 `update.cmd` can stop because of those lines. Then run `git stash`, update, and connect again. To go back, choose another model in its settings.
+
+## OpenUltron
+
+[Install OpenUltron](https://github.com/codeWithNitish01/OpenUltron#get-it). Then, in PowerShell, in its folder:
+
+```
+openpersist connect openultron
+& '.\Start Ultron.cmd'
+```
+
+Say or type "Pilot mode", and what to do. Your model drives the computer. Questions outside Pilot mode still go to the AI that you chose in OpenUltron.
+
+Pilot has no live connection of its own, so this adds one: a file, and a few lines in `src/ultron/server/pilot_mode.py`. An update can stop because of those lines. Then run `git stash`, update, and connect again.
 
 ## Open Skydive, by Anil-matcha
 
@@ -124,6 +159,20 @@ openpersist connect deskdive
 
 It prints the line that starts DeskDive.
 
+## Dive Makeup
+
+This needs [Go](https://go.dev/dl/) 1.27.
+
+```
+git clone https://github.com/web-casa/divemakeup
+cd divemakeup
+openpersist connect divemakeup
+go build -o bin/ ./cmd/...
+./bin/dive-launcher --lang en
+```
+
+Choose "Just show me", then OpenAI API as the platform, and paste your key. Your model circles things on your screen and explains them. "Do it for me" has no live connection: there it sends the key to OpenAI, so stay with "Just show me".
+
 ## MiniSkydive
 
 [Download MiniSkydive](https://github.com/MiG-NJU/MiniSkydive/releases) and open it. This prints what to enter:
@@ -144,6 +193,18 @@ npm ci
 ```
 
 Then run the line that `connect` printed. It starts Opensky with your key.
+
+## AnyDive
+
+```
+git clone https://github.com/jd-opensource/AnyDive
+cd AnyDive
+openpersist connect anydive
+cd anydive
+npm ci
+```
+
+Then run the line that `connect` printed, and choose OpenAI API · Realtime in its settings.
 
 ## Jiwa
 
@@ -220,6 +281,43 @@ npx install-electron
 
 Then run the line that `connect` printed, and start the live voice with OpenAI Realtime.
 
+## Echo
+
+[Install Echo](https://github.com/deegolol/echo/releases). Then, in PowerShell:
+
+```
+cd $env:LOCALAPPDATA\Echo
+openpersist connect echo
+```
+
+1. Quit Echo, and open it again.
+2. Paste your key under API keys > OpenAI in its menu.
+
+GPT-6 Luna in its menu is now your model. After an update of Echo, connect again.
+
+## SkydiveKit
+
+```
+git clone https://github.com/weishuyue/SkydiveKit
+cd SkydiveKit
+openpersist connect skydivekit
+cd desktop
+npm ci
+```
+
+Then run the line that `connect` printed, and choose OpenAI API · Realtime in its settings.
+
+## Lingyu
+
+```
+git clone https://github.com/zejazefugob456-ctrl/lingyu
+cd lingyu
+openpersist connect lingyu
+npm install
+```
+
+Then run the line that `connect` printed, and choose GPT-4o Realtime in its settings.
+
 ## Hermes Talk
 
 The voice plugin of [Hermes Agent](https://github.com/NousResearch/hermes-agent) has a setting for a server of your own. With [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk#readme) installed and `openpersist up` running:
@@ -238,7 +336,7 @@ For a server somewhere else, use its `wss://` address, and put your key in `TALK
 - **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
 - **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
 
-It changes the address, the model and what checks the key. In Freefall, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. With a server on your computer, Freefall and StarDive also go without their `check` tool, which can't look at the screen offline. The live model sees the screen itself. It never writes your key down.
+It changes the address, the model and what checks the key. In Freefall, Echo, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. With a server on your computer, Freefall and StarDive also go without their `check` tool, which can't look at the screen offline. The live model sees the screen itself. It never writes your key down.
 
 ## Any other agent
 

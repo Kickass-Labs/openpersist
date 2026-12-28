@@ -67,7 +67,8 @@ def fetch(name: str, agent: Agent, folder: Path) -> Path:
     quiet("git", "checkout", "--force", agent.commit, folder=repo)
     if agent.copy_to:
         (repo / agent.copy_to).parent.mkdir(exist_ok=True)
-        shutil.copy(HERE / "drivers" / f"{name}.rs", repo / agent.copy_to)
+        kind = Path(agent.copy_to).suffix
+        shutil.copy(HERE / "drivers" / f"{name}{kind}", repo / agent.copy_to)
     return repo
 
 
@@ -129,7 +130,7 @@ async def test(name: str, agent: Agent, folder: Path) -> bool:
                     env=env | {"HOME": str(home), "SSL_CERT_FILE": str(folder / "certificate.pem")},
                     output=output,
                 )
-            if command[0] == "cargo":  # built first, so that the time limit is only about the run
+            if command[0] in ("cargo", "go"):  # built first, so that the time limit is only about the run
                 await run(*building(command), folder=folder, env=env, output=output)
             driver = await asyncio.create_subprocess_exec(
                 *command, cwd=folder, env=env, stdout=output, stderr=subprocess.STDOUT

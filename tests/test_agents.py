@@ -83,6 +83,7 @@ def test_settings_keep_what_is_there(home):
     connect(find("freefall", home), AWAY, home)
     connect(find("freefall", home), AWAY, home)
     assert tomllib.loads(file.read_text()) == {
+        "provider": "openai-realtime:qwen3.5-9b",
         "decider": "local",
         "live_provider": "openai-realtime:qwen3.5-9b",
         "base_urls": {"google": "https://a.example", "openai": "https://live.example.com/v1"},
@@ -273,3 +274,67 @@ def test_terppilot_keeps_the_voice_that_was_chosen(terppilot):
     file.write_text('[voice]\nuse = "chatgpt"\n')
     connect(find("terppilot", terppilot), HERE, terppilot)
     assert voice() == "chatgpt"
+
+
+def test_echo_is_connected_where_it_is_installed(tmp_path, home):
+    """Its installer keeps the Python package a folder deeper than its repository does."""
+    package = tmp_path / "freefall-src/src/freefall"
+    for file in ("live/openai.py", "providers/openai_realtime.py", "../../../bridge/bridge.py"):
+        (package / file).parent.mkdir(parents=True, exist_ok=True)
+        (package / file).write_text("")
+    bridge = tmp_path / "bridge/bridge.py"
+    bridge.write_text(
+        'MODELS = {"haiku": "anthropic:x", "luna": "openai:gpt-6-luna"}\nKEYS = {"luna": ("A", "B")}\n'
+    )
+    for server in (HERE, AWAY):
+        connect(find("echo", tmp_path), server, tmp_path)
+    given = {}
+    exec(bridge.read_text(), given)  # noqa: S102
+    assert given["MODELS"] == {"haiku": "anthropic:x", "luna": "openai-realtime:qwen3.5-9b"}
+    assert "class OpenAIRealtime" in (package / "providers/openai_realtime.py").read_text()
+    assert "class Chat" in (package / "providers/openpersist_chat.py").read_text()
+    settings = tomllib.loads((home / ".config/freefall/config.toml").read_text())
+    assert (settings["provider"], settings["live_provider"]) == ("openai-realtime:qwen3.5-9b", "local:owl")
+
+
+def test_openultron_asks_us_first_and_only_once(tmp_path):
+    file = tmp_path / "src/ultron/server/pilot_mode.py"
+    file.parent.mkdir(parents=True)
+    own = "import os\ndef _stream(messages):\n    url, headers, model = b._endpoint(b.BRAIN_MODEL)\n    yield model\n"
+    file.write_text(own)
+    for server in (HERE, AWAY):
+        connect(find("openultron", tmp_path), server, tmp_path)
+    text = file.read_text()
+    assert text.count("openpersist_chat.stream(") == 1
+    assert '"https://live.example.com/v1", "qwen3.5-9b"' in text
+    compile(text, "pilot_mode.py", "exec")
+
+
+def test_dive_makeup_takes_our_address(tmp_path):
+    texts = {
+        "internal/config/config.go": 'EndpointOpenAIRealtime = "wss://api.openai.com" + OpenAIRealtimePath\n'
+        "func VerifyOfficialWSSEndpoint(raw string) error {\n",
+        "internal/adapters/realtime/openai/provider.go": 'q.Set("model", model)\n',
+    }
+    for name, text in texts.items():
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_text(text)
+    for server in (AWAY, HERE):
+        connect(find("Dive Makeup", tmp_path), server, tmp_path)
+    settings, client = ((tmp_path / name).read_text() for name in texts)
+    assert 'EndpointOpenAIRealtime = "ws://127.0.0.1:8080" + ' in settings
+    assert settings.count("return nil") == 1
+    assert client == 'q.Set("model", "gemma-4-12b")\n'
+
+
+def test_freefall_is_started_in_a_terminal_where_it_has_no_app(tmp_path, home, monkeypatch):
+    file = tmp_path / "src/freefall/live/openai.py"
+    file.parent.mkdir(parents=True)
+    file.write_text(FREEFALL)
+    (tmp_path / "src/freefall/providers").mkdir()
+    said = connect(find("freefall", tmp_path), HERE, tmp_path)
+    assert "freefall run --live" in said and "make app" not in said
+    assert (tmp_path / "src/freefall/providers/openpersist_chat.py").exists()
+    monkeypatch.setattr(agents.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: None)
+    assert "make app" in connect(find("freefall", tmp_path), HERE, tmp_path)

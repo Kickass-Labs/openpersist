@@ -55,7 +55,7 @@ class Server:
 class Change:
     """One place in an agent's code. `old` also matches what `new` makes, so that connecting again works."""
 
-    file: str
+    file: str  # <PACKAGE> stands for the folder of an agent that grew out of Freefall
     old: str  # a regular expression that is there exactly once
     new: str
     unless: str = ""  # what the file has in it when the agent already does this itself
@@ -77,16 +77,21 @@ class Agent:
     start: str = ""  # run with the key in OPENAI_API_KEY
     env: tuple[tuple[str, str], ...] = ()  # what else it is started with
     build: tuple[str, ...] = ()  # commands in its folder, after connecting
+    terminal: str = ""  # how it is started where there is no app of it, which is anywhere but on a Mac
     download: bool = False  # its ready-made app can be connected too, if the server has encryption
     then: str = ""  # what is left to do in the agent
 
 
 # Opensky, and what grew out of it. The model is written into the address, because their settings know only OpenAI's.
-OPENSKY = Change(
-    "app/realtime.js",
-    rf'"{ADDRESS}/v1/realtime\?model=" \+ encodeURIComponent\([^()]+\)',
-    '"<WS>/v1/realtime?model=" + encodeURIComponent("<MODEL>")',
-)
+def opensky(folder: str) -> Change:
+    return Change(
+        f"{folder}/realtime.js",
+        rf'"{ADDRESS}/v1/realtime\?model=" \+ encodeURIComponent\([^()]+\)',
+        '"<WS>/v1/realtime?model=" + encodeURIComponent("<MODEL>")',
+    )
+
+
+OPENSKY = opensky("app")
 AGAIN = "If you used it before, choose OpenAI's Realtime connection in its settings."
 # They ask here if a key is good before they take it.
 OPENSKY_KEY = Change(
@@ -95,15 +100,16 @@ OPENSKY_KEY = Change(
     'openai: (model) => ["<HTTP>/v1/models"]',
 )
 NPM = ("npm ci",)
+# Freefall and the many agents that grew out of it. Their Python package has another name in each.
 FREEFALL = (
     Change(
-        "src/freefall/live/openai.py",
+        "<PACKAGE>/live/openai.py",
         r'self\.base_url\.replace\("http(s://", "wss://|", "ws)", 1\)',
         'self.base_url.replace("http", "ws", 1)',
         unless="_validated_ws_url(self.base_url",
     ),
     Change(
-        "src/freefall/live/openai.py",
+        "<PACKAGE>/live/openai.py",
         r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
         'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
         unless='if url.startswith("wss://") else None',
@@ -111,16 +117,22 @@ FREEFALL = (
     # Its `check` has a second model look at the screen. Without one (`decider` below) it says yes to every question.
     # The model here sees the screen itself, and can wait for something on it, so it does without.
     Change(
-        "src/freefall/live/openai.py",
+        "<PACKAGE>/live/openai.py",
         r'"instructions": (system|"\\n"\.join\(.*\)),(?=\r?\n)',
         '"instructions": "\\n".join(s for s in system.split("\\n") if not s.startswith("- check(")),',
     ),
     Change(
-        "src/freefall/live/openai.py",
+        "<PACKAGE>/live/openai.py",
         r'for t in tools( if t\.name != "check")?(?=\r?\n)',
         'for t in tools if t.name != "check"',
     ),
 )
+# For what is typed in a terminal, they open a connection for every step. These keep one.
+FREEFALL_ADDS = (
+    ("chat.py", "<PACKAGE>/providers/openpersist_chat.py"),
+    ("freefall.py", "<PACKAGE>/providers/openai_realtime.py"),
+)
+PLANNER = ("", "provider", "openai-realtime:<MODEL>")
 FREEFALL_SETTINGS = (
     ("", "live_provider", "openai-realtime:<MODEL>"),
     ("", "decider", "local"),  # its safety check, which would otherwise ask an OpenAI model at our address
@@ -133,10 +145,12 @@ AGENTS = (
         "Freefall",
         "walidboulanouar/freefall",
         here_only=FREEFALL,
+        adds=FREEFALL_ADDS,
         settings=".config/freefall/config.toml",
-        values=FREEFALL_SETTINGS,
+        values=(*FREEFALL_SETTINGS, PLANNER),
         app="ai.freefall.app",
         build=("make app", "open app/build/Freefall.app"),
+        terminal='uv run freefall run --live --text "Open the calculator"',
         download=True,
         then="Quit Freefall if it is open, and open it again. Paste your key under Settings > Models > API keys > OPENAI_API_KEY, and turn on Live.",
     ),
@@ -196,6 +210,52 @@ AGENTS = (
         then="Close TerpPilot if it is open, and start it with start.cmd from this window. After update.cmd, run this again.",
     ),
     Agent(
+        "openultron",
+        "OpenUltron",
+        "codeWithNitish01/OpenUltron",
+        # Its Pilot has no live connection either. Its own ways of asking stay below ours.
+        (
+            Change(
+                "src/ultron/server/pilot_mode.py",
+                r"(    from ultron\.server import openpersist_chat\r?\n(    .*\r?\n)+?    return\r?\n\r?\n)?"
+                r"    url, headers, model = b\._endpoint\(b\.BRAIN_MODEL\)",
+                """    from ultron.server import openpersist_chat
+    key = os.environ.get("OPENPERSIST_KEY", "")
+    yield from openpersist_chat.stream(messages, "<HTTP>/v1", "<MODEL>", key, 400)
+    return
+
+    url, headers, model = b._endpoint(b.BRAIN_MODEL)""",
+            ),
+        ),
+        adds=(("chat.py", "src/ultron/server/openpersist_chat.py"),),
+        then="Close OpenUltron if it is open, start it from this window with & '.\\Start Ultron.cmd', and turn on Pilot.",
+    ),
+    Agent(
+        "echo",
+        "Echo",
+        "deegolol/echo",
+        # Its menu has three models by name. "GPT-6 Luna" becomes ours, or the menu would put another one back.
+        (
+            Change(
+                "bridge/bridge.py",
+                r'(?<=")luna": "[^"]+"',
+                'luna": "openai-realtime:<MODEL>"',
+            ),
+        ),
+        adds=FREEFALL_ADDS,
+        settings=".config/freefall/config.toml",
+        values=(PLANNER, ("", "decider", "local"), ("base_urls", "openai", "<HTTP>/v1")),
+        fresh=(  # what it writes by itself when there is no file
+            ("", "confirmations", True),
+            ("", "max_tokens", 4000),
+            ("", "grounder", "minicpm:http://127.0.0.1:8081/v1"),
+            ("", "live_provider", "local:owl"),
+            ("", "operator", "owl:http://127.0.0.1:8081/v1"),
+        ),
+        then="Quit Echo if it is open, and open it again. Paste your key under API keys > OpenAI in its menu, where "
+        "GPT-6 Luna now means <MODEL>. After an update of Echo, run this again.",
+    ),
+    Agent(
         "deskdive",
         "DeskDive",
         "lymvista/DeskDive",
@@ -229,6 +289,33 @@ AGENTS = (
     ),
     Agent(
         "jiwa", "Jiwa", "AryaBandhu/jiwa", (OPENSKY, OPENSKY_KEY), build=NPM, start="npm start", then=AGAIN
+    ),
+    Agent(
+        "anydive",
+        "AnyDive",
+        "jd-opensource/AnyDive",
+        (opensky("anydive/app"),),
+        build=("cd anydive", *NPM),
+        start="npm start",
+        then="Choose OpenAI API · Realtime in its settings.",
+    ),
+    Agent(
+        "skydivekit",
+        "SkydiveKit",
+        "weishuyue/SkydiveKit",
+        (opensky("desktop/app"),),
+        build=("cd desktop", *NPM),
+        start="npm start",
+        then="Choose OpenAI API · Realtime in its settings.",
+    ),
+    Agent(
+        "lingyu",
+        "Lingyu",
+        "zejazefugob456-ctrl/lingyu",
+        (OPENSKY, OPENSKY_KEY),
+        build=("npm install",),
+        start="npm start",
+        then="Choose GPT-4o Realtime in its settings.",
     ),
     Agent(
         "opendive",
@@ -271,6 +358,31 @@ AGENTS = (
         ),
         build=("scripts/bundle.sh release", "open target/OpenSkyDrive.app"),
         then="Paste your key where it asks for one.",
+    ),
+    Agent(
+        "divemakeup",
+        "Dive Makeup",
+        "web-casa/divemakeup",
+        (
+            Change(
+                "internal/config/config.go",
+                rf'EndpointOpenAIRealtime = "{ADDRESS}" \+ OpenAIRealtimePath',
+                'EndpointOpenAIRealtime = "<WS>" + OpenAIRealtimePath',
+            ),
+            # It takes only addresses that it knows, without a port.
+            Change(
+                "internal/config/config.go",
+                r"func VerifyOfficialWSSEndpoint\(raw string\) error \{( if raw == EndpointOpenAIRealtime \{ return nil \})?",
+                "func VerifyOfficialWSSEndpoint(raw string) error { if raw == EndpointOpenAIRealtime { return nil }",
+            ),
+            Change(
+                "internal/adapters/realtime/openai/provider.go",
+                r'q\.Set\("model", (model|"[^"]+")\)',
+                'q.Set("model", "<MODEL>")',
+            ),
+        ),
+        build=("go build -o bin/ ./cmd/...", "./bin/dive-launcher --lang en"),
+        then="In its settings, choose OpenAI API as the platform for live guidance, and paste your key.",
     ),
     Agent(
         "openskydive",
@@ -326,7 +438,13 @@ def find(name: str, folder: Path) -> Agent:
 
 
 def _is_in(agent: Agent, folder: Path) -> bool:
-    return all((folder / c.file).is_file() for c in agent.changes + agent.here_only)
+    return all(_place(folder, c.file).is_file() for c in agent.changes + agent.here_only)
+
+
+def _place(folder: Path, file: str) -> Path:
+    """In a copy of the code its Python package is in src. Some installed apps keep that a folder deeper."""
+    found = [p for deep in ("src/*", "*/src/*") for p in sorted(folder.glob(f"{deep}/live/openai.py"))]
+    return folder / file.replace("<PACKAGE>", found[0].parents[1].as_posix() if found else "src/freefall")
 
 
 # What a server says about itself
@@ -372,10 +490,10 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
     texts: dict[Path, str] = {}
     before: dict[Path, str] = {}
     for c in agent.changes + (agent.here_only if server.ws.startswith("ws://") else ()):
-        file = folder / c.file
+        file = _place(folder, c.file)
         if not file.is_file():
             raise Problem(
-                f"Run this in {agent.title}'s folder, which has {c.file} in it. To get it:\n\n"
+                f"Run this in {agent.title}'s folder, which has {file.relative_to(folder).as_posix()} in it. To get it:\n\n"
                 f"git clone https://github.com/{agent.repository}"
             )
         if file not in texts:
@@ -390,7 +508,11 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
                 "docs/agents.md says how to connect it by hand."
             )
     for ours, place in agent.adds:
-        file = folder / place
+        file = _place(folder, place)
+        if agent.download and not file.parent.is_dir():  # the ready-made app does without
+            if not server.ws.startswith("wss://"):  # but its own file there takes only encrypted addresses
+                agent = replace(agent, values=tuple(v for v in agent.values if v != PLANNER))
+            continue
         before[file] = file.read_text(encoding="utf-8") if file.exists() else ""
         texts[file] = (Path(__file__).parent / "into" / ours).read_text(encoding="utf-8")
     if agent.settings:
@@ -470,6 +592,9 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
     said = [f"{agent.title} now uses {server.model} at {server.ws}." if agent.values or agent.changes else ""]
     for file in changed:
         said.append(f"  changed {file.relative_to(folder) if file.is_relative_to(folder) else file}")
+    terminal = agent.terminal and sys.platform != "darwin"
+    if terminal:
+        agent = replace(agent, build=(), start=agent.terminal, then="")
     commands = [] if agent.download and server.ws.startswith("wss://") else list(agent.build)
     if agent.start:
         commands.append(starting(agent, server.key))

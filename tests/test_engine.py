@@ -190,6 +190,42 @@ async def test_a_whole_call_counts_even_if_the_model_went_on_until_it_was_cut_of
     assert [part for part in got if isinstance(part, list)] == ([whole] if counts else [])
 
 
+STEP = {"type": "object", "properties": {"text": {"type": "string"}, "at": {"type": "array", "maxItems": 2}}}
+
+
+def steps(most):
+    properties = {"steps": {"type": "array", "maxItems": most, "items": STEP}, "all": {"type": "array"}}
+    return TOOL | {"parameters": {"type": "object", "properties": properties}}
+
+
+@pytest.mark.parametrize("size", [1, 7, 1000])
+@pytest.mark.parametrize(
+    ("most", "written", "kept"),
+    [
+        (1, '{"steps":[{"text":"left"},{"text":"left"},{"te', '{"steps":[{"text":"left"}]}'),
+        (2, '{"steps":[{"text":"a"},{"text":"b"},{"te', '{"steps":[{"text":"a"},{"text":"b"}]}'),
+        (2, '{"steps":[{"text":"a"},{"text":"b"}]}', '{"steps":[{"text":"a"},{"text":"b"}]}'),
+        (1, r'{"steps":[{"text":"],\\\"[,"},{"te', r'{"steps":[{"text":"],\\\"[,"}]}'),
+        (
+            1,
+            '{"steps":[{"at":[1,2],"text":"a"}],"all":[1,2,3]}',
+            '{"steps":[{"at":[1,2],"text":"a"}],"all":[1,2,3]}',
+        ),
+        (3, '{"steps":[{"at":[1,2,3', '{"steps":[{"at":[1,2]}]}'),
+    ],
+)
+async def test_a_call_ends_where_its_list_is_full(most, written, kept, size):
+    """Gemma 4 12B wrote one step again and again for a tool that takes one, and llama.cpp let it."""
+    parts = [written[i : i + size] for i in range(0, len(written), size)]
+    first = delta(tool_calls=[{"index": 0, "id": "a", "function": {"name": "press", "arguments": ""}}])
+    rest = [delta(tool_calls=[{"index": 0, "function": {"arguments": part}}]) for part in parts]
+    text = lines(first, *rest, delta("length"))
+    engine = answered_by(VLLM("https://a", "m"), lambda _: httpx.Response(200, text=text))
+    got = [part async for part in engine.stream([], [steps(most)])]
+    assert "".join(part.arguments for part in got if isinstance(part, Piece)) == kept
+    assert got[-1] == [{"name": "press", "arguments": kept}]
+
+
 @pytest.mark.parametrize("numbered", [True, False])
 async def test_calls_are_put_together_however_a_server_sends_them(numbered):
     parts = [
