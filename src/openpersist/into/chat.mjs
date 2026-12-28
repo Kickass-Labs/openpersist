@@ -215,14 +215,12 @@ class Session {
       if (event.type === 'response.output_text.delta') {
         text += event.delta;
         yield { text: event.delta };
-      } else if (event.type === 'response.output_text.done') {
-        this.held.push({ kind: 'assistant', text: event.text, id: event.item_id });
       } else if (event.type === 'response.function_call_arguments.done' && response.tools) {
+        this.held.pop();
         this.send('conversation.item.delete', { item_id: event.item_id });
         yield { text: event.arguments };
       } else if (event.type === 'response.function_call_arguments.done') {
-        const { name, call_id, item_id } = event;
-        this.held.push({ kind: 'call', call: call_id, name, arguments: event.arguments, id: item_id });
+        const { name, call_id } = event;
         calls++;
         yield { call: { id: call_id, type: 'function', function: { name, arguments: event.arguments } } };
       } else if (event.type === 'error') {
@@ -271,6 +269,10 @@ class Session {
     signal?.throwIfAborted();
     const event = this.events.shift();
     if (event.type === 'response.done') this.answering = false;
+    // What the model wrote is in the session too, also when nobody waits for it.
+    const { item_id: id, call_id: call, name, text } = event;
+    if (event.type === 'response.output_text.done') this.held.push({ kind: 'assistant', text, id });
+    if (event.type === 'response.function_call_arguments.done') this.held.push({ kind: 'call', call, name, arguments: event.arguments, id });
     return event;
   }
 

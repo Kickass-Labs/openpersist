@@ -173,6 +173,7 @@ TAKE_NOTE = (
     "read there. Leave out buttons, menus and advice. If nothing there is needed, write only: nothing"
 )
 OLD_FRAME = "(An older frame of the screen.)"
+LEFT = "Unknown: the user said something new before this had a result."
 FORGOTTEN = {
     "input_audio": "(The user said something here. The recording is no longer kept.)",
     "image_url": "(The user sent a picture here. It is no longer kept.)",
@@ -388,6 +389,9 @@ class Conversation:
         self._frame: dict | None = None  # the newest frame, unless an answer has already been given on it
         self._shown = ""  # the last frame we were sent
         self._calls: dict[str, dict] = {}  # calls whose result we are waiting for
+        self._left: dict[
+            str, dict
+        ] = {}  # what stands for the results of calls that the client was talked out of
         self._live = False  # whether the client shows a screen, also as messages with only a picture
         self._result_at: float | None = None  # when the last result came, until a picture comes after it
         self._pictured = asyncio.Event()
@@ -523,6 +527,8 @@ class Conversation:
                     self._add_report(data)
                 case "result":
                     self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
+                case "left":
+                    self._leave_calls()
                 case "deleted":
                     self._remove(data["id"], data.get("was_screen", False))
 
@@ -596,9 +602,20 @@ class Conversation:
         if self._reports.pop(call_id, None):
             self._items[id] = _result_item(id, call_id, output)
             return
+        if message := self._left.pop(call_id, None):  # it comes after all
+            message["content"] = output
+            self._items[id] = _result_item(id, call_id, output)
+            return
         self._history.append(_whole(id, role="tool", tool_call_id=call_id, content=output))
         self._items[id] = _result_item(id, call_id, output)
         del self._calls[call_id]
+
+    def _leave_calls(self) -> None:
+        """Goes on without the results that are still missing."""
+        for call_id in self._calls:
+            self._left[call_id] = _whole("", role="tool", tool_call_id=call_id, content=LEFT)
+            self._history.append(self._left[call_id])
+        self._calls = {}
 
     def _remove(self, id: str, was_screen: bool = False) -> None:
         """Takes an item out of everything the model is shown. A picture of the screen leaves a word in its place."""
@@ -617,6 +634,7 @@ class Conversation:
             self._history = [m for m in self._history if m.get("tool_call_id") != call_id]
             self._items = {i: item for i, item in self._items.items() if item.get("call_id") != call_id}
             self._reports.pop(call_id, None)
+            self._left.pop(call_id, None)
             if self._calls.pop(call_id, None):
                 self._changed.set()  # an answer may have been waiting for it
         elif item["role"] == "assistant":
@@ -1060,16 +1078,20 @@ class Conversation:
     async def _add_new_item(self, id: str, item: dict, before: str | None) -> None:
         if item.get("type") == "function_call_output":
             call_id, output = item.get("call_id"), item.get("output")
-            if not isinstance(call_id, str) or call_id not in {**self._calls, **self._reports}:
+            if not isinstance(call_id, str) or call_id not in {
+                **self._calls,
+                **self._reports,
+                **self._left,
+            }:
                 raise BadEvent("no call with this call_id is waiting for a result")
             if not isinstance(output, str) or len(output) > MAX_TEXT_CHARS:
                 raise BadEvent(f"output must be text of at most {MAX_TEXT_CHARS} characters")
             if id in self._items:
                 raise BadEvent("another item has this id")
             await self._save("result", {"id": id, "call_id": call_id, "output": output})
-            report = call_id in self._reports
+            waited_for = call_id in self._calls
             self._add_result(id, call_id, output)
-            if report:
+            if not waited_for:
                 return await self._send_item(self._items[id], before)
             if self._live:
                 self._result_at = time.monotonic()
@@ -1180,6 +1202,11 @@ class Conversation:
             or not all(isinstance(v, str) and len(k) <= 64 and len(v) <= 512 for k, v in metadata.items())
         ):
             raise BadEvent("metadata must be at most 16 names with text of at most 512 characters")
+        # An agent that the user talks to while it carries out a call drops that call and asks anew. Opensky never says
+        # how it went, and waiting for that would leave it without an answer for good.
+        if self._calls and any(part.item_id not in self._pictures for part in self._said):
+            await self._save("left", {})
+            self._leave_calls()
         self._once = replace(once, metadata=metadata) if options else None
         self._asked = True
         self._notice_streams()

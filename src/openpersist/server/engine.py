@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from openpersist import actions
+from openpersist.server.bare import BareCall
 from openpersist.server.early import Early
 from openpersist.server.form import MARK, NUMBER, Forms, form, kinds, value
 
@@ -428,7 +429,7 @@ class ModelServer:
         lists: dict[int, Lists] = {}
         given = {tool["name"]: tool["parameters"] for tool in tools}
         full = False  # whether a call was ended because its list was full
-        thoughts = Thoughts()
+        thoughts, bare = Thoughts(), BareCall([*given])
         used, too_long, complete, thought = None, False, False, False
         try:
             async with self._http.stream(
@@ -468,7 +469,7 @@ class ModelServer:
                             complete, too_long = True, reason == "length"
                         delta = choice.get("delta") or {}
                         thought = thought or _thought(delta)
-                        if text := thoughts.without(delta.get("content") or ""):
+                        if text := bare.without(thoughts.without(delta.get("content") or "")):
                             yield text
                         for part in delta.get("tool_calls") or ():
                             index = part.get("index")
@@ -496,8 +497,10 @@ class ModelServer:
             raise Unavailable(f"model server unreachable: {type(e).__name__}") from e
         if not complete:  # cut off on the way, although the connection was closed properly
             raise Unavailable("model server broke off in the middle of an answer")
-        if text := thoughts.rest():
+        if text := bare.without(thoughts.rest()) + bare.rest():
             yield text
+        if bare.call and not calls:
+            calls = {0: bare.call}
         # GLM-4.6V-Flash sometimes ends an answer with a closing marker, without a thought in it.
         thoughts.leaked = thoughts.leaked and (thoughts.followed or bool(calls))
         self.shows_thoughts = thoughts.leaked
@@ -773,6 +776,8 @@ class LlamaCpp(ModelServer):
             answer = r.raise_for_status().json()
             message = answer["choices"][0]["message"]
             [call] = message.get("tool_calls") or [None]
+            if call is None:  # it was written as text, and the next one may not be
+                forms.made = {name: made for name, made in forms.made.items() if made}
             if call is None or message.get("content"):
                 return
             [tool] = [tool for tool in tools if tool["name"] == call["function"]["name"]]

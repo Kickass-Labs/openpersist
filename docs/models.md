@@ -22,6 +22,7 @@ A session stays with the model it started on. To switch, start another session.
 | `gemma-4-12b` | yes | NVIDIA card with 16 GB, or a Mac with 24 GB | Almost everything. Start here |
 | `gemma-4-e4b` | yes | NVIDIA card with 8 GB, or a Mac with 16 GB | Smaller computers |
 | `gemma-4-e2b` | yes | Less than that | Trying it out |
+| `nemotron-3.5-bolt-e4b` | no | The same as `gemma-4-e4b` | An alternative to it, from NVIDIA |
 | `gemma-4-26b` | no | NVIDIA card with 24 GB, or with 16 GB and 32 GB in the computer | More careful than the others, and slower |
 | `qwen4-35b-a3b` | no | The same, and 33 GB on the disk | The newest Qwen |
 | `qwen3.8-27b` | no | NVIDIA card with 24 GB | Using a computer |
@@ -97,6 +98,8 @@ Each of these fits on one GPU, and ran in vLLM with openpersist. [How fast and h
 
 If your app has a function for scrolling, say in its description which way a positive number goes. Holo4 took a negative one for down each time.
 
+If you try Holo-3.1, end each request with "Use your function." Without it, the 4B called one in 1 of 10 requests, and with it in 10 of 10.
+
 With Holo4, MiniCPM-V and Ling, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
 
 [How to start them](server.md#start-the-model-server). Kimi K3.1 Pro, DeepSeek V4.1 Flash, Hy4.1 and GLM-5.3-Flash need several GPUs. We have not run them.
@@ -150,7 +153,7 @@ This is mostly from the models' chat templates, which we ran with a session's me
 
 ## Models that don't work
 
-Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
+Fara1.5 4B calls functions, but repeats a call after it was told the result. SenseNova Loop 9B needs a newer llama.cpp than the one that `openpersist up` downloads. Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
 
 Qwen2.5-VL, InternVL3.5 and SmolVLM2 come with a chat template that leaves out functions without a word, so they can't call any. `openpersist up` notices this when it tries them.
 

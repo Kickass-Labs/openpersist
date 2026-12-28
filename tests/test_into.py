@@ -3,6 +3,7 @@
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,9 @@ from service import serving
 from test_conversation import FOREVER, Talker
 
 from openpersist.into import chat
+
+sys.modules["openpersist.into.openpersist_chat"] = chat  # its name in an agent
+from openpersist.into import calls
 
 
 def said(role, content):
@@ -155,3 +159,78 @@ async def test_the_same_picture_again_does_not_hide_what_was_done(from_javascrip
     )
     last = str(from_javascript.engine.prompts[-1])
     assert "Clicked." in last and "Now?" in last
+
+
+PRESS = {"type": "function", "function": {"name": "press", "parameters": {"type": "object"}, "strict": True}}
+
+
+@pytest.fixture
+async def client(store):
+    """What takes the place of OpenAI's client in Python."""
+    async with serving(engine := Talker(), store=store, app="") as url:
+        client = calls.Client(url.replace("ws", "http", 1).split("/realtime")[0], "test")
+        client.engine = engine
+
+        async def ask(*messages, tools=(PRESS,)):
+            asked = {"model": "test", "messages": messages, "tools": tools}
+            answer = await asyncio.to_thread(client.chat.completions.create, **asked)
+            return answer.choices[0]
+
+        client.ask = ask
+        yield client
+        if client.session.socket:
+            client.session.loop.call_soon_threadsafe(client.session._leave)
+
+
+def called(call):
+    function = {"name": call.function.name, "arguments": call.function.arguments}
+    return said("assistant", None) | {
+        "tool_calls": [{"id": call.id, "type": "function", "function": function}]
+    }
+
+
+async def test_functions_are_called_and_their_results_come_back(client):
+    client.engine.answers = [[[{"name": "press", "arguments": "{}"}]], ["Done."], ["Yes."]]
+    first = [said("system", "Help."), seen("Press Export")]
+    choice = await client.ask(*first)
+    assert choice.finish_reason == "tool_calls"
+    [call] = choice.message.tool_calls
+    socket, held = client.session.socket, client.session.held[0]["id"]
+    result = said("tool", "Pressed.") | {"tool_call_id": call.id}
+    choice = await client.ask(*first, called(call), result, seen("Screen now"))
+    assert (choice.message.content, choice.finish_reason) == ("Done.", "stop")
+    # Its old pictures are words now, and the session still knows what it said.
+    old = said(
+        "user", [*seen("Press Export")["content"][:1], {"type": "text", "text": "[older one removed]"}]
+    )
+    more = called(call), result, seen("Screen now"), said("assistant", "Done."), said("user", "Sure?")
+    assert (await client.ask(first[0], old, *more)).message.content == "Yes."
+    assert client.session.socket is socket and client.session.held[0]["id"] == held
+    last = str(client.engine.prompts[-1])
+    assert "Pressed." in last and "Sure?" in last and "older one" not in last and "You called" not in last
+
+
+async def test_calls_from_before_a_break_are_told_in_words(client):
+    client.engine.answers = [["Done."]]
+    call = calls.SimpleNamespace(id="call_1", function=calls.SimpleNamespace(name="press", arguments="{}"))
+    result = said("tool", "Pressed.") | {"tool_call_id": "call_1"}
+    await client.ask(said("user", "Press Export"), called(call), result)
+    last = str(client.engine.prompts[-1])
+    assert "You called press with {}" in last and "The result of your call: Pressed." in last
+
+
+async def test_what_a_stopped_answer_wrote_is_gone(client):
+    client.engine.answers = [["Half ", FOREVER], ["Whole."]]
+    answer = client.chat.completions.create(messages=[said("user", "a")], stream=True)
+    assert (await asyncio.to_thread(next, answer)).choices[0].delta.content == "Half "
+    answer.close()
+    assert (await client.ask(said("user", "a"), said("user", "b"))).message.content == "Whole."
+    assert "Half" not in str(client.engine.prompts[-1])
+    assert len(client.engine.prompts) == 2
+
+
+async def test_what_a_stopped_answer_wrote_is_gone_in_javascript(from_javascript):
+    from_javascript.engine.answers = [["Half ", FOREVER], ["Whole."]]
+    answers = await from_javascript({"stop": [said("user", "a")]}, [said("user", "a"), said("user", "b")])
+    assert answers["said"] == ["Half ", "Whole."]
+    assert "Half" not in str(from_javascript.engine.prompts[-1])

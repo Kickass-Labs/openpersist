@@ -48,7 +48,7 @@ class Chat:
             for again in (True, False):
                 try:
                     whole = False
-                    await self._agree(_split(messages))
+                    await self._agree(messages)
                     whole = True
                     async for piece in self._answer(most):
                         again = False
@@ -71,12 +71,8 @@ class Chat:
 
     async def _agree(self, messages):
         """Makes the session hold exactly these messages."""
-        if self.loop is not asyncio.get_running_loop():
-            self.socket = None
-        if self.socket is None:
-            await self._open()
-        while self.answering:
-            await self._event()
+        await self._ready()
+        messages = _split(messages)
         rules = messages.pop(0)[1][0]["text"] if messages and messages[0][0] == "system" else ""
         if rules != self.rules:
             session = {"type": "realtime", "output_modalities": ["text"], "instructions": rules}
@@ -94,6 +90,14 @@ class Chat:
             self.held.append((id, (role, content)))
             item = {"type": "message", "role": role, "content": content, "id": id}
             await self._send("conversation.item.create", item=item)
+
+    async def _ready(self):
+        if self.loop is not asyncio.get_running_loop():
+            self.socket = None
+        if self.socket is None:
+            await self._open()
+        while self.answering:
+            await self._event()
 
     async def _answer(self, most):
         asked = f"ask_{uuid.uuid4().hex[:20]}"
@@ -120,16 +124,19 @@ class Chat:
 
     async def _event(self):
         try:
-            async with asyncio.timeout(SILENCE):
-                event = json.loads(await self.socket.recv())
-        except TimeoutError as e:
+            event = json.loads(await asyncio.wait_for(self.socket.recv(), SILENCE))
+        except asyncio.TimeoutError as e:  # noqa: UP041 - another one before Python 3.11
             self._leave()
             raise Failed(f"{self.model} took too long to answer.") from e
-        if event["type"] == "response.output_item.added":
-            self.held.append((event["item"]["id"], None))
-        elif event["type"] == "response.done":
+        self._note(event)
+        if event["type"] == "response.done":
             self.answering = False
         return event
+
+    def _note(self, event):
+        """What the model wrote is in the session too, also when nobody waits for it."""
+        if event["type"] == "response.output_item.added":
+            self.held.append((event["item"]["id"], None))
 
     async def _open(self):
         url = f"{self.address.replace('http', 'ws', 1)}/realtime?{urlencode({'model': self.model})}"
@@ -214,19 +221,35 @@ def free_chat(address, model, key=""):
 _loop = None
 
 
-def stream(messages, address, model, key="", most=4096):
-    """Gives the answer to `messages` in pieces, on the thread that asks."""
+def stream(messages, address, model, key="", most=4096, about=None):
+    """Gives the answer to `messages` in pieces, on the thread that asks. `about` is told how it went."""
+
+    async def ask():
+        chat = free_chat(address, model, key)
+        async for piece in chat.ask(messages, most):
+            yield piece
+        if about is not None:
+            about.update(cut=chat.cut, usage=chat.usage)
+
+    return from_thread(ask())
+
+
+def from_thread(parts):
+    """What an asynchronous generator gives, on a thread that knows nothing of asyncio."""
     global _loop
     if _loop is None:
         _loop = asyncio.new_event_loop()
         threading.Thread(target=_loop.run_forever, daemon=True, name="openpersist").start()
     pieces = queue.SimpleQueue()
 
-    async def ask():
-        async for piece in free_chat(address, model, key).ask(messages, most):
-            pieces.put(piece)
+    async def pass_on():
+        try:
+            async for piece in parts:
+                pieces.put(piece)
+        finally:
+            await parts.aclose()
 
-    answer = asyncio.run_coroutine_threadsafe(ask(), _loop)
+    answer = asyncio.run_coroutine_threadsafe(pass_on(), _loop)
     answer.add_done_callback(lambda _: pieces.put(None))
     try:
         yield from iter(pieces.get, None)

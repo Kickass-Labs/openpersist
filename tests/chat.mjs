@@ -7,6 +7,15 @@ const { fetch } = await import(pathToFileURL(file).href);
 const url = `${address}/v1/chat/completions`;
 const said = [];
 for (const messages of JSON.parse(readFileSync(0, 'utf8'))) {
+  if (messages.stop) {
+    const body = JSON.stringify({ messages: messages.stop, stream: true });
+    const reader = (await fetch(url, { method: 'POST', body })).body.getReader();
+    let text = '';
+    while (!text) text = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)).choices[0].delta.content;
+    said.push(text);
+    await reader.cancel();
+    continue;
+  }
   const answer = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer none' }, body: JSON.stringify({ messages }) });
   said.push((await answer.json()).choices[0].message.content);
 }
