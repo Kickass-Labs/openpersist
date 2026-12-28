@@ -48,6 +48,9 @@ class Forms:
         # in one token with the name. Qwen has one for "=open" and none for "=switch". Behind a "=" that was put there
         # for it, it switched the light instead of opening an app.
         self.openings: dict[int, tuple[str, str]] = {}
+        # What stands before the last mark in an opening, if there is something, and the token of that mark. Gemma's empty
+        # thought may end in words as well as in a call, so there it is asked again. Else it would call again and again.
+        self.turns: dict[str, tuple[str, int]] = {}
         self.after: dict[str, tuple[str, str]] = {}  # the same by the role of the message before
         self.missing = False  # whether the model just began in another way
         self._plain = [tool["name"] for tool in tools if kinds(tool) == {}]
@@ -57,9 +60,11 @@ class Forms:
     def usable(self) -> bool:
         return bool(self.trust and self.made and all(self.made.values()))
 
-    def add(self, new: Form, start: int, after: str, sure: int) -> None:
+    def add(self, new: Form, start: int, after: str, sure: int, turn: tuple[str, int] = ("", 0)) -> None:
         """`sure` is how much of its opening always ends with a token, whatever function follows."""
         self.after[after] = self.openings.setdefault(start, (new.opening[:sure], new.opening[sure:]))
+        if turn[0]:
+            self.turns[self.after[after][0]] = turn
         self.made[new.name] = new
         if not new.blanks:  # the others without arguments are written alike
             for name in self._plain:

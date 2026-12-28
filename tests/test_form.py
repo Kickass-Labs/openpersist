@@ -284,6 +284,20 @@ async def test_a_model_may_begin_its_call_in_two_ways():
     assert (server.full, server.shown) == (2, 2)
 
 
+async def test_an_empty_thought_can_end_in_words():
+    """Gemma 4 12B thinks nothing before it says "Done", too. It was made to call something again and again instead."""
+    server = Server("<thought></thought><call>@left()")
+    server.together = "<[^<>]+>"
+    engine, moves = await engine_with(server), [tool(name) for name in ("left", "right")]
+    await says(engine, moves)
+    server.writes = ["<thought></thought>Done"]
+    assert (await says(engine, moves))[0] == []
+    assert server.asked == ["", "<thought></thought>"]
+    server.asked, server.writes = [], ["<thought></thought><call>@right()"]
+    assert (await says(engine, moves))[0] == [("right", {})]
+    assert server.full == 2
+
+
 async def test_if_there_has_to_be_one_call_the_name_is_all_that_is_asked_for():
     server = Server("@left()")
     engine, moves = await engine_with(server), [tool(name) for name in ("left", "right", "up", "down")]

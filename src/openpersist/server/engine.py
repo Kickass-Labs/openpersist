@@ -23,7 +23,7 @@ import httpx
 
 from openpersist import actions
 from openpersist.server.early import Early
-from openpersist.server.form import NUMBER, Forms, form, kinds, value
+from openpersist.server.form import MARK, NUMBER, Forms, form, kinds, value
 
 log = logging.getLogger(__name__)
 
@@ -791,7 +791,12 @@ class LlamaCpp(ModelServer):
                         return
                     ends &= set(accumulate(map(len, pieces)))
                 if ends:
-                    forms.add(new, start, after=messages[-1]["role"], sure=max(ends))
+                    at, turn = 0, ("", 0)
+                    for token in tokens:
+                        if at < max(ends) and MARK.fullmatch(token["piece"]):
+                            turn = whole[:at], token["id"]
+                        at += len(token["piece"])
+                    forms.add(new, start, after=messages[-1]["role"], sure=max(ends), turn=turn)
         except (httpx.HTTPError, ValueError, LookupError, TypeError) as e:
             log.info("%s: its calls are written in full: %s", self.model, type(e).__name__)
 
@@ -856,6 +861,10 @@ class LlamaCpp(ModelServer):
             if not opening:
                 _, tokens, _ = await more(prompt)
                 opening = forms.openings.get(tokens[0]) if tokens else None
+                if opening and opening[0] in forms.turns:
+                    so_far, mark = forms.turns[opening[0]]
+                    if (await more(prompt + so_far))[1] != [mark]:
+                        return None  # it says something
             if not opening:
                 forms.missing = True
                 return None
