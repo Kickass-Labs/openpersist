@@ -191,6 +191,17 @@ AGENTS = {
         ("npx", "tsx", "bothari.mts", "{repo}"),
         typed_then_spoken(call("act", lines=["click 530 506"])),
     ),
+    "blueski": mac(
+        "gvbytes/BlueSki",
+        "6a4fa4f",
+        typed_then_spoken(call("desktop", steps=[{"action": "click_xy", "argument": "414,632"}])),
+    ),
+    "blueski-windows": Agent(
+        "gvbytes/BlueSki",
+        "6a4fa4f",
+        ("python", "blueski.py", "{repo}"),
+        typed_then_spoken(call("desktop", steps=[{"action": "click_xy", "argument": "414,632"}])),
+    ),
     "openskydrive": Agent(
         "OpenSkyDrive/openskydrive",
         "f1d18ba",

@@ -59,6 +59,33 @@ PARTS = {
         ["Planning", "Domain", ("ControlRoles", "enum ControlRole", "\n    static func labels")],
         ((r"import FoundationModels\n|@Generable\n|    @Guide\((.|\n)*?\)\n(?=    var )", ""),),
     ),
+    "blueski": (
+        "app/Sources",
+        [
+            "GeminiLive",
+            "Providers",
+            ("RealtimeWebRTC", "enum RealtimeWebRTCProtocol", "\n/// Offscreen"),
+            ("KeychainStore", "enum SecretRedactor", "\n/// Optional macOS"),
+            ("CodexAppServer", "struct ToolOutcome", "\n    private let lock"),
+            (
+                "CodexAppServer",
+                "private static func desktopToolSchema",
+                "\n    private static let baseInstructions",
+            ),
+            ("Keys", "struct Shortcut", "\n/// Window-relative"),
+            ("Keys", "struct ActionExecutionReceipt", "\nenum Tier1"),
+            ("Planner", "struct Decision", "\n/// Async"),
+            ("Planner", "enum AgentError", "\nenum Planner"),
+            ("Voice", "enum VoiceTurn", "\n    static let moveGestures"),
+        ],
+        (
+            (
+                r"(?=struct ToolOutcome|private static func desktopToolSchema)",
+                "extension CodexAppServer {\n    ",
+            ),
+            (r"task\.receive \{", "task.receiveWhole {"),
+        ),
+    ),
 }
 SKIP = {"Microphone", "VoiceInput", "ResponsesSocket", "Prompt"}  # unless a part of it is named
 
@@ -78,8 +105,10 @@ def sources(repo: Path, name: str, to: Path) -> list[Path]:
             for pattern, other in differences:
                 text = re.sub(pattern, other, text)
             texts[path.name] = texts.get(path.name, "import Foundation\n") + text
-    ours = next((repo / folder).rglob("OpenpersistChat.swift"))
-    texts[ours.name] = ours.read_text()
+    for ours in (repo / folder).rglob(
+        "OpenpersistChat.swift"
+    ):  # not in those with a live connection of their own
+        texts[ours.name] = ours.read_text()
     texts["main.swift"] = (HERE / "mac" / f"{name}.swift").read_text()
     for file, text in texts.items():
         (to / file).write_text(text)

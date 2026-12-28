@@ -64,6 +64,7 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Echo](https://github.com/deegolol/echo) | Windows | `openpersist connect echo` | [Steps](docs/agents.md#echo) |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | Mac | `openpersist connect skydivekit` | [Steps](docs/agents.md#skydivekit) |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | Windows, Mac | `openpersist connect lingyu` | [Steps](docs/agents.md#lingyu) |
+| [Blueski](https://github.com/gvbytes/BlueSki) | Windows, Mac | `openpersist connect blueski` | [Steps](docs/agents.md#blueski) |
 | [Benson](https://github.com/kenveroworks/benson) | Mac | `openpersist connect benson` | [Steps](docs/agents.md#benson) |
 | [Wingsuit](https://github.com/loperdev/wingsuit) | Mac | `openpersist connect wingsuit` | [Steps](docs/agents.md#wingsuit) |
 | [Open Voice Cursor](https://github.com/voice-cursor/open-voice-cursor) | Mac | `openpersist connect open-voice-cursor` | [Steps](docs/agents.md#open-voice-cursor) |

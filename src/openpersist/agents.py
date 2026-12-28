@@ -478,6 +478,62 @@ AGENTS = (
         then="Put these into its .env, and start it again:\n  OPENAI_BASE_URL=<HTTP>/v1\n  OPENAI_MODEL=<MODEL>\n"
         "  OPENAI_API_KEY=your key",
     ),
+    # Its live connection is the one for OpenAI's Realtime models, and it takes a model with another name for one that has
+    # none. The small questions beside it go to addresses that we don't have. This keeps your key away from OpenAI.
+    Agent(
+        "blueski",
+        "Blueski",
+        "gvbytes/BlueSki",
+        (
+            Change(
+                "app/Sources/GeminiLive.swift",
+                rf'"{ADDRESS}/v1/realtime\?model=[^"]+"',
+                '"<WS>/v1/realtime?model=<MODEL>"',
+            ),
+            # Over WebRTC it draws a picture once, and a still screen then never arrives.
+            Change(
+                "app/Sources/GeminiLive.swift",
+                r"if primaryMode == \.openAIRealtime && voiceEnabled( && false)? \{",
+                "if primaryMode == .openAIRealtime && voiceEnabled && false {",
+            ),
+            Change(
+                "app/Sources/Providers.swift",
+                r'return (low\.contains\("realtime"\) \|\| low\.contains\("terra"\) \|\| hasCustomRTC|!low\.isEmpty)',
+                "return !low.isEmpty",
+            ),
+            Change(
+                "app/Sources/Providers.swift",
+                r'base = "https?://[^/"\\]+/v1/"',
+                'base = "<HTTP>/v1/"',
+            ),
+            Change(
+                "app/Sources/OpenAIResponsesSocket.swift", rf'"{ADDRESS}/v1/responses"', '"<WS>/v1/responses"'
+            ),
+            Change(
+                "windows/src/voice/live.rs",
+                rf'Wire::OpenAi => (with_model\("{ADDRESS}/v1/realtime"\)\?|"{ADDRESS}/v1/realtime\?model=[^"]+"\.into\(\)),',
+                'Wire::OpenAi => "<WS>/v1/realtime?model=<MODEL>".into(),',
+            ),
+            Change(
+                "windows/src/voice/live.rs",
+                r'(url::Url::parse_with_params\("[^"]+/v1/realtime/calls", \[\("model", &cfg\.model\)\]\)\.ok\(\)\?\.into\(\)'
+                r'|"[^"]+/v1/realtime/calls\?model=[^"]+"\.into\(\))',
+                '"<HTTP>/v1/realtime/calls?model=<MODEL>".into()',
+            ),
+            Change(
+                "windows/src/brain/mod.rs",
+                r"Kind::OpenAi( if live)? => Some\(P::OpenAi\)",
+                "Kind::OpenAi => Some(P::OpenAi)",
+            ),
+            Change(
+                "windows/src/brain/http.rs", rf'Kind::OpenAi => "{SITE}/v1/"', 'Kind::OpenAi => "<HTTP>/v1/"'
+            ),
+            Change("windows/src/brain/responses.rs", rf'"{ADDRESS}/v1/responses"', '"<WS>/v1/responses"'),
+        ),
+        build=("./scripts/install.sh --install-applications --open",),
+        then="In its settings, choose OpenAI and put in your key. On Windows, build it with "
+        "`.\\windows\\build.ps1 -Install` instead, and choose OpenAI under Voice too.",
+    ),
     Agent(
         "deskdive",
         "DeskDive",
