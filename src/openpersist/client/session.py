@@ -107,7 +107,7 @@ async def connect(
         raise SessionError("WebRTC needs more packages; install openpersist[webrtc]")
     if early is not None and pause is None:
         raise ValueError("early needs a pause, because something has to end what is said")
-    server = server or os.environ.get("OPENPERSIST_SERVER", HERE)
+    server = server or os.environ.get("OPENPERSIST_SERVER") or HERE
     known = {t.name: t for t in map(tool, tools)}
     turns = None if pause is None else {"type": "server_vad", "silence_duration_ms": int(pause * 1000)}
     if early is not None:

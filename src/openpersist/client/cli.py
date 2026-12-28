@@ -11,7 +11,10 @@ try:
     from openpersist.client.session import HERE
 except ModuleNotFoundError:
     sys.exit(
-        'This command needs a browser: pip install "openpersist[browser]" && playwright install chromium'
+        "This command needs a browser:\n\n"
+        'uv tool install "openpersist[browser]" --with-executables-from playwright\n'
+        "playwright install chromium\n\n"
+        'With pip, the first line is: pip install "openpersist[browser]"'
     )
 
 
@@ -43,7 +46,12 @@ def main() -> None:
     )
     p.add_argument("url", help="the page to open")
     p.add_argument("goal", nargs="?", help="what the model should do there; can be left out with --session")
-    p.add_argument("--server", default=os.environ.get("OPENPERSIST_SERVER") or HERE)
+    p.add_argument(
+        "--server",
+        metavar="URL",
+        default=os.environ.get("OPENPERSIST_SERVER") or HERE,
+        help=f"its address; OPENPERSIST_SERVER or {HERE}, if you leave it out",
+    )
     p.add_argument("--model", default="", help="the server's first one, if you leave it out")
     p.add_argument("--record", metavar="FOLDER", help="save a video of the browser window there")
     p.add_argument("--session", default="", metavar="ID", help="pick up an earlier session where it stopped")

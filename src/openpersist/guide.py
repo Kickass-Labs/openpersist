@@ -67,7 +67,10 @@ def write_skill(home: Path | None = None) -> list[Path]:
     folders = [Path(".agents"), Path(".claude")]
     if home:
         folders = [home / folder for folder in folders]
-        hermes = Path(os.environ.get("HERMES_HOME") or home / ".hermes")
+        hermes = home / ".hermes"
+        if sys.platform == "win32":
+            hermes = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local") / "hermes"
+        hermes = Path(os.environ.get("HERMES_HOME") or hermes)
         if hermes.is_dir():  # in a project it reads `.agents`, but not in the home folder
             folders.append(hermes)
     text = skill().read_bytes()

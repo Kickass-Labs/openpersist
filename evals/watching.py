@@ -3,7 +3,7 @@
     python evals/watching.py http://127.0.0.1:8106 --kind llama.cpp --clips FOLDER --out results.jsonl
 
 It gets the address of a model server that runs already, and starts the service itself. The clips play in real time,
-5 pictures a second. The first run downloads them, about 250 MB: Perception Test (Google DeepMind), DROID and Intel's
+5 pictures a second. The first run downloads them, about 280 MB: Perception Test (Google DeepMind), DROID and Intel's
 sample videos, all CC BY 4.0, and one of basketball from Roboflow's examples, which names no licence. When something happens in them is known from Perception Test's own annotations, and for
 the others from looking at them.
 

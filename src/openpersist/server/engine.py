@@ -429,7 +429,7 @@ class ModelServer:
         lists: dict[int, Lists] = {}
         given = {tool["name"]: tool["parameters"] for tool in tools}
         full = False  # whether a call was ended because its list was full
-        thoughts, bare = Thoughts(), BareCall([*given])
+        thoughts, bare = Thoughts(), BareCall(given)
         used, too_long, complete, thought = None, False, False, False
         try:
             async with self._http.stream(
@@ -584,7 +584,7 @@ def _joined(one: dict, other: dict) -> dict:
 
 
 # What the chat templates of open models read, as of 2026-12-25. Most know the first one: Qwen, Gemma 4, Nemotron 3,
-# GLM-4.6V, Ling, LFM3, DeepSeek V4.1. The second is MiniMax M3's and Kimi's, "none" is Mistral's, "no_think" Hy4's.
+# GLM-4.6V, Ling, LFM3, DeepSeek V4.1, Kimi K3.1. The second is MiniMax M3's, "none" is Mistral's, "no_think" Hy4's.
 # Muse Glimmer and GLM-5.3-Flash only know less thinking, but not none. Each template leaves out what it doesn't know, or
 # says that it doesn't know a value.
 OFF = {"enable_thinking": False}

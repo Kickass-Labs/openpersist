@@ -1,5 +1,6 @@
 """The agents we test against: which version, how it is run, and what the scripted model answers."""
 
+import json
 from dataclasses import dataclass
 
 
@@ -11,6 +12,7 @@ class Agent:
     answers: list
     needs: tuple[str, ...] = ()  # packages, for a framework or for an agent that we install nothing else of
     connect: bool = True  # with `openpersist connect`. The others have a setting for the address
+    connect_as: str = ""  # the agent it grew out of, where that one's changes fit
     copy_to: str = ""  # where a driver that is compiled with the agent goes
     tls: bool = False
 
@@ -31,9 +33,9 @@ def framework(driver: str, *needs: str) -> Agent:
     return Agent("", "", command, PRESS, needs=needs, connect=False)
 
 
-def mac(repository: str, commit: str, answers: list) -> Agent:
+def mac(repository: str, commit: str, answers: list, **more) -> Agent:
     """A Mac app in Swift, whose own requests to its model also run elsewhere. See drivers/swift.py."""
-    return Agent(repository, commit, ("python", "swift.py", "{repo}", "{name}"), answers)
+    return Agent(repository, commit, ("python", "swift.py", "{repo}", "{name}"), answers, **more)
 
 
 def step(action: str, **more) -> dict:
@@ -45,6 +47,18 @@ OPENSKY = [
     *typed_then_spoken(call("desktop", steps=[{"action": "click", "x": 530, "y": 506, "effect": "none"}])),
     ["One done."],
     ["Two done."],
+]
+BENSON = [
+    [
+        call(
+            "execute_batch",
+            plan="Press it.",
+            actions=[{"op": "click", "x": 530, "y": 506}],
+            more_steps=True,
+        )
+    ],
+    [call("execute_batch", say="Exported.", plan="", actions=[], more_steps=False)],
+    [call("execute_batch", say="Exported again.", plan="", actions=[], more_steps=False)],
 ]
 NODE = ("node", "opensky.js", "{repo}")
 PLANNER = [['click @"Export"\n'], ["done Exported.\n"], ["One ", "two ", "three"], ["done Exported.\n"]]
@@ -74,6 +88,21 @@ AGENTS = {
     ),
     "freefall-planner": Agent(
         "walidboulanouar/freefall", "88520b2", ("python", "planner.py", "{repo}"), PLANNER
+    ),
+    # Freefall for Windows, made by others.
+    "freefall-windows": Agent(
+        "voyager67/freefall-windows",
+        "879957a",
+        ("python", "planner.py", "{repo}"),
+        PLANNER,
+        connect_as="freefall",
+    ),
+    "freefall-windows-lingdu": Agent(
+        "lingdujieshuo/freefall-windows",
+        "7812d2a",
+        ("python", "planner.py", "{repo}"),
+        PLANNER,
+        connect_as="freefall",
     ),
     "openultron": Agent(
         "codeWithNitish01/OpenUltron",
@@ -262,27 +291,222 @@ AGENTS = {
     "open-voice-cursor": mac(
         "voice-cursor/open-voice-cursor", "fc9fa72", [['["click",530,', "506]\n"], ['["finish"]\n']]
     ),
-    "benson": mac(
-        "kenveroworks/benson",
-        "be447fe",
-        [
-            [
-                call(
-                    "execute_batch",
-                    plan="Press it.",
-                    actions=[{"op": "click", "x": 530, "y": 506}],
-                    more_steps=True,
-                )
-            ],
-            [call("execute_batch", say="Exported.", plan="", actions=[], more_steps=False)],
-            [call("execute_batch", say="Exported again.", plan="", actions=[], more_steps=False)],
-        ],
-    ),
+    "benson": mac("kenveroworks/benson", "be447fe", BENSON),
     "glide": mac(
         "kendrekaran/glide", "c319bca", [["click 530 506"], ["Exported."], ["word ", 60], ["Welcome."]]
     ),
     "openskydive-nafis": mac(
         "nafisfaysal/OpenSkydive", "cbc92f4", [[step("click", target=1)], [step("done", text="Exported.")]]
+    ),
+    "osmodive": mac(
+        "shreyvaughn/osmodive", "545fcb1", [['click 1 "Exp', 'ort"\n'], ['say "Exported."\ndone\n']]
+    ),
+    "openskydive-ullrai": mac(
+        "UllrAI/OpenSkydive",
+        "0990068",
+        [
+            [
+                json.dumps(
+                    {"kind": "press", "reply": "Press.", "control": "Export", "mark": {"x": 414, "y": 632}}
+                )
+            ],
+            [json.dumps({"kind": "answer", "reply": "Exported."})],
+        ],
+    ),
+    "cloudglide": mac(
+        "zqkra/cloudglide",
+        "e841be7",
+        [
+            [json.dumps({"actions": [{"kind": "click", "x": 530, "y": 506}], "needsVerification": True})],
+            [json.dumps({"actions": [], "spokenReply": "Exported.", "done": True})],
+        ],
+    ),
+    "altitude": mac(
+        "carbongotfound/altitude",
+        "0b153ae",
+        [["click ", "530 506\n"], ["Exported."], ["word ", 60], ["Welcome."]],
+    ),
+    "mindsurf": mac(
+        "luizsdev/mindsurf",
+        "2fe3412",
+        [
+            [
+                call(
+                    "execute_batch",
+                    ignore=False,
+                    need_screenshot=False,
+                    escalate_deep=False,
+                    done=not a["arguments"]["actions"],
+                    **a["arguments"],
+                )
+            ]
+            for [a] in BENSON
+        ],
+    ),
+    "openskydive-rikin": Agent(
+        "Rikinshah787/open-skydive",
+        "da7eef1",
+        ("python", "openskydive-rikin.py", "{repo}"),
+        typed_then_spoken(call("click", x=530, y=506)),
+    ),
+    "airflow": Agent(
+        "galfrevn/airflow",
+        "48c44da",
+        ("python", "airflow.py", "{repo}"),
+        typed_then_spoken(call("act", lines=['press @"Export"'])),
+        needs=("pyyaml==6.*", "websockets==17.*"),
+        tls=True,
+    ),
+    "pombagira": Agent(
+        "lorenzo-leuck/pombagira-computer-use",
+        "7ee0801",
+        ("python", "pombagira.py", "{repo}"),
+        [["loo", "k"], ["click Exp", "ort\ndone Exp", "orted."], ["open files\n", 1, "open mail\n"], ["yes"]],
+    ),
+    "line": Agent(
+        "iamsaipreetham/line",
+        "5d7476b",
+        ("python", "line.py", "{repo}"),
+        [[call("pc_click")], ["Exported."], ['{"x"', ": 530}"], ["Hello."]],
+        needs=(
+            "anthropic[bedrock]==1.*",
+            "boto3==1.*",
+            "indic-transliteration==2.*",
+            "jsonschema==4.*",
+            "openai==3.*",
+            "python-dotenv==1.*",
+        )
+        + ("httpx==0.*", "websockets==17.*"),
+    ),
+    "parachute": Agent(
+        "andrewmlu/parachute",
+        "6faab15",
+        ("python", "parachute.py", "{repo}"),
+        [
+            ['{"click":', ' "Export"}'],
+            ['{"done": "Exported."}'],
+            ["Once ", 1, "upon"],
+            ['{"done": "Exported."}'],
+        ],
+    ),
+    "opendive-sahil": Agent(
+        "sahilmahendrakar/opendive",
+        "e9e71e0",
+        ("python", "opendive-sahil.py", "{repo}"),
+        [["I press it.", call("click", x=530, y=506)], [call("done", summary="Exported.")]]
+        + [[call("done", summary="It is.")]],
+    ),
+    "qwendive": Agent(
+        "SSS-Sunshine/QwenDive",
+        "60c7cba",
+        ("python", "qwendive.py", "{repo}"),
+        [
+            [call("answer", addressed=True, done=done, sensitive=False, speak=speak, actions=actions)]
+            for done, speak, actions in (
+                (False, "", [{"act": "click", "x": 530, "y": 506}]),
+                (True, "Exported.", []),
+            )
+        ]
+        + [[call("answer", intent="abort")], [call("answer", display_number="7")]]
+        + [["A page with ", "a blue button."]],
+        needs=("av==19.*", "fastapi==0.*", "httpx==0.*", "numpy==2.*", "pillow==13.*", "websockets==17.*"),
+    ),
+    "wingmode": Agent(
+        "fursonek/wingmode",
+        "51cad11",
+        (
+            "cargo",
+            "+1.100.1",
+            "--quiet",
+            "run",
+            "--manifest-path",
+            "{repo}/Cargo.toml",
+            "-p",
+            "wingmode-models",
+            "--example",
+            "openpersist",
+        ),
+        [["click 530", " 506\ndone"], ["done Exported."], ["one\n", 1, "two\n"], ["done Exported."]],
+        copy_to="crates/wingmode-models/examples/openpersist.rs",
+        tls=True,
+    ),
+    "zerodrag": Agent(
+        "GeekLuffy/ZeroDrag",
+        "ba489ee",
+        (
+            *CARGO,
+            "run",
+            "--manifest-path",
+            "{repo}/Cargo.toml",
+            "-p",
+            "zerodrag-llm",
+            "--example",
+            "openpersist",
+        ),
+        [["click 530", " 506"], ["done Exported."], ["one ", 1, "two"], ["Exported."]],
+        copy_to="crates/zerodrag-llm/examples/openpersist.rs",
+        tls=True,
+    ),
+    "opendive-sourabh": Agent(
+        "sourabhsinha396/opendive",
+        "b4bbcde",
+        (
+            *CARGO,
+            "run",
+            "--manifest-path",
+            "{repo}/Cargo.toml",
+            "-p",
+            "opendive-model",
+            "--example",
+            "openpersist",
+        ),
+        [["click 530 506", " ok"], ["ok"]],
+        copy_to="crates/model/examples/openpersist.rs",
+    ),
+    "paraglide": Agent(
+        "priyanshusaini105/paraglide",
+        "2e0e248",
+        ("python", "crate.py", "{repo}", "{name}"),
+        [["click 530", " 506\ndone"], ["one\n", 2, "two"], ["Exported."]],
+    ),
+    "nanodive": Agent(
+        "Nanodiveapp/nanodive",
+        "6e7e689",
+        ("python", "crate.py", "{repo}", "{name}"),
+        [["click 530", " 506"], ["one\n", 2, "two"], ["Exported."]],
+        tls=True,
+    ),
+    "mikuda": Agent(
+        "ferdousmikdad/Mikuda",
+        "a776a03",
+        ("python", "crate.py", "{repo}", "{name}"),
+        [[call("click", x=530, y=506)], ["Exported."], ["One ", 2, "two."], ["Hello."]],
+    ),
+    "charlie": Agent(
+        "ItisPhoenix/Charlie",
+        "019f3f5",
+        ("python", "crate.py", "{repo}", "{name}"),
+        [
+            [{"name": "click", "arguments": {"id": 7, "name": "Export"}}],
+            ["It is exported."],
+            ["One ", 2, "two."],
+            ['{"steps": [], ', '"completes": true}'],
+        ],
+        tls=True,
+    ),
+    "tiptour": mac(
+        "milind-soni/tiptour-macos",
+        "f2740fc",
+        typed_then_spoken(
+            call("submit_workflow_plan", goal="Export", app="Editor", steps=[{"label": "Export"}])
+        ),
+    ),
+    "openskydive-nexting": mac(
+        "Nexting-ai/open-skydive",
+        "a18c810",
+        [['{"action":"click",', '"x":0.4,"y":0.6}']] * 2
+        + [['{"action":', 5, '"done","text":"Once"}'], ['{"action":"done","text":"Bye."}']],
+        connect=False,
     ),
     "notchling": Agent(
         "Souravdey777/notchling",
@@ -295,6 +519,30 @@ AGENTS = {
             ["word "] * 20_000,
             ["Welcome."],
         ],
+    ),
+    "kelpie": Agent(
+        "HenriGrimm/Kelpie",
+        "b3d320a",
+        ("npx", "tsx", "kelpie.mts", "{repo}"),
+        [["click ", "e3\n"], ["Exported."], ["word ", 60], ["Welcome."]],
+    ),
+    "bungee": Agent(
+        "sherwinvishesh/bungee",
+        "cbd90c0",
+        ("npx", "tsx", "bungee.mts", "{repo}", "{packages}"),
+        [
+            [call("answer", action="click", button="Export")],
+            [call("answer", action="done", button="")],
+            ["word ", 60],
+            ["Welcome."],
+        ],
+        needs=("@anthropic-ai/sdk@1", "@google/genai@3", "ollama@0", "openai@7", "undici@7"),
+    ),
+    "dsdivex": Agent(
+        "FangKuaiAAA/DSDiveX",
+        "2711540",
+        ("node", "dsdivex.mjs", "{repo}"),
+        [["Press Export."], ["c 414 632\n"], ["done Exported\n"], ["key up\n", 60], ["key down\n"]],
     ),
     "hermes-talk": Agent(
         "TheSmokeDev/hermes-talk",

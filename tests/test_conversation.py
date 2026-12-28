@@ -13,6 +13,7 @@ from service import IMAGE, answer, receive, send, serving, show
 from websockets.asyncio.client import connect
 
 from openpersist.server.audio import Ear
+from openpersist.server.conversation import _same
 from openpersist.server.engine import (
     VLLM,
     EngineError,
@@ -1530,6 +1531,47 @@ async def fill_in(url, pictures, asked="Fill in the form."):
             await show_in_message(socket, picture)
             await send(socket, "response.create")
         await until(socket, "response.done")
+
+
+async def test_a_step_that_changed_nothing_on_the_screen_is_told(store):
+    engine = Reader(*[[press("Next")]] * 9)
+    async with serving(engine, store=store, app="") as url:
+        await fill_in(url, [page(0), page(0), page(1), page(1), page(2)])
+    told = ["looks the same" in json.dumps(prompt[-1]) for prompt in engine.prompts]
+    assert told == [
+        False,
+        False,
+        False,
+        True,
+        False,
+    ]  # at first it isn't known whether "press" shows anything
+
+
+def test_only_a_blinking_cursor_is_the_same_screen():
+    def screen(*box):
+        image = Image.new("RGB", (1280, 800), "white")
+        if box:
+            ImageDraw.Draw(image).rectangle(box, fill="black")
+        file = io.BytesIO()
+        image.save(file, "JPEG")
+        return {"image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(file.getvalue()).decode()}}
+
+    assert _same(screen(), screen(400, 300, 401, 318))
+    assert not _same(screen(), screen(400, 300, 420, 318))  # two letters
+    assert not _same(screen(), screen(400, 300, 700, 301))  # a line around a field
+
+
+async def test_a_command_written_as_text_that_changed_nothing_is_told(store):
+    engine = Talker(["scroll up"], ["scroll up"], ["scroll down"])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await send(socket, "session.update", session={"type": "realtime", "instructions": "Write commands."})
+        for picture in (page(0), page(0), page(1)):
+            await show_in_message(socket, picture)
+            await type_text(socket, "Next step?")
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    told = ["looks the same as before your last step" in json.dumps(prompt[-1]) for prompt in engine.prompts]
+    assert told == [False, True, False]
 
 
 async def test_what_a_page_said_is_noted_before_its_picture_goes(store):

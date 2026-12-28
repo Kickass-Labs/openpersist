@@ -59,6 +59,59 @@ PARTS = {
         ["Planning", "Domain", ("ControlRoles", "enum ControlRole", "\n    static func labels")],
         ((r"import FoundationModels\n|@Generable\n|    @Guide\((.|\n)*?\)\n(?=    var )", ""),),
     ),
+    "mindsurf": (
+        "Sources/Jarvis",
+        [
+            *("Brain/CustomOpenAIClient", "Brain/LLMResilience", "Brain/LLMTypes", "Brain/Gemini"),
+            "Brain/StreamingLinePlanParser",
+            *("Brain/OpenRouterCatalog", "App/StageTimingRecorder"),
+        ],
+        (),
+    ),
+    "osmodive": ("Sources/DiveCore", ["*"], ()),
+    "openskydive-ullrai": ("Sources/OpenSkydive", ["OpenRouter", "Intent"], ()),
+    "cloudglide": (
+        "Sources",
+        [
+            *("CloudglideCore/Models", "CloudglideCore/Capabilities"),
+            ("CloudglideProviders/DecisionPrompt", "public enum DecisionPrompt", "\n}\n"),
+            ("CloudglideProviders/DecisionPrompt", "public enum ProviderError", "\n}\n"),
+            ("CloudglideCore/TurnEngine", "public enum Streaming", "public protocol ScreenCapture"),
+            "CloudglideProviders/DirectAPIProviders",
+            ("CloudglideProviders/OpenAICompatibleProvider", "public final class", "\n}\n"),
+        ],
+        ((r"import CloudglideCore\n", ""),),
+    ),
+    "altitude": (
+        "Sources/AltitudeCore",
+        [
+            "Providers",
+            ("Config", "public enum ProviderKind", "\n}\n"),
+            ("Config", "public struct ProviderConfig", "\n}\n"),
+        ],
+        (),
+    ),
+    "openskydive-nexting": (
+        "Sources/AssistantCore",
+        [
+            "RealtimeSocket",
+            "RealtimeWire",
+            ("Planning", "public struct AssistantError", "\n}\n\npublic struct Frame"),
+            ("RealtimeConversation", "@MainActor public protocol RealtimeTransport", "\n}\n"),
+        ],
+        # Linux has no name for how a server proves who it is.
+        ((r"NSURLAuthenticationMethodServerTrust", '"server"'),),
+    ),
+    "tiptour": (
+        "TipTour/Voice",
+        [
+            *("LiveVoiceClient", "OpenAIRealtime"),
+            ("VoiceProvider", "struct VoiceFailure", "\n}\n"),
+            ("VoiceProvider", "nonisolated enum VoiceProvider", "\n    func speechInput"),
+            ("VoiceProvider", "enum LiveVoiceEvent", "\n}\n"),
+        ],
+        ((r"import Combine\n", ""),),
+    ),
     "blueski": (
         "app/Sources",
         [
@@ -87,7 +140,13 @@ PARTS = {
         ),
     ),
 }
-SKIP = {"Microphone", "VoiceInput", "ResponsesSocket", "Prompt"}  # unless a part of it is named
+SKIP = {
+    "Microphone",
+    "VoiceInput",
+    "ResponsesSocket",
+    "Prompt",
+    "CrashMarker",
+}  # unless a part of it is named
 
 
 def sources(repo: Path, name: str, to: Path) -> list[Path]:
@@ -98,7 +157,7 @@ def sources(repo: Path, name: str, to: Path) -> list[Path]:
         for path in sorted((repo / folder).glob(f"{file}.swift")):
             if path.stem in SKIP and not first:
                 continue
-            text = path.read_text().replace("configuration.waitsForConnectivity = false\n", "")
+            text = re.sub(r"config(uration)?\.waitsForConnectivity = false\n", "", path.read_text())
             if first:
                 start = text.index(first)
                 text = text[start : text.index(last, start)] + "\n}\n" * (last[1] in "} ")

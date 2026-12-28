@@ -2,6 +2,7 @@
 
     export HOME_ASSISTANT=http://homeassistant.local:8123
     export HOME_ASSISTANT_TOKEN=...               # your profile there > Security > Long-lived access tokens
+                                                  # The user has to be an administrator, or no event can be sent.
     python examples/home.py camera.front_door     # with the name of a model at the end, it takes that one
 
 Home Assistant gets the event `openpersist_seen`, which an automation there can wait for:

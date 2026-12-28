@@ -1,5 +1,6 @@
 """The `openpersist` command: `up`, `models`, `connect`, `skill`, `docs`, and otherwise the browser agent."""
 
+import platform
 import sys
 
 HELP = """openpersist up           Run a model on this computer, ready for your program.
@@ -15,8 +16,8 @@ openpersist skill        Teach your coding agent to build with openpersist. Run 
 openpersist docs         Read the documentation. `openpersist docs python` prints one page.
 
 openpersist URL GOAL     Open a web page and let a model do something there.
-                         `openpersist URL --help` lists the options. It needs a browser:
-                         pip install "openpersist[browser]"
+                         `openpersist URL --help` lists the options. It needs a browser first:
+                         uv tool install "openpersist[browser]" --with-executables-from playwright
                          playwright install chromium"""
 
 
@@ -38,6 +39,11 @@ def main() -> None:
     try:
         from openpersist.server import local
     except ModuleNotFoundError as e:
+        if (sys.platform, platform.machine()) == (
+            "darwin",
+            "x86_64",
+        ):  # its speech detector has no version for them
+            sys.exit("Macs with an Intel chip are too slow for this.")
         sys.exit(f"The server part is missing ({e.name}). There is none ready-made for this computer.")
     (local.models if sys.argv[1] == "models" else local.main)(sys.argv[2:])
 

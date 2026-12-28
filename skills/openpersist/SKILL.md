@@ -33,6 +33,7 @@ openpersist docs python     # one page
 | `web` | A web page: camera, microphone, shared screen, short-lived keys |
 | `protocol` | Every event, OpenAI's package, any other language |
 | `agents` | Connecting Freefall, Opensky and other open source agents |
+| `frameworks` | Pipecat, LiveKit, Strands, OpenAI's Agents SDK and LangChain |
 | `models` | Which model, and using Ollama, LM Studio or vLLM |
 | `server` | Running a server, and putting one on the internet |
 | `problems` | What an error means |
@@ -46,6 +47,7 @@ If the command is missing, run `uv run openpersist docs`, or read `https://raw.g
 | Is in Python | Use the client below |
 | Is a web page | Copy `openpersist.js` next to it, and read `web`. `openpersist docs` says where the file is |
 | Already uses OpenAI's Realtime API | Keep its code. Change the address, the key and the model's name: `protocol` |
+| Uses Pipecat, LiveKit or another agent framework | Give the framework the address of the server: `frameworks` |
 | Is an open source agent, such as Freefall or Opensky | Run `openpersist connect NAME` in its folder: `agents` |
 | Runs on slow or poor connections | WebRTC, one setting in both clients: `web` and `server`, under "WebRTC" |
 | Is in another language | A WebSocket with JSON: `protocol`, under "A whole session" |
@@ -92,7 +94,8 @@ Inside the session:
 - **Every function needs a docstring and a type for each argument.** The model sees nothing else of it. Return a short text that says what happened, because that is all the model learns.
 - **Put checks in the function.** The model only asks. Before anything that can't be undone, ask the person there. The function may wait for the answer.
 - **Give the person a way to ask** for whatever the model must not start by itself: `live.listen()`, or `live.say(text)` with what they type. Read that as in `python`, under "Read what someone types": `input()` holds up Ctrl+C.
-- **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Tell it to act "each time" something happens and to stay silent in between: with "when", it may act only once. If a function must not run twice for one event, such as ringing a phone, add another for the end of the event, and let the first refuse until then.
+- **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Tell it to act "each time" something happens and to stay silent in between, and try that with your model: some then stay silent all the time.
+- **To act once for each event,** such as ringing a phone when someone comes, mark the function with `@openpersist.once`, or `once: true` in JavaScript. The model then goes on watching by itself. Read `python`, under "Once for each time".
 - **Don't write what the client does already:** connecting again, sending results back, taking a fresh picture after a call.
 - **There is no speech out.** Take out code that plays the model's voice, or add a text-to-speech of your own.
 - **Leave out the model's name** to get the server's first one. If the app listens, that one has to hear: look for `audio` under `input_modalities` in `GET /v1/models`, and otherwise name one that does.
@@ -110,7 +113,7 @@ openpersist models                          # models that this computer has or c
 
 A sandbox without network access can hide a server that runs. If there is none, ask the developer which one they want:
 
-- **This computer:** `openpersist up`. It needs a graphics card or a Mac with an Apple chip, and its first start downloads 4 to 8 GB, so ask before you run it.
+- **This computer:** `openpersist up`. It needs a graphics card or a Mac with an Apple chip, and its first start downloads a model of 4 to 8 GB, so ask before you run it.
 - **A model that runs elsewhere:** `openpersist up --at https://gpu.example.com`, with its key in `ENGINE_KEY`.
 - **An openpersist server elsewhere:** set `OPENPERSIST_SERVER` and `OPENPERSIST_KEY`.
 

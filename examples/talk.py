@@ -114,9 +114,9 @@ async def run(a) -> None:
     ):
         note(f"session {live.id}")
         live.watch(browser.picture)
-        jobs = [read_lines(live)]
         if a.mic:
             live.listen()
+        jobs = [read_lines(live)]
         if a.text:
             await live.say(a.text, answer=not a.say)  # with a recording, the pause after it asks
         if a.say:
@@ -162,7 +162,7 @@ def main() -> None:
     try:
         with suppress(KeyboardInterrupt):
             asyncio.run(run(a))
-    except openpersist.SessionError as e:
+    except (openpersist.SessionError, openpersist.DeviceError) as e:
         sys.exit(f"The session ended: {e}")
 
 

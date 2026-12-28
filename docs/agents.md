@@ -51,11 +51,35 @@ The [quick start](start.md) shows both parts.
 | [Glide](#glide) | Mac |
 | [NanoSkydive](#nanoskydive) | Mac, Linux |
 | [opensky, by Abhishek764](#opensky-by-abhishek764) | Windows, Mac, Linux |
+| [Open Skydive, by Rikinshah787](#open-skydive-by-rikinshah787) | Mac, Linux |
+| [OpenSkydive, by Nexting](#openskydive-by-nexting) | Mac |
+| [Airflow](#airflow) | Mac |
+| [TipTour](#tiptour) | Mac |
+| [OsmoDive](#osmodive) | Mac |
+| [OpenSkydive, by UllrAI](#openskydive-by-ullrai) | Mac |
+| [Cloudglide](#cloudglide) | Mac |
+| [Altitude](#altitude) | Mac |
+| [Mindsurf](#mindsurf) | Mac |
+| [Kelpie](#kelpie) | Windows, Mac |
+| [Bungee](#bungee) | Mac |
+| [DSDiveX](#dsdivex) | Mac |
+| [Pombagira](#pombagira) | Linux |
+| [Line](#line) | Windows |
+| [Parachute](#parachute) | Mac, Linux |
+| [OpenDive, by sahilmahendrakar](#opendive-by-sahilmahendrakar) | Mac |
+| [QwenDive](#qwendive) | Windows |
+| [Wingmode](#wingmode) | Windows |
+| [ZeroDrag](#zerodrag) | Windows, Linux |
+| [Paraglide](#paraglide) | Linux, Windows, Mac |
+| [Nanodive](#nanodive) | Mac |
+| [Mikuda](#mikuda) | Windows, Mac |
+| [OpenDive, by sourabhsinha396](#opendive-by-sourabhsinha396) | Windows, Mac |
+| [Charlie](#charlie) | Windows |
 | [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
-Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent that would speak stays silent. TerpPilot, OpenUltron and Echo do speak, with voices of their own.
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent whose voice comes from the live model stays silent. One with a voice of its own, such as TerpPilot, OpenUltron or Echo, still speaks.
 
 ## Freefall
 
@@ -242,6 +266,8 @@ Then run the line that `connect` printed. It starts Opendive with your key.
 
 ## Opendive, by BOT-HARI-01
 
+It needs `ffmpeg`, and GStreamer with `pipewiresrc`.
+
 ```
 git clone https://github.com/BOT-HARI-01/opendive
 cd opendive
@@ -276,7 +302,7 @@ openpersist connect openskydive
 scripts/start.sh
 ```
 
-On Windows, the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
+On Linux, first run `sudo apt install $(cat scripts/linux-packages.txt)`. On Windows, it also needs the Visual Studio C++ Build Tools and .NET Framework 4.8, and the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
 
 ## Open Skydive, by Valen-Team
 
@@ -479,6 +505,348 @@ opensky run "open the calculator"
 
 `connect` prints the `init` line with your address and model. For a server with keys, set `OPENSKY_API_KEY` to yours. This is opensky in a terminal; its desktop app needs a build of your own.
 
+## Open Skydive, by Rikinshah787
+
+It needs [Rust](https://rustup.rs), and on Linux [some packages](https://github.com/Rikinshah787/open-skydive/blob/main/docs/linux.md).
+
+```
+git clone https://github.com/Rikinshah787/open-skydive
+cd open-skydive
+openpersist connect openskydive-rikin
+cargo run --release
+```
+
+Then, in Settings, under Live:
+
+1. Turn on Talk live, and choose OpenAI Realtime.
+2. Leave the model empty, and paste your key.
+3. Click the microphone.
+
+Only its live calls use your model.
+
+## OpenSkydive, by Nexting
+
+It has a setting for the address:
+
+```
+git clone https://github.com/Nexting-ai/open-skydive
+cd open-skydive
+Support/build-app
+open .build/OpenSkydive.app
+```
+
+Choose Realtime as its model, with `ws://127.0.0.1:8080/v1/realtime` as the address and what `openpersist up` printed as the model, such as `gemma-4-12b`. For a server somewhere else, use its `wss://` address and your key.
+
+## Airflow
+
+```
+git clone https://github.com/galfrevn/airflow
+cd airflow
+openpersist connect airflow
+make setup
+make dev-app
+```
+
+Save your key for OpenAI under Settings > Providers. Then choose OpenAI Realtime in Settings > Live conversation. Its planner is a setting of its own.
+
+## TipTour
+
+It needs Xcode, CMake and [Rust](https://rustup.rs).
+
+```
+git clone https://github.com/milind-soni/tiptour-macos
+cd tiptour-macos
+openpersist connect tiptour
+open tiptour-macos.xcodeproj
+```
+
+Choose your signing team in Xcode, and run it. In TipTour, choose OpenAI and save your key. It acts, and stays silent.
+
+## OsmoDive
+
+```
+git clone https://github.com/shreyvaughn/osmodive
+cd osmodive
+openpersist connect osmodive
+Support/install
+```
+
+Then, on its AI Model page, choose API key, and fill in the address, model and key that `connect` printed.
+
+## OpenSkydive, by UllrAI
+
+```
+git clone https://github.com/UllrAI/OpenSkydive
+cd OpenSkydive
+openpersist connect openskydive-ullrai
+Scripts/package-app.sh
+open Build/OpenSkydive.app
+```
+
+Then paste your key in its settings. Every model there is now yours.
+
+## Cloudglide
+
+```
+git clone https://github.com/zqkra/cloudglide
+cd cloudglide
+openpersist connect cloudglide
+./scripts/build-app.sh release
+open dist/Cloudglide.app
+```
+
+Then, in Settings, under Agent, choose the OpenAI API and paste your key. Every model there is now yours.
+
+## Altitude
+
+```
+git clone https://github.com/carbongotfound/altitude
+cd altitude
+openpersist connect altitude
+scripts/build-app.sh
+open ~/Applications/Altitude.app
+```
+
+Then, in its settings, choose OpenAI as the provider, and fill in the base URL, model and key that `connect` printed.
+
+## Mindsurf
+
+```
+git clone https://github.com/luizsdev/mindsurf
+cd mindsurf
+openpersist connect mindsurf
+MINDSURF_OUTPUT_DIR="$PWD/build/mine" MINDSURF_SIGN_IDENTITY=- ./scripts/build_app.sh
+open build/mine/Mindsurf.app
+```
+
+Then, in its settings, turn on Use Local / Custom Endpoint, and fill in the Base URL, Model ID and key that `connect` printed.
+
+## Kelpie
+
+It needs Node.js 24, and Xcode on a Mac.
+
+```
+git clone https://github.com/HenriGrimm/Kelpie
+cd Kelpie
+openpersist connect kelpie
+npm install
+npm run build:driver
+npm run build:app
+open release/mac-arm64/Kelpie.app
+```
+
+On Windows, it needs [Rust](https://rustup.rs), and `npm run build:app:win` builds an installer.
+
+Then, in Settings, under Models:
+
+1. Choose Other, and fill in the address, model and key that `connect` printed.
+2. For Use it, choose For everything.
+3. For Screens, choose Send screenshots too.
+
+## Bungee
+
+```
+git clone https://github.com/sherwinvishesh/bungee
+cd bungee
+openpersist connect bungee
+npm ci
+npm run setup
+open 'build/Bungee Dev.app'
+```
+
+Then, in its settings, choose My own server, and fill in the address, model and key that `connect` printed.
+
+## DSDiveX
+
+```
+git clone https://github.com/FangKuaiAAA/DSDiveX
+cd DSDiveX
+openpersist connect dsdivex
+npm install
+swiftc -O native/helper.swift -o native/helper
+npm start
+```
+
+Its window is in Chinese. Under 模型与端点 (Model & Endpoint), fill in the address, model and key that `connect` printed. You can type to it. To talk to it, follow [its other steps](https://github.com/FangKuaiAAA/DSDiveX/blob/main/README.en.md#161-install-dependencies) too.
+
+## Pombagira
+
+It needs GNOME 49 or later.
+
+```
+git clone https://github.com/lorenzo-leuck/pombagira-computer-use
+cd pombagira-computer-use
+openpersist connect pombagira
+scripts/install-app.sh
+```
+
+Then open Pombagira:
+
+1. Click Install.
+2. As the planner, choose Another server, and fill in the address, model and key that `connect` printed.
+
+## Line
+
+```
+git clone https://github.com/iamsaipreetham/line
+cd line
+openpersist connect line
+install.bat
+```
+
+Then, in Line, under You > API keys, choose Add your own type, and fill in the address, model and key that `connect` printed.
+
+## Parachute
+
+It works in Chrome.
+
+```
+git clone https://github.com/andrewmlu/parachute
+cd parachute
+openpersist connect parachute
+uv tool install --force .
+export PARACHUTE_API_KEY="${OPENPERSIST_KEY:-none}"
+```
+
+[Start Chrome](https://github.com/andrewmlu/parachute#get-started) as its README says. Then run what `connect` printed:
+
+```
+parachute run "find the price" --start https://example.com --api chat --base-url http://127.0.0.1:8080/v1 --model gemma-4-12b
+```
+
+## OpenDive, by sahilmahendrakar
+
+It needs a Mac with Apple silicon. Small models of its own do the simple commands, and yours does the rest.
+
+```
+git clone https://github.com/sahilmahendrakar/opendive
+cd opendive
+openpersist connect opendive-sahil
+uv venv --python 3.12
+uv pip install -r requirements.txt
+OPENAI_API_KEY=none .venv/bin/python -m opendive
+```
+
+## QwenDive
+
+```
+git clone https://github.com/SSS-Sunshine/QwenDive
+cd QwenDive
+openpersist connect qwendive
+copy .env.example .env
+```
+
+Put the lines that `connect` printed into `.env`, and `QWENDIVE_SERVER=ws://127.0.0.1:8151/ws/skydive-native`. Then:
+
+```
+pip install -r requirements-client.txt -r requirements-server.txt
+winget install Gyan.FFmpeg
+python scripts/download_models.py
+.\server\scripts\start_gateway_win.bat
+.\client\start_qwendive.bat
+```
+
+## Wingmode
+
+It needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+
+```
+git clone https://github.com/fursonek/wingmode
+cd wingmode
+openpersist connect wingmode
+cargo run --release -p wingmode-app
+```
+
+Then, in Settings, choose Local, and fill in the server address, model and key that `connect` printed.
+
+## ZeroDrag
+
+It needs [Rust](https://rustup.rs), with the Visual Studio C++ build tools on Windows and [some packages](https://github.com/GeekLuffy/ZeroDrag#linux) on Linux.
+
+```
+git clone https://github.com/GeekLuffy/ZeroDrag
+cd ZeroDrag
+openpersist connect zerodrag
+cargo run --release -p zerodrag-app
+```
+
+Then, in its settings, choose OpenAI, and fill in the base URL, model and key that `connect` printed. For a server somewhere else, the address has to be `https://`.
+
+## Paraglide
+
+It needs [Rust](https://rustup.rs), CMake and [a few packages](https://github.com/priyanshusaini105/paraglide#build-from-source-linux-gnome-on-wayland).
+
+```
+git clone https://github.com/priyanshusaini105/paraglide
+cd paraglide
+openpersist connect paraglide
+cp .env.example .env
+curl --create-dirs -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+```
+
+Put the lines that `connect` printed into `.env`. Then:
+
+```
+cargo run --release -- ui
+```
+
+It only shows what it would do. With `--live` at the end, it does it. On a Mac, put `--no-default-features` before `--`.
+
+## Nanodive
+
+It needs [Rust](https://rustup.rs), Node.js and CMake.
+
+```
+git clone https://github.com/Nanodiveapp/nanodive
+cd nanodive
+openpersist connect nanodive
+npm install
+npm run dev
+```
+
+Then, in its settings, choose Custom (OpenAI-compatible), and fill in the address, model and key that `connect` printed.
+
+## Mikuda
+
+It needs [Rust](https://rustup.rs), on Windows with the GNU toolchain.
+
+```
+git clone https://github.com/ferdousmikdad/Mikuda
+cd Mikuda
+openpersist connect mikuda
+cargo run --release -- app
+```
+
+Then, under Brain, in Connect any other AI, choose Your own server, and fill in the address, model and key that `connect` printed.
+
+## OpenDive, by sourabhsinha396
+
+It needs [Rust](https://rustup.rs), and on Windows the Visual Studio C++ build tools.
+
+```
+git clone https://github.com/sourabhsinha396/opendive
+cd opendive
+openpersist connect opendive-sourabh
+cargo run -p opendive-native
+```
+
+Then press Add a model, choose Server, and fill in the address, model and key that `connect` printed.
+
+## Charlie
+
+It needs [Rust](https://rustup.rs), Node.js, pnpm and the Visual Studio C++ build tools.
+
+```
+git clone https://github.com/ItisPhoenix/Charlie
+cd Charlie
+openpersist connect charlie
+cd app
+pnpm install
+pnpm run tauri:dev
+```
+
+Then, in Settings, under Brain, choose Custom, and fill in the address, model and key that `connect` printed.
+
 ## Hermes Talk
 
 The voice plugin of [Hermes Agent](https://github.com/NousResearch/hermes-agent) has a setting for a server of your own. With [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk#readme) installed and `openpersist up` running:
@@ -495,7 +863,7 @@ For a server somewhere else, use its `wss://` address, and put your key in `TALK
 ## Change or undo it
 
 - **Another server or model:** run `openpersist connect` again. `--model NAME` takes another model than the server's first one that sees and hears.
-- **Undo:** `git checkout` with the files that `connect` listed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name.
+- **Undo:** Delete the files that `connect` listed as added, and use `git checkout` with those of the agent's code that it listed as changed. If the agent had a settings file, the old one is beside it, with `.before-openpersist` at the end of its name. For Echo, run its installer again.
 
 It changes the address, the model and what checks the key. In Freefall, Echo, StarDive and Open Skydive by Anil-matcha, it also sets the agent's safety check to the agent's own offline one, because the other one asks an OpenAI model. With a server on your computer, Freefall and StarDive also go without their `check` tool, which can't look at the screen offline. The live model sees the screen itself. It never writes your key down.
 
@@ -519,4 +887,4 @@ Read https://github.com/Kickass-Labs/openpersist/blob/main/docs/agents.md and do
 Change only the address, the model and the key. Show me what you will change before you change it.
 ```
 
-Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python (with `calls.py` for functions), `chat.mjs` for JavaScript and `OpenpersistChat.swift` for a Mac app. They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.
+Many agents have no live connection, and send the whole conversation with every request. `connect` gives one to those above, such as Benson, Wingsuit and OpenUltron. For another agent, use [the same files](https://github.com/Kickass-Labs/openpersist/tree/main/src/openpersist/into): `chat.py` for Python (with `calls.py` for functions), `chat.mjs` for JavaScript, `OpenpersistChat.swift` for a Mac app and `chat.rs` for Rust (with `reqwest.rs` or `ureq.rs`). They take requests in OpenAI's chat completions format. Or, with our [Python client](python.md), write a live mode: one function that takes the screenshot, and one for each thing the agent can do.

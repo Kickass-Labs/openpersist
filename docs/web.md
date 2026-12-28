@@ -28,9 +28,9 @@ console.log(await live.ask("Who is there?"));
 
 | | |
 | --- | --- |
-| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL |
+| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL. `watch(source, { every: 2 })` looks every 2 seconds |
 | `listen(stream)` | Let it hear a stream, or the microphone if you give none |
-| `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer |
+| `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer. Both take `{ pictures: [...] }`, and `say` also `{ answer: false }`, which asks for no answer yet |
 | `answer()`, `stop()` | Ask for an answer now, or stop the one being written |
 | `change(instructions)` | Give it a new job partway through |
 | `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed`, with an `error`, means the session can't go on |
@@ -38,7 +38,9 @@ console.log(await live.ask("Who is there?"));
 
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
-The server finds out by itself which language is spoken. If you know it, say so with `language: "de"`.
+Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time).
+
+The server finds out by itself which language is spoken. If you know it, say so with `language: "de"`. That helps if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` does, and is ignored otherwise.
 
 `run` gets the arguments as one object. What it returns is what the model learns, and if it throws, the model is told `failed: ...`. For something that your backend does, let `run` call it with `fetch`.
 
@@ -69,7 +71,7 @@ From our own test on a made-up line, with a 1280x720 screen full of text. It is 
 
 Where WebRTC can't connect, the page goes on over a WebSocket by itself, after about 6 seconds, or at once if the server has no WebRTC. `live.transport` says which one is in use. When a connection breaks without a word, the page notices after about 3 seconds and connects again.
 
-The server needs [one more package and a way in for UDP](server.md#webrtc). OpenAI's own packages for web pages work too: give them `https://YOUR-SERVER/v1/realtime/calls?model=NAME` as their address.
+The server needs [one more package and a way in for UDP](server.md#webrtc). OpenAI's own package for web pages, `@openai/agents-realtime`, works too: give its `OpenAIRealtimeWebRTC` `https://YOUR-SERVER/v1/realtime/calls?model=NAME` as `baseUrl`.
 
 ## Keys
 

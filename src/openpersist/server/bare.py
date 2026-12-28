@@ -2,6 +2,8 @@
 
 Nemotron 3.5 Bolt E4B leaves out the mark before a call behind about every fifth picture: `press{colour:<|"|>blue<|"|>}`.
 Its server then takes that for an answer in words, nothing happens, and the model does the same from then on.
+
+Qwen3.8 Flash Next did it in one of 30 sessions, in its own way: `press`, and on the next line `<colour>blue</colour>`.
 """
 
 import json
@@ -11,14 +13,17 @@ QUOTE = '<|"|>'
 PLAIN = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null")
 UNFINISHED = re.compile(r"[-+.\deE]*|[a-z]{1,5}")
 KEY = re.compile(r"\w[\w.-]*")
+TAG = re.compile(r"<([^<>/\s]+)>\n?(.*?)\n?</\1>\s*", re.DOTALL)
 LONGEST = 20_000  # letters
 
 
 class BareCall:
     """Finds one that an answer begins with, while it is still being written."""
 
-    def __init__(self, names: list[str]):
-        self._starts = [name + "{" for name in names]
+    def __init__(self, tools: dict[str, dict]):
+        """The functions by name, each with its parameters."""
+        self._starts = [name + "{" for name in tools]
+        self._takes = {name: parameters.get("properties") or {} for name, parameters in tools.items()}
         self._held, self._words = "", False
         self.call: dict | None = None
 
@@ -44,14 +49,46 @@ class BareCall:
             else:
                 self.call = {"name": name, "arguments": json.dumps(given, ensure_ascii=False)}
                 return ""
-        elif any(start.startswith(begun) for start in self._starts):
+        elif len(begun) < LONGEST and (
+            any(start.startswith(begun) for start in self._starts)
+            or self._tagged(begun)  # only its end tells whether it is a call
+        ):
             return ""
         return self.rest()
 
     def rest(self) -> str:
-        """What was held back and is no call."""
+        """What was held back and is no call. The answer is over then."""
+        if not self._words and not self.call:
+            self.call = self._from_tags(self._held.removeprefix("call:"))
         held, self._held, self._words = self._held, "", not self.call
         return "" if self.call else held
+
+    def _tagged(self, text: str) -> str | None:
+        """The function whose name and first argument this begins with, or may still begin with."""
+        for name, takes in self._takes.items():
+            for start in (f"{name}\n<{key}>" for key in takes):
+                if start.startswith(text) or text.startswith(start):
+                    return name
+        return None
+
+    def _from_tags(self, text: str) -> dict | None:
+        name = self._tagged(text)
+        given, at = {}, len(name or "") + 1
+        while name and (tag := TAG.match(text, at)) and tag[1] in self._takes[name]:
+            given[tag[1]], at = _typed(tag[2], self._takes[name][tag[1]]), tag.end()
+        if not given or at < len(text):
+            return None
+        return {"name": name, "arguments": json.dumps(given, ensure_ascii=False)}
+
+
+def _typed(value: str, schema: object) -> object:
+    """Text stays text, and anything else is read as JSON. Whether it fits is checked later, as for every call."""
+    if isinstance(schema, dict) and schema.get("type") == "string":
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
 
 
 def _read(text: str, at: int) -> tuple[object, int]:

@@ -35,7 +35,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `rate` | Samples a second of the sound you send: 8,000, 16,000, 24,000 or 48,000. 24,000 if you leave it out |
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
 | `early` | Lets the model call your functions while someone is still speaking. It is asked again after this many seconds of new speech, such as 0.3. Off if you leave it out. [How it works](protocol.md#acting-while-someone-speaks) |
-| `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself |
+| `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself. It only counts on a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` has |
 | `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
 | `screens` | How many of the last screens the model sees while it works through several steps. Up to 6 if you leave it out. With `1`, Gemma 4 12B clicks more exactly and each step is sooner, but it forgets what is no longer on the screen |
 
@@ -107,7 +107,7 @@ async for event in live:
         await live.answer()  # go on watching
 ```
 
-Say "each time". With "when someone comes", it may report only the first one. Try it with your model first: on a test screen, `gemma-4-12b` always reported what it was asked to report once, but nothing when asked for "each time".
+Say "each time". With "when someone comes", it may report only the first one. Try it with your model first: on a test screen, `gemma-4-12b` always reported what it was asked to report once, but nothing when asked for "each time". For a model like that, use [`once`](#once-for-each-time).
 
 Once it has said something, it stops watching. `live.answer()` lets it go on. Don't use `say` there: the model replies to each one, and never goes quiet.
 
@@ -203,7 +203,7 @@ async for event in live:
 
 ## Pick a session up again
 
-After a break, the client goes on by itself. To go on in another program, or after yours was closed, keep `live.id`:
+After a break of up to two minutes, the client goes on by itself. To go on in another program, or after yours was closed, keep `live.id`:
 
 ```python
 async with openpersist.connect("gemma-4-12b", tools=[open_door], session=saved_id) as live:

@@ -98,6 +98,13 @@ def test_one_model_from_the_environment():
     assert (engine.model, engine.hears) == ("a", True)
 
 
+def test_what_is_missing_is_named():
+    with pytest.raises(ValueError, match="set ENGINE_URL and MODEL"):
+        models.load({})
+    with pytest.raises(ValueError, match="set MODEL,"):
+        models.load({"ENGINE_URL": "http://a:8000"})
+
+
 def test_only_a_server_that_keeps_prompts_can_read_ahead():
     env = {"MODELS": '["m"]\nengine = "vllm"\nurl = "https://a"\nahead = true\n'}
     assert models.load(env)[0].ahead

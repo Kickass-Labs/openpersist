@@ -8,7 +8,7 @@ Your app opens one connection and keeps it open. Everything goes through it, in 
 | --- | --- |
 | Your app | Sends what it sees and hears. Carries out the function calls. This is your code, or an [open source agent](agents.md) |
 | openpersist | Keeps the session: notices when someone stops talking, picks what the model is shown, checks each call, saves what happened, and picks up after a break |
-| Model | Any open model that takes pictures, running in [llama.cpp or vLLM](models.md). It never talks to your app itself, so you can change it without changing your app |
+| Model | Any open model that takes pictures, running in [llama.cpp, vLLM, Ollama or LM Studio](models.md). It never talks to your app itself, so you can change it without changing your app |
 
 All three can be on one computer, or each somewhere else.
 
@@ -78,6 +78,6 @@ A model can only take in so much. When a session gets long, the older half drops
 | Client for web pages | `web/openpersist.js` |
 | The live session | `src/openpersist/server/conversation.py`, `audio.py` |
 | Saved sessions | `src/openpersist/server/store.py` |
-| Models, and the only code that knows about vLLM and llama.cpp | `src/openpersist/server/models.py`, `engine.py` |
+| Models, and how each model server is found and asked | `src/openpersist/server/models.py`, `engine.py`, `platforms.py` |
 | `openpersist up` | `src/openpersist/server/local.py` |
 | Who may connect | `src/openpersist/server/door.py` |

@@ -7,13 +7,17 @@ import pytest
 from test_engine import answered_by, delta, lines
 
 from openpersist.server.bare import BareCall
-from openpersist.server.engine import LlamaCpp
+from openpersist.server.engine import VLLM, LlamaCpp
 
 Q = '<|"|>'
 
 
+COLOUR = {"type": "object", "properties": {"colour": {"type": "string"}}}
+MOVE = {"type": "object", "properties": {"x": {"type": "integer"}, "to": {"type": "string"}, "on": {}}}
+
+
 def read(text: str, step: int) -> tuple[str, dict | None]:
-    bare = BareCall(["press", "press_all", "move"])
+    bare = BareCall({"press": COLOUR, "press_all": COLOUR, "move": MOVE})
     said = "".join(bare.without(text[i : i + step]) for i in range(0, len(text), step)) + bare.rest()
     return said, bare.call and (bare.call["name"], json.loads(bare.call["arguments"]))
 
@@ -30,6 +34,11 @@ def read(text: str, step: int) -> tuple[str, dict | None]:
             ("move", {"path": [{"x": 1}, {"x": 2}], "to": ["a", "b"]}),
         ),
         ("move{}", ("move", {})),
+        ("press\n<colour>blue</colour>", ("press", {"colour": "blue"})),
+        (
+            "move\n<x>\n12\n</x>\n<to>\n7\n</to>\n<on>true</on>\n",
+            ("move", {"x": 12, "to": "7", "on": True}),
+        ),
     ],
 )
 def test_a_call_in_the_text_is_found(text, call, step):
@@ -46,6 +55,11 @@ def test_a_call_in_the_text_is_found(text, call, step):
         "press{a b}",
         f"press{{colour:{Q}blue",
         "move{x:maybe}",
+        "press",
+        "press\n<colour>blue",
+        "press\n<colour>blue</colour> is what I would do",
+        "press\n<b>blue</b>",
+        "press\n<colour>blue</colour><size>3</size>",
         "call",
     ],
 )
@@ -64,3 +78,14 @@ async def test_the_session_gets_it_as_a_call():
     parts = [part async for part in engine.stream([{"role": "user", "content": "Do it"}], [press])]
     assert parts == [[{"name": "press", "arguments": '{"colour": "blue"}'}]]
     assert [part async for part in engine.stream([{"role": "user", "content": "Do it"}], [])] != parts
+
+
+async def test_the_session_gets_what_qwen_wrote_as_a_call():
+    said = [delta(content=part) for part in ("press", "\n", "<colour", ">", "blue", "</colour", ">")]
+    engine = answered_by(
+        VLLM("http://127.0.0.1:1", "m"),
+        lambda request: httpx.Response(200, text=lines(*said, delta("stop"))),
+    )
+    press = {"name": "press", "description": "", "parameters": COLOUR}
+    parts = [part async for part in engine.stream([{"role": "user", "content": "Do it"}], [press])]
+    assert parts == [[{"name": "press", "arguments": '{"colour": "blue"}'}]]

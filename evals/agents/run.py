@@ -46,6 +46,7 @@ def prepare(folder: Path):
         quiet(
             *("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30"),
             *("-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"),
+            *("-addext", "basicConstraints=critical,CA:FALSE"),  # some clients take no authority for a server
             *("-keyout", "key.pem", "-out", "certificate.pem"),
             folder=folder,
         )
@@ -125,15 +126,22 @@ async def test(name: str, agent: Agent, folder: Path) -> bool:
         async with stand(agent.answers, PORT, events, folder / "frame-id", certificate) as model:
             if agent.connect:
                 await run(
-                    *(sys.executable, "-m", "openpersist.main", "connect", agent.repository),
+                    *(
+                        sys.executable,
+                        "-m",
+                        "openpersist.main",
+                        "connect",
+                        agent.connect_as or agent.repository,
+                    ),
                     folder=repo,
                     env=env | {"HOME": str(home), "SSL_CERT_FILE": str(folder / "certificate.pem")},
                     output=output,
                 )
             if command[0] in ("cargo", "go"):  # built first, so that the time limit is only about the run
                 await run(*building(command), folder=folder, env=env, output=output)
+            trust = {"SSL_CERT_FILE": str(folder / "certificate.pem")} if agent.tls else {}
             driver = await asyncio.create_subprocess_exec(
-                *command, cwd=folder, env=env, stdout=output, stderr=subprocess.STDOUT
+                *command, cwd=folder, env=env | trust, stdout=output, stderr=subprocess.STDOUT
             )
             try:
                 await asyncio.wait_for(driver.wait(), 60)

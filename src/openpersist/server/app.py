@@ -58,7 +58,7 @@ PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web page
 TAKEN_OVER, NOT_ALLOWED, IDLE = 4001, 4003, 4004
 
 # What a session is for: whatever tools the developer brings, or controlling a browser.
-OPENAIS = r"gpt-([\w.]+-)*realtime"  # its models for this kind of connection
+OPENAIS = r"gpt-([\w.]+-)*(realtime|audio)"  # its models for this kind of connection
 APPS = {"": Conversation, "browser": Session}
 
 
@@ -467,11 +467,12 @@ async def run() -> None:
         )
     try:
         entry = door(os.environ.get("SERVER_KEY", ""))
-    except ValueError as e:
+        engines = models.load()
+    except (ValueError, OSError) as e:
         raise SystemExit(str(e)) from e
     if not isinstance(entry, OneKey) and os.environ.get("HOST", LOCAL[0]) not in LOCAL:
         log.warning("anyone who can reach this server can use it; set SERVER_KEY to ask for a key")
-    async with running(models.load(), FileStore(os.environ.get("SESSIONS_FILE", "sessions.db")), entry):
+    async with running(engines, FileStore(os.environ.get("SESSIONS_FILE", "sessions.db")), entry):
         await until_stopped()
 
 

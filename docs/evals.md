@@ -1,6 +1,8 @@
 # Checks with a real model
 
-These need a copy of the repository, a running server and the `dev` packages: `pip install -e '.[dev]'`.
+These need a copy of the repository and the `dev` packages: `pip install -e '.[dev]'`. Most also need a running server. Those that open a web page need Chromium: `playwright install chromium`.
+
+`crash.py`, `load.py`, `trimming.py` and `flights.py` ask for the model `qwen3.5-9b`. If your server has another one, name it with `--model`.
 
 ## Check recovery and load
 
@@ -13,7 +15,7 @@ python evals/load.py ws://127.0.0.1:8080
 
 ## Check what trimming costs
 
-This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. It needs the `dev` packages from above. The model server has to take 48 pictures and 32,768 tokens in one request. The second server uses the same model server as the first.
+This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. The model server has to take 48 pictures and 32,768 tokens in one request. The second server uses the same model server as the first, so set [`ENGINE_URL` and `MODEL`](server.md#openpersist-server) in both terminals.
 
 ```
 openpersist-server
@@ -122,11 +124,11 @@ These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-
 
 With eight people speaking at once, half of them had their words at once and all within 0.19 s. The model takes 0.8 GB of memory.
 
-Medians of 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
+Measured on 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
 
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the model clients of 31 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+This needs no model and no GPU. It runs the model clients of 55 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
 
 ## Check it on a camera
 
@@ -137,3 +139,17 @@ python evals/watching.py http://127.0.0.1:8106 --kind llama.cpp --clips clips --
 ```
 
 `--once` marks the functions that report something with [`openpersist.once`](python.md#once-for-each-time).
+
+## Other checks
+
+Each of these says at its top how to start it.
+
+| In `evals` | What it checks |
+| --- | --- |
+| `lines.py` | How soon and how sharp a new screen arrives on a poor connection, over a WebSocket and over WebRTC. It needs no GPU |
+| `steps.py` | Whether a model works as well with more of its last screens in view |
+| `again.py` | What [reactions without the model](server.md#reactions-without-the-model) save, and whether they are ever wrong. `screens.py` records real apps for it |
+| `looks.py` | How long one look at a screen takes, and how often it is right. `faster.py` runs it for several settings of llama.cpp |
+| `crowded.py` | Whether a session goes on when llama.cpp has no room left for its next picture |
+| `resting.py` | Whether a graphics card is slower after a rest |
+| [`versus`](https://github.com/Kickass-Labs/openpersist/blob/main/evals/versus/README.md) | An agent with and without openpersist |

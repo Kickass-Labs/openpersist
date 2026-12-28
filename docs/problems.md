@@ -6,15 +6,15 @@ Look for what you see. Our own client says what is wrong in the last line of the
 
 | What you see | What to do |
 | --- | --- |
-| `there is no server at ...` | Check the address. Start one on this computer with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
+| `there is no server at ...`, or `no connection to ...` in a web page | Check the address. Start one on this computer with `openpersist up`, or set `OPENPERSIST_SERVER` to the address of another |
 | `a working key is needed`, or `401` | The key is missing or wrong. Check that `OPENPERSIST_KEY` is set in this window |
-| `a key must not be sent over an open connection` | Use an address that begins with `wss://` |
+| `a key must not be sent over an open connection` | Use an address that begins with `wss://`, or with `https://` for a model server |
 | `this web page may not connect`, or `403` in a browser | [Name the page](web.md#keys) with `openpersist up --origin`, or in `ORIGINS` for `openpersist-server` |
 | `unknown model`, or `404` | The server has no model with that name. The message lists those it has, and so does `GET /v1/models`. Without a name, you get the first of them |
 | `this session belongs to the model ...`, or `409` | Pick a session up with the model it started on |
 | `unknown session` | The id is wrong, or the session was saved on another server |
-| `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
-| Close code `4001` | The same session was opened somewhere else. Only the newest connection counts |
+| `all sessions are in use`, `503` when connecting, or close code `1013` | Too many sessions are open. Close one, or try again later |
+| `the session was opened on another connection`, or close code `4001` | The same session was opened somewhere else. Only the newest connection counts |
 
 ## Installing, and connecting an agent
 
@@ -31,11 +31,12 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | What you see | What to do |
 | --- | --- |
 | `output must be text of at most 20000 characters` | A function returned too much, and the model still waits for its result. Return less. Newer versions of our Python and web clients cut it off by themselves, and tell the model |
+| `model server unreachable` | With `openpersist-server`, check `ENGINE_URL` and that the model server runs. The answer comes by itself once it is back |
 | `the model is starting or away`, and then nothing for a while | Usually the model is starting, because nobody has used it for some time. This can take a few minutes, and the answer then comes by itself |
 | `needs a type hint` | Give each argument of your function a type, such as `room: str` |
 | The model talks, but never calls a function | Say in the docstring what the function is for, and in `instructions` when to use it. With your own vLLM, check its [tool flags](server.md#start-the-model-server) |
 | Speech gets no answer | The model has to hear: `audio` is under `input_modalities` in `GET /v1/models`. A recording also needs [silence at its end](python.md#let-it-hear-you) |
-| `takes no sound` | Pick a model with `audio` under `input_modalities` in `GET /v1/models` |
+| `takes no sound`, or `takes no audio` | Pick a model with `audio` under `input_modalities` in `GET /v1/models` |
 | `the microphone gives no sound at all` | It is muted, or the system doesn't let your terminal hear. On a Mac, allow it under System Settings > Privacy & Security > Microphone |
 | It sees your desktop, but no windows | On a Mac, allow your terminal under System Settings > Privacy & Security > Screen Recording, then quit and open the terminal |
 | It repeats what was said, and doesn't answer | Set `instructions`: what its job is, and that it should answer, such as "You run the front desk. Answer in one short sentence." |

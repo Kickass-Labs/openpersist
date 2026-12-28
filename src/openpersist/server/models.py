@@ -62,6 +62,8 @@ def load(
         if not (models := [server for server in servers.values() if server.picked]):
             raise ValueError(f"{path} lists no models")
         return models
+    if missing := [name for name in ("ENGINE_URL", "MODEL") if not env.get(name)]:
+        raise ValueError(f"set {' and '.join(missing)}, or MODELS; docs/server.md says what they are")
     table = {
         "engine": env.get("ENGINE", "vllm"),
         "url": env["ENGINE_URL"],
