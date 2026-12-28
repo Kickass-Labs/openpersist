@@ -18,6 +18,7 @@ AWAY = Server("wss://live.example.com", "qwen3.5-9b")
 DOCS = Path(__file__).parents[1] / "docs"
 
 REALTIME = 'new WebSocket(\n  "wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model),\n);\n'
+INSTRUCTIONS = 'instructions:\n  instructions + "\\nUser preferences: " + this.preferences,\n'
 CHECK = 'const checks = {\n  openai: (model) => ["https://api.openai.com/v1/models/" + model],\n};\n'
 
 
@@ -52,6 +53,29 @@ def test_connecting_again_takes_another_server(opensky):
         connect(find("opensky", opensky), server, opensky)
     text = (opensky / "app/realtime.js").read_text()
     assert '"wss://live.example.com/v1/realtime?model=" + encodeURIComponent("qwen3.5-9b")' in text
+
+
+def test_opensky_is_told_to_click_a_field_before_it_types(opensky):
+    file = opensky / "app/realtime.js"
+    file.write_text(REALTIME + INSTRUCTIONS)
+    for server in (HERE, AWAY):
+        connect(find("opensky", opensky), server, opensky)
+    text = file.read_text()
+    assert text.count("click it first") == text.count("positive dy") == 1
+    assert 'instructions + "\\nTo type into a field, ' in text
+    assert '" + "\\nUser preferences: " + this.preferences,' in text
+
+
+def test_miniskydive_is_told_which_way_it_scrolls(tmp_path):
+    file = tmp_path / "src/skydive_agent/llm/realtime_bridge.py"
+    file.parent.mkdir(parents=True)
+    file.write_text('        "  scroll X Y DX DY\\n"\n')
+    for server in (HERE, AWAY):
+        connect(find("miniskydive", tmp_path), server, tmp_path)
+    assert file.read_text() == '        "  scroll X Y DX DY   (DY>0 scrolls down, DY<0 scrolls up)\\n"\n'
+    file.unlink()  # someone with the ready-made app has no code
+    said = connect(find("miniskydive", tmp_path), HERE, tmp_path)
+    assert said.startswith("In MiniSkydive's settings")
 
 
 def test_an_agent_that_has_changed_is_left_alone(opensky):

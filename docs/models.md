@@ -80,6 +80,27 @@ openpersist up --model /models/my-model-Q4_K_M.gguf
 
 Apps then name it `my-model-Q4_K_M`. It is tried first, like a model from another program.
 
+## On a rented GPU
+
+Each of these fits on one GPU, and ran in vLLM with openpersist. [How fast and how reliable they were](benchmarks.md#models).
+
+| Model | GPU memory | Take it for |
+| --- | --- | --- |
+| Holo4 35B A3B | 48 GB | Using a computer. Start here for that |
+| Qwen4 35B A3B | 48 GB | Speech and screens together |
+| Nemotron 3.5 Super | 96 GB | Many sessions at once |
+| Gemma 4 31B | 48 GB | The larger Gemma, for 3 sessions at most |
+| Qwen3.8 27B | 48 GB | Using a computer, but slower to start than Holo4 |
+| Inkling 2 Mini | 48 GB | Thinks a moment before it acts |
+| MiniCPM-V 4.7 35B A3B | 48 GB | Speech and simple screens. It often misses buttons |
+| Ling 3.2 Air | 96 GB | Speech. Not for clicks: it presses too high |
+
+If your app has a function for scrolling, say in its description which way a positive number goes. Holo4 took a negative one for down each time.
+
+With Holo4, MiniCPM-V and Ling, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
+
+[How to start them](server.md#start-the-model-server). Kimi K3.1 Pro, DeepSeek V4.1 Flash, Hy4.1 and GLM-5.3-Flash need several GPUs. We have not run them.
+
 ## A model server that already runs
 
 Does your model already run in vLLM or another model server, on a rented GPU or at a company? Then only openpersist runs here, and needs no GPU. Give it the address:
@@ -89,6 +110,24 @@ openpersist up --at https://gpu.example.com
 ```
 
 It finds out what runs there, the model's name and whether it hears, and tries it. A rented GPU that sleeps when nobody uses it gets five minutes to wake up. If the server has several models, say which with `--model`. If it asks for a key, set `ENGINE_KEY` before. Any server with OpenAI's chat format can be tried this way.
+
+### Services that host open models
+
+OpenRouter, Together, Fireworks, DeepInfra and Hugging Face run models that are too large for your own card, and you pay for what you use. Put the service's key in `ENGINE_KEY`, and name a model that takes pictures:
+
+```
+openpersist up --at https://openrouter.ai/api/v1 --model deepseek/deepseek-v4.1-flash
+```
+
+| Service | Address |
+| --- | --- |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Together | `https://api.together.ai/v1` |
+| Fireworks | `https://api.fireworks.ai/inference/v1` |
+| DeepInfra | `https://api.deepinfra.com/v1/openai` |
+| Hugging Face | `https://router.huggingface.co/v1` |
+
+This follows the services' own documentation. We have not run a session on them yet. Expect later answers than from a GPU of your own, because each request sends its pictures again.
 
 Pictures, sound and words travel to that server, so use one you trust, and `https` unless it is on your own network. A key is only sent over `https`.
 
@@ -100,7 +139,7 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 
 | Model | |
 | --- | --- |
-| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling | Don't think when asked not to |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, GLM-4.6V, Ling, Holo4, MiniCPM-V 4.7 | Don't think when asked not to |
 | MiniMax M3, Hy4 | The same, with a word of their own |
 | Mistral's | Only think when asked to |
 | Muse Glimmer, GLM-5.3-Flash, Kimi K3.1 Pro, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
@@ -110,6 +149,8 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 This is mostly from the models' chat templates, which we ran with a session's messages in December 2026. On vLLM, a model that thinks needs [its `--reasoning-parser`](server.md#start-the-model-server). Otherwise its thoughts arrive as if they were the answer, and `openpersist up --at` refuses it.
 
 ## Models that don't work
+
+Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
 
 Qwen2.5-VL, InternVL3.5 and SmolVLM2 come with a chat template that leaves out functions without a word, so they can't call any. `openpersist up` notices this when it tries them.
 

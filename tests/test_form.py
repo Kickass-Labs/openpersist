@@ -76,6 +76,14 @@ def test_a_text_goes_up_to_the_mark_behind_it():
     assert made.ends(0) == "\n</parameter>"
 
 
+def test_a_form_has_the_order_in_which_the_model_writes():
+    light = tool("light", room="string", on="boolean")
+    call = {"name": "light", "arguments": '{"on":true,"room":"hall"}'}
+    made = form('call:light{on:true,room:<|"|>hall<|"|>}', call, light)
+    assert made.printed == ("light{on:", ',room:<|"|>', '<|"|>}')
+    assert made.blanks == (("on", "boolean"), ("room", "string"))
+
+
 def test_only_what_belongs_in_a_blank_is_taken():
     assert [value("boolean", text) for text in ("true", " false", "maybe")] == [True, False, None]
     assert [value("integer", text) for text in ("12", "-3", "1.5", "")] == [12, -3, None, None]
@@ -88,6 +96,7 @@ class Server:
     def __init__(self, *writes):
         self.writes, self.asked, self.full, self.shown = list(writes), [], 0, 0
         self.timings = {}
+        self.together = "(?!)"  # what it writes as one token
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
@@ -96,7 +105,9 @@ class Server:
         if request.url.path == "/apply-template":
             return httpx.Response(200, json={"prompt": "Q:"})
         if request.url.path == "/tokenize":
-            return httpx.Response(200, json={"tokens": [ord(letter) for letter in body["content"]]})
+            pieces = re.findall(self.together + r"|.", body["content"], re.DOTALL)
+            tokens = [{"id": ord(piece[0]), "piece": piece} for piece in pieces]
+            return httpx.Response(200, json={"tokens": tokens})
         if request.url.path == "/completion":
             return self._goes_on(body)
         return self._whole(body)
@@ -134,6 +145,8 @@ class Server:
             if any(rest.startswith(end, i) for end in body.get("stop", ())):
                 how = "word"
                 break
+            if i == 0 and (one := re.match(self.together, rest)):
+                letter = one[0]
             if letter in "tf" and rest[:4] in ("true", "fals"):
                 letter = "true" if letter == "t" else "false"
             events.append({"content": letter, "tokens": [ord(letter[0])], "stop": False})
@@ -229,6 +242,22 @@ async def test_the_model_still_chooses_between_functions():
     assert server.full == 2
     assert (await says(engine, [CLICK, WAIT]))[0] == [("click_nothing", {})]
     assert server.full == 2
+
+
+async def test_a_name_can_begin_in_the_middle_of_a_token():
+    """Qwen writes "=open" as one token, and "=switch" as two. Behind a "=" alone it would only think of the second."""
+    server = Server("<@switch()")
+    server.together = "@open"
+    engine, tools = await engine_with(server), [tool("switch"), tool("open")]
+    await says(engine, tools)
+    server.asked.clear()
+    server.writes = ["<@open()"]
+    assert (await says(engine, tools))[0] == [("open", {})]
+    assert server.full == 1
+    assert server.asked == ["", "<", "<@open()"]
+    server.writes = ["<@switch()"]
+    assert (await says(engine, tools))[0] == [("switch", {})]
+    assert server.full == 1
 
 
 async def test_functions_without_arguments_share_a_form():

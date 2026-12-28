@@ -15,6 +15,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import ClassVar
 from urllib.parse import urlsplit
 
@@ -37,10 +38,13 @@ ENOUGH = 12_288  # tokens; with less room than this, a session forgets early
 CONTEXT = (
     14_336  # tokens; room for the prompt that the service builds with 6 frames, and for writing down speech
 )
-MAX_REPLY = 512  # tokens in one answer with text and tool calls
+# Tokens in one answer with text and tool calls. With 512, three of five forms that OpenDive filled in with Holo4 35B ended in
+# the middle of a call with many steps. A model that repeats itself without end is stopped here too, only later.
+MAX_REPLY = 1_536
+MAX_VALUE = 512  # tokens in one text of a call that is filled in
 A_THOUGHT = 1_000  # tokens that a model may think which can't be kept from it
 # How a chat template, or a server in front of one, says that it doesn't know a way to ask for less thinking.
-NOT_THAT_WAY = r"reasoning.?effort|enable_thinking|thinking_mode|not support think|think value"
+NOT_THAT_WAY = r"\breasoning\b|reasoning.?effort|enable_thinking|thinking_mode|not support think|think value"
 # Google's own words for Gemma 4, and before the recording, not after it. Gemma 4 12B wrote down 22 of 23 recordings
 # right this way. With other words after the recording, it often answered that it can't hear.
 WRITE_DOWN = """Transcribe the following speech segment in its original language. Follow these specific instructions for formatting the answer:
@@ -611,6 +615,7 @@ class VLLM(ModelServer):
 
 
 NO_ROOM = "failed to process mtmd chunk"  # what llama.cpp says when a picture finds no room, or can't be read
+FULL = "Context size has been exceeded"  # and when a text finds none, beside another session
 UNLIKE_ANY = " ".join(f"room{i}" for i in range(12))
 
 
@@ -629,6 +634,9 @@ class LlamaCpp(ModelServer):
 
     def refusal(self, status: int, text: str, way: dict | None = None) -> EngineError:
         self._crowded = self._crowded or NO_ROOM in text
+        if FULL in text:
+            log.warning("%s: model server answered %s: %s", self.model, status, text[:300])
+            return Unavailable("the model has no room for this session while another one is at work")
         return super().refusal(status, text, way)
 
     async def _make_room(self) -> None:
@@ -759,7 +767,7 @@ class LlamaCpp(ModelServer):
 
     async def _make_form(self, forms, messages, tools, customer, session, must_call) -> None:
         """Asks for the same call once more, because llama.cpp only shows what a model really wrote in a whole answer."""
-        body = self._request(messages, None, customer, session) | {"max_tokens": MAX_REPLY, "verbose": True}
+        body = self._request(messages, None, customer, session) | {"max_tokens": MAX_VALUE, "verbose": True}
         try:
             r = await self._http.post(self.path, json=self._with_tools(body, tools, must_call))
             answer = r.raise_for_status().json()
@@ -772,10 +780,19 @@ class LlamaCpp(ModelServer):
             if (answer.get("timings") or {}).get("draft_n") and not only_yes_or_no:
                 return  # a small model guesses most of the call, and that saves more time for numbers and texts
             if new := form(answer["__verbose"]["content"], call["function"], tool):
-                whole = new.opening + new.printed[0]
-                r = await self._http.post("/tokenize", json={"content": whole, "parse_special": True})
-                forms.add(new, r.raise_for_status().json()["tokens"][0], after=messages[-1]["role"])
-        except (httpx.HTTPError, ValueError, LookupError) as e:
+                start, ends = 0, set(range(1, len(new.opening) + 1))
+                for name in (tool["name"] for tool in tools):
+                    whole = new.opening + new.printed[0].replace(new.name, name)
+                    asks = {"content": whole, "parse_special": True, "with_pieces": True}
+                    r = await self._http.post("/tokenize", json=asks)
+                    tokens = r.raise_for_status().json()["tokens"]
+                    start, pieces = tokens[0]["id"], [token["piece"] for token in tokens]
+                    if "".join(pieces) != whole:
+                        return
+                    ends &= set(accumulate(map(len, pieces)))
+                if ends:
+                    forms.add(new, start, after=messages[-1]["role"], sure=max(ends))
+        except (httpx.HTTPError, ValueError, LookupError, TypeError) as e:
             log.info("%s: its calls are written in full: %s", self.model, type(e).__name__)
 
     async def _filled_in(
@@ -791,7 +808,7 @@ class LlamaCpp(ModelServer):
             stops = False
             body = {
                 "prompt": {"prompt_string": text, "multimodal_data": media},
-                "n_predict": {"": 1, "boolean": 1, "string": MAX_REPLY}.get(kind, 24),
+                "n_predict": {"": 1, "boolean": 1, "string": MAX_VALUE}.get(kind, 24),
                 "temperature": 0,
                 "cache_prompt": True,
                 "return_tokens": True,
@@ -842,21 +859,22 @@ class LlamaCpp(ModelServer):
             if not opening:
                 forms.missing = True
                 return None
+            before, begins = opening
             name = tools[0]["name"]
             if len(tools) > 1:
-                name = ""
-                while len(near := [t["name"] for t in tools if _may_be(t["name"], name)]) > 1:
-                    text, _, stops = await more(prompt + opening + name)
+                wrote = ""
+                while len(near := [t["name"] for t in tools if _may_be(begins + t["name"], wrote)]) > 1:
+                    text, _, stops = await more(prompt + before + wrote)
                     if stops or not text:
                         return None
-                    name += text
+                    wrote += text
                 if not near:
                     return None
                 name = near[0]
             filled = forms.made.get(name)
             if not filled:
                 return []
-            text, given = prompt + opening + filled.printed[0], {}
+            text, given = prompt + before + begins + filled.printed[0], {}
             for i, (key, kind) in enumerate(filled.blanks):
                 ends = filled.ends(i) if kind == "string" else ""
                 wrote, _, stops = await more(text, kind, ends)
@@ -950,7 +968,14 @@ def _until_the_end(prompt: str, messages: list[dict]) -> str:
 class OpenAIFormat(ModelServer):
     """Any other server with OpenAI's chat format. Only what the format itself has is sent."""
 
-    ways = tuple({"reasoning_effort": effort} for effort in ("none", "minimal", "low"))
+    # OpenAI has the first and the last two. OpenRouter and Together have the others.
+    ways = (
+        {"reasoning_effort": "none"},
+        {"reasoning": {"enabled": False}},
+        {"reasoning": {"effort": "low"}},
+        {"reasoning_effort": "minimal"},
+        {"reasoning_effort": "low"},
+    )
     keeps_to_patterns = False
     strict_tools = False  # some refuse it; the session checks each call and asks again if one is wrong
 

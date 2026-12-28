@@ -84,7 +84,7 @@ These are its settings:
 | `ICE_SERVERS` | For [WebRTC](#webrtc): STUN and TURN servers, as JSON in the form that browsers take | none |
 | `SERVER_KEY` | [A key](#put-it-on-the-internet) that everyone needs, at least 16 characters. `openpersist up` takes it too | none, and everyone may connect |
 | `HOST`, `PORT` | Where it listens | `127.0.0.1`, `8080` |
-| `MAX_FRAMES`, `KEEP_FRAMES` | Pictures in one prompt before older ones are dropped, and how many then stay. No more than the model server takes, which is `--limit-mm-per-prompt` in vLLM | `6`, `2` |
+| `MAX_FRAMES`, `KEEP_FRAMES` | Pictures in one prompt before older ones are dropped, and how many then stay. No more than the model server takes, which is `--limit-mm-per-prompt` in vLLM. Before a page sent as a message goes, the model writes down the facts on it | `6`, `2` |
 
 ## Start the model server
 
@@ -125,10 +125,11 @@ The last two flags depend on the model. If they are missing for one of these, `o
 | MiniMax M3 | `--tool-call-parser=minimax_m3 --reasoning-parser=minimax_m3` | |
 | Ministral 3 | `--tool-call-parser=mistral` | in llama.cpp |
 | NemoChonk | `--tool-call-parser=mistral --reasoning-parser=mistral --tokenizer-mode=mistral` | |
-| Ling 3.3 | `--tool-call-parser=ling3 --reasoning-parser=ling3` | |
+| Holo4 | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3`, and `--limit-mm-per-prompt='{"image":6,"video":0}'` | yes |
+| Ling 3 | `--tool-call-parser=ling3 --reasoning-parser=ling3`, and `--trust-remote-code`, which runs programs of Ant's from Hugging Face | yes, 3.2 Air |
 | LFM3 | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3` | |
 | Qwen3-VL | `--tool-call-parser=hermes` | |
-| MiniCPM-V | `--tool-call-parser=qwen3_coder` | |
+| MiniCPM-V | `--tool-call-parser=qwen3_coder --reasoning-parser=qwen3`, and `--limit-mm-per-prompt='{"image":6,"video":0}'`. Without the last one, vLLM keeps memory free for video, and 4.7 35B didn't start on 48 GB | yes, 4.7 35B |
 | Step3-VL | `--tool-call-parser=hermes --reasoning-parser=deepseek_r1` | |
 
 Those that we haven't tried are from vLLM's documentation and the models' own pages. For others, look [in vLLM's list](https://docs.vllm.ai/en/latest/features/tool_calling/).

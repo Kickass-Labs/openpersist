@@ -12,6 +12,7 @@ import tarfile
 import textwrap
 import time
 import zipfile
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -319,6 +320,20 @@ def test_a_model_in_several_files_is_here_once_all_of_them_are(tmp_path):
     for part, here in ((1, False), (2, True)):
         (place / f"Qwen4-35B-A3B-UD-IQ4_XS-0000{part}-of-00002.gguf").touch()
         assert local._is_here(model, tmp_path) is here
+
+
+@pytest.mark.parametrize(("free", "begun", "fits"), [(4.5, 0, False), (5.5, 0, True), (4.5, 1e9, True)])
+def test_a_full_disk_is_said_before_the_model_is_downloaded(monkeypatch, tmp_path, capsys, free, begun, fits):
+    monkeypatch.setattr(local, "_size", lambda place: begun)
+    monkeypatch.setattr(local.shutil, "disk_usage", lambda place: SimpleNamespace(free=free * 1e9))
+    monkeypatch.setattr(local.sys, "platform", "linux")
+    if fits:
+        return local._see_that_it_fits(local.MODELS["gemma-4-e2b"], tmp_path / "new")
+    with pytest.raises(Problem, match=r"needs 5 GB, and 4\.5 GB is free"):
+        local._see_that_it_fits(local.MODELS["gemma-4-e2b"], tmp_path / "new")
+    monkeypatch.setattr(local.sys, "platform", "darwin")  # there it can turn out to fit
+    local._see_that_it_fits(local.MODELS["gemma-4-e2b"], tmp_path / "new")
+    assert "may be too full" in capsys.readouterr().out
 
 
 async def test_a_model_that_stops_is_started_again_and_the_answer_still_comes(program, tmp_path):

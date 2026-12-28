@@ -44,9 +44,11 @@ class Forms:
     def __init__(self, tools: list[dict]):
         self.made: dict[str, Form | None] = {}  # None: it can't have one, or not yet
         # What stands before the name, by the token that it begins with. Gemma 4 writes an empty thought before a call
-        # that follows on a function's result, and none before others.
-        self.openings: dict[int, str] = {}
-        self.after: dict[str, str] = {}  # the same by the role of the message before
+        # that follows on a function's result, and none before others. In two parts: a model may write the last bit of it
+        # in one token with the name. Qwen has one for "=open" and none for "=switch". Behind a "=" that was put there
+        # for it, it switched the light instead of opening an app.
+        self.openings: dict[int, tuple[str, str]] = {}
+        self.after: dict[str, tuple[str, str]] = {}  # the same by the role of the message before
         self.missing = False  # whether the model just began in another way
         self._plain = [tool["name"] for tool in tools if kinds(tool) == {}]
         self.trust = 3 if all(kinds(tool) is not None for tool in tools) else 0
@@ -55,8 +57,9 @@ class Forms:
     def usable(self) -> bool:
         return bool(self.trust and self.made and all(self.made.values()))
 
-    def add(self, new: Form, start: int, after: str) -> None:
-        self.after[after] = self.openings.setdefault(start, new.opening)
+    def add(self, new: Form, start: int, after: str, sure: int) -> None:
+        """`sure` is how much of its opening always ends with a token, whatever function follows."""
+        self.after[after] = self.openings.setdefault(start, (new.opening[:sure], new.opening[sure:]))
         self.made[new.name] = new
         if not new.blanks:  # the others without arguments are written alike
             for name in self._plain:
@@ -85,8 +88,14 @@ def kinds(tool: dict) -> dict[str, str] | None:
 def form(raw: str, call: dict, tool: dict) -> Form | None:
     """Made from what the model wrote for a call, `raw`, or None if that is not as regular as it has to be."""
     given, blanks = json.loads(call["arguments"]), kinds(tool)
-    if blanks is None or list(given) != list(blanks) or call["name"] not in raw:
+    if blanks is None or call["name"] not in raw:
         return None
+    if list(given) not in (
+        list(blanks),
+        sorted(blanks),
+    ):  # Gemma goes by the alphabet. Any other order is a whim
+        return None
+    blanks = {key: blanks[key] for key in given}
     name = raw.index(call["name"])
     at, printed = name, []
     for key, value in given.items():

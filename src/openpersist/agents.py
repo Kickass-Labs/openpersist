@@ -61,6 +61,7 @@ class Change:
     old: str  # a regular expression that is there exactly once
     new: str
     unless: str = ""  # what the file has in it when the agent already does this itself
+    optional: bool = False  # the agent connects without it too
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,17 @@ def session(file: str, delegate: str, name: str = "configuration") -> Change:
     )
 
 
+# Opensky's own words for its other connections say so, those for the live one don't, and OpenDive's neither. The model then
+# gives "type" a place, which both leave out, so the text lands nowhere. Holo4 35B always scrolled up to get further down,
+# although Opensky's description of dy says which way is which.
+CLICK_FIRST = Change(
+    "app/realtime.js",
+    r'instructions \+ ("\\nTo type into a field, [^"]*" \+ )?"\\nUser preferences: " \+ this\.preferences',
+    'instructions + "\\nTo type into a field, click it first. type takes no x,y and writes where the last click was. '
+    'To see what is further down, scroll with a positive dy, such as 600. A negative dy goes back up." + '
+    '"\\nUser preferences: " + this.preferences',
+    optional=True,
+)
 AGAIN = "If you used it before, choose OpenAI's Realtime connection in its settings."
 # They ask here if a key is good before they take it.
 OPENSKY_KEY = Change(
@@ -405,6 +417,15 @@ AGENTS = (
         "miniskydive",
         "MiniSkydive",
         "MiG-NJU/MiniSkydive",
+        # Its instructions for the other connections say so, those for the live one don't
+        (
+            Change(
+                "src/skydive_agent/llm/realtime_bridge.py",
+                r'"  scroll X Y DX DY[^"]*\\n"',
+                '"  scroll X Y DX DY   (DY>0 scrolls down, DY<0 scrolls up)\\n"',
+                optional=True,
+            ),
+        ),
         then="In MiniSkydive's settings, under API & Model, choose OpenAI Realtime and enter:\n"
         "  URL    <WS>\n  Model  <MODEL>\n  Key    your key",
     ),
@@ -412,7 +433,7 @@ AGENTS = (
         "opensky",
         "Opensky",
         "saadkamal/opensky",
-        (OPENSKY, OPENSKY_KEY),
+        (OPENSKY, OPENSKY_KEY, CLICK_FIRST),
         build=NPM,
         start="npm start",
         then=AGAIN,
@@ -451,7 +472,7 @@ AGENTS = (
         "opendive",
         "Opendive",
         "elreco/opendive",
-        (OPENSKY,),
+        (OPENSKY, CLICK_FIRST),
         build=(*NPM, "npm run driver"),
         start="npm start",
         then=AGAIN,
@@ -622,6 +643,8 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
     for c in agent.changes + (agent.here_only if server.ws.startswith("ws://") else ()):
         file = _place(folder, c.file)
         if not file.is_file():
+            if all(one.optional for one in agent.changes):  # it connects by its settings alone
+                continue
             raise Problem(
                 f"Run this in {agent.title}'s folder, which has {file.relative_to(folder).as_posix()} in it. To get it:\n\n"
                 f"git clone https://github.com/{agent.repository}"
@@ -631,8 +654,10 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
         if c.unless and c.unless in before[file]:
             continue
         new = server.fill(c.new).replace("\\", r"\\")
-        texts[file], times = re.subn(c.old, new, texts[file])
-        if times != 1:
+        changed, times = re.subn(c.old, new, texts[file])
+        if times == 1:
+            texts[file] = changed
+        elif not c.optional:
             raise Problem(
                 f"{agent.title} has changed since we tested it: {c.file} looks different. Nothing was changed. "
                 "docs/agents.md says how to connect it by hand."
@@ -724,7 +749,8 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
             value = server.fill(value)
             kind = ["-int"] if value.isdigit() else []
             subprocess.run(["defaults", "write", agent.app, name, *kind, value], check=True)
-    said = [f"{agent.title} now uses {server.model} at {server.ws}." if agent.values or agent.changes else ""]
+    connected = agent.values or any(not c.optional for c in agent.changes)
+    said = [f"{agent.title} now uses {server.model} at {server.ws}." if connected else ""]
     for file in changed:
         said.append(f"  changed {file.relative_to(folder) if file.is_relative_to(folder) else file}")
     terminal = agent.terminal and sys.platform != "darwin"

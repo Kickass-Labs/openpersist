@@ -98,6 +98,7 @@ BESIDE = 1.5  # GB beside the model's own that it needs at least
 # At once. The model answers them in turn; more than one is for programs that were just restarted.
 SESSIONS = 4
 WAKES_IN, PAUSE = 300, 3  # seconds that a sleeping model server has to start, and between asking it
+SPARE = 1  # GB that stay free on the disk after a model was downloaded; the speech model needs some of it
 SILENCE = 120  # seconds until the model is asked again; without a good card, one picture can take a minute
 
 
@@ -461,6 +462,23 @@ def _size(place: Path) -> int:
     return total
 
 
+def _see_that_it_fits(model: Model, place: Path) -> None:
+    """Says that the disk is too full before a download of several GB, and not at the end of it."""
+    begun = _size(place / f"models--{model.weights.split(':')[0].replace('/', '--')}") / 1e9
+    disk = next(folder for folder in (place, *place.parents) if folder.exists())
+    needed, free = max(0, model.download - begun) + SPARE, shutil.disk_usage(disk).free / 1e9
+    if free >= needed:
+        return
+    full = f"this model needs {needed:.0f} GB, and {free:.1f} GB is free at {disk}."
+    if sys.platform == "darwin":  # it makes room by itself, but doesn't say how much
+        print(f"The disk may be too full: {full}", flush=True)
+        return
+    raise Problem(
+        f"The disk is too full: {full} Make room, take a smaller one from `openpersist models`, or name a folder on"
+        " another disk with --folder."
+    )
+
+
 def _go_before_others() -> None:
     """On a busy Windows computer, finding speech would fall far behind the sound: Silero uses four threads there that
     wait for each other, and has no setting for that. This service needs little time, but at once. The model server
@@ -712,8 +730,10 @@ async def up(a: argparse.Namespace) -> None:
         print(f"{computer.gpu}, {computer.memory:.0f} GB")
     else:
         print("No NVIDIA card found. Another card is used if it can be; without one, answers take very long.")
-    program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
     new = model.download and not _is_here(model, _weights(a.folder))
+    if new:
+        _see_that_it_fits(model, _weights(a.folder))
+    program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
     helped = helps(computer, model)
     downloads = [(model.download, "the model itself")] * bool(new)
     if helped and not _helper_is_here(model, _weights(a.folder)):
