@@ -284,7 +284,9 @@ class Answer:
         self.text, self.calls, self.output = "", [], []
         self.text_at, self._places = 0, 0
         self.call_ids: list[str] = []
+        self.reply_id = ""  # what the history calls it once a call was released
         self.begun: dict[str, dict] = {}  # the calls that the client saw begin, by their ids
+        self.released: list[dict] = []  # those it was given before the answer has ended, for good
         self.usage: Usage | None = None
         self.asked = False  # whether the model has been given what there is
         self.known: Known | None = None  # what is so, if that is known without the model
@@ -345,6 +347,47 @@ class Answer:
             "metadata": self.options.metadata,
             "usage": usage,
         }
+
+
+class Ready:
+    """Finds the calls of an answer that are complete while the model is still writing.
+
+    In their order, and from the first doubt on none at all: they then wait for the end of the answer, as something may
+    still change there. A call that says the same as an earlier one is such a doubt, because some models write the same
+    call until they are cut off, and only the first one counts then.
+    """
+
+    def __init__(self, several: bool):
+        self._most = float("inf") if several else 1
+        self._written: dict[int, dict] = {}
+        self._next = 0
+        self._given: list[tuple[str, dict]] = []
+
+    def gave(self, i: int) -> bool:
+        return i < self._next
+
+    def stop(self) -> None:
+        self._most = 0
+
+    def after(self, piece: Piece) -> Iterable[tuple[int, dict]]:
+        call = self._written.setdefault(piece.call, {"name": piece.name, "arguments": ""})
+        if not self.gave(piece.call):
+            call["arguments"] += piece.arguments
+        if "}" not in piece.arguments and piece.call <= self._next:
+            return
+        while self._next < self._most and (call := self._written.get(self._next)):
+            try:
+                arguments = json.loads(call["arguments"])
+            except ValueError:
+                return
+            # Nothing at all may be a start that a server sends before it knows more.
+            if not isinstance(arguments, dict) or not arguments and piece.call == self._next:
+                return
+            if (call["name"], arguments) in self._given:
+                return self.stop()
+            self._given.append((call["name"], arguments))
+            self._next += 1
+            yield self._next - 1, call
 
 
 class Conversation:
@@ -540,6 +583,10 @@ class Conversation:
                 case "reply":
                     self._add_said(data["said"], [])
                     self._add_reply(data.get("id") or _id("item"), data["text"], data["calls"])
+                case "call":
+                    self._add_call(data["reply"], data["call"])
+                case "more_text":
+                    self._add_more_text(data["reply"], data["id"], data["text"], "completed")
                 case "report":
                     self._add_report(data)
                 case "result":
@@ -598,16 +645,27 @@ class Conversation:
             item = _call_item(call)
             self._items[item["id"]] = item
         if calls:
-            message["tool_calls"] = [
-                {
-                    "id": call["call_id"],
-                    "type": "function",
-                    "function": {"name": call["name"], "arguments": call["arguments"]},
-                }
-                for call in calls
-            ]
+            message["tool_calls"] = [_told_to_model(call) for call in calls]
         self._history.append(message)
         self._calls = {call["call_id"]: call for call in calls}
+
+    def _add_call(self, reply: str, call: dict) -> None:
+        """One more call of an answer that is in the history already, perhaps with results of its earlier calls."""
+        message = next((m for m in reversed(self._history) if m.item_id == reply), None)
+        if message is None:  # the client has deleted all of it
+            self._history.append(message := _whole(reply, role="assistant", content=""))
+        message.setdefault("tool_calls", []).append(_told_to_model(call))
+        item = _call_item(call)
+        self._items[item["id"]] = item
+        self._calls[call["call_id"]] = call
+        # What the client has shown since the first call is from before this one.
+        self._meanwhile |= {part.item_id for part in self._said} & self._pictures
+
+    def _add_more_text(self, reply: str, id: str, text: str, status: str) -> None:
+        """What the model said behind its calls. It goes in front of them, because only results may follow a call."""
+        places = (i for i, m in enumerate(self._history) if m.item_id == reply)
+        self._history.insert(next(places, len(self._history)), _whole(id, role="assistant", content=text))
+        self._items[id] = _message(id, status, text)
 
     def _add_report(self, call: dict) -> None:
         """The model isn't shown it, so that it judges each picture by itself."""
@@ -1128,7 +1186,7 @@ class Conversation:
                 shown = _user_item(id, content) | {"role": "system"}
                 # Chat templates take a system message only at the very start.
                 await self._say(shown, [_words(f"(From the app, not from the user:)\n{text}")])
-            elif self._calls:
+            elif self._calls or self._now and self._now.released:
                 raise BadEvent("send the results of all calls before you add what the assistant said")
             else:
                 self._add_loaded(id, text)
@@ -1361,7 +1419,7 @@ class Conversation:
 
     def _shows_what_is_so(self) -> bool:
         """Whether the model is asked about each frame by itself, and nothing else is going on."""
-        watching = self._now.again if self._now else self._watching
+        watching = self._now.again and not self._now.released if self._now else self._watching
         return watching and not (self._calls or self._once) and self._judges(self.options)
 
     def _judges(self, options: Options) -> bool:
@@ -1423,14 +1481,19 @@ class Conversation:
         status, details = "completed", None
         if self._writing.cancelled() or self._writing.exception():
             await self._take_back(answer)
-        if early and (
-            self._writing.cancelled()
-            or self._writing.exception()
-            or all(call["name"] in (WAIT, *self._reporting(answer.options)) for call in answer.calls)
+        if self._writing.cancelled() or self._writing.exception():
+            answer.calls = list(answer.released)
+        if (
+            early
+            and not answer.released
+            and (
+                self._writing.cancelled()
+                or self._writing.exception()
+                or all(call["name"] in (WAIT, *self._reporting(answer.options)) for call in answer.calls)
+            )
         ):
             return await self._end_early(answer)
         if self._writing.cancelled():
-            answer.calls.clear()
             reason = "turn_detected" if self._stopped == RECALLED else self._stopped
             status, details = "cancelled", {"type": "cancelled", "reason": reason}
         elif isinstance(error := self._writing.exception(), TooLong):
@@ -1466,33 +1529,32 @@ class Conversation:
             self._waits_for = self._said[: answer.said]
             if answer.frames:
                 self._waited_on = answer.frames[0] if self._watching else None
-        before = self._last_item()
         if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
             reports = []  # it didn't judge the picture
         elif reporting:
             reports = self._new(reports, answer.frames[0].seen)
-        if answer.text or actions:
+        before = self._last_item()
+        if answer.released:
+            if answer.text:
+                more = {"reply": answer.reply_id, "id": answer.item_id, "text": answer.text}
+                self._add_more_text(*more.values(), "completed" if status == "completed" else "incomplete")
+                await self._save("more_text", more)
+                await self._end_text(answer, status, before)
+            for call in actions:
+                if call not in answer.released:
+                    await self._release(answer, call)
+            self._now = None
+            actions, before = [], self._last_item()
+        elif answer.text or actions:
             await self._keep(answer, actions, status)
-            self._waits_for = []
-            if self._frame in answer.frames:
-                self._frame = None
+            if answer.text:
+                before = await self._end_text(answer, status, before)
         elif (
             self._watching
             and (self._frame and self._frame not in answer.frames)
             or (self._watching and any(p.item_id in self._pictures for p in self._said[answer.said :]))
         ):  # the screen changed while it was thinking
             self._want_answer()
-        if answer.text:
-            item = _message(
-                answer.item_id, "completed" if status == "completed" else "incomplete", answer.text
-            )
-            answer.output.append(item)
-            at = answer.at(answer.text_at) | {"item_id": item["id"], "content_index": 0}
-            await self._send("response.output_text.done", **at, text=answer.text)
-            await self._send("response.content_part.done", **at, part={"type": "text", "text": answer.text})
-            await self._send("response.output_item.done", **answer.at(answer.text_at), item=item)
-            await self._send_item(item, before)
-            before = item["id"]
         for call in reports:
             self._add_report(call)
             await self._save("report", call)
@@ -1503,22 +1565,54 @@ class Conversation:
             if type(answer.known) is Likely and status == "completed":
                 self._check = known
                 self._want_answer()  # from the model this time
-        elif self._reflexes and status == "completed" and not answer.text and not actions:
+        elif self._reflexes and status == "completed" and not (answer.output or actions):
             await self._learn(answer)
         for call in actions + reports:
-            item = _call_item(call)
-            answer.output.append(item)
-            if call["call_id"] not in answer.begun:
-                await self._add_to_call(answer, **call)
-            at = answer.at(answer.begun[call["call_id"]]["place"])
-            where = at | {"item_id": item["id"], "call_id": call["call_id"]}
-            # Some clients, such as Pipecat, only carry out a call whose item they have seen.
-            await self._send("conversation.item.added", item=item, previous_item_id=before)
-            await self._send("response.function_call_arguments.done", **(where | call))
-            await self._send("response.output_item.done", **at, item=item)
-            await self._send("conversation.item.done", item=item, previous_item_id=before)
-            before = item["id"]
+            before = await self._send_call(answer, call, before)
         await self._send("response.done", response=answer.end(self.model, status, details))
+
+    async def _end_text(self, answer: Answer, status: str, before: str | None) -> str:
+        """Returns the id of the item that it is, for the one after it."""
+        item = _message(answer.item_id, "completed" if status == "completed" else "incomplete", answer.text)
+        answer.output.append(item)
+        at = answer.at(answer.text_at) | {"item_id": item["id"], "content_index": 0}
+        await self._send("response.output_text.done", **at, text=answer.text)
+        await self._send("response.content_part.done", **at, part={"type": "text", "text": answer.text})
+        await self._send("response.output_item.done", **answer.at(answer.text_at), item=item)
+        await self._send_item(item, before)
+        return item["id"]
+
+    async def _send_call(self, answer: Answer, call: dict, before: str | None) -> str:
+        item = _call_item(call)
+        answer.output.append(item)
+        if call["call_id"] not in answer.begun:
+            await self._add_to_call(answer, **call)
+        at = answer.at(answer.begun[call["call_id"]]["place"])
+        where = at | {"item_id": item["id"], "call_id": call["call_id"]}
+        # Some clients, such as Pipecat, only carry out a call whose item they have seen.
+        await self._send("conversation.item.added", item=item, previous_item_id=before)
+        await self._send("response.function_call_arguments.done", **(where | call))
+        await self._send("response.output_item.done", **at, item=item)
+        await self._send("conversation.item.done", item=item, previous_item_id=before)
+        return item["id"]
+
+    async def _release(self, answer: Answer, call: dict) -> None:
+        """Gives the client a call to carry out while the model may still be writing the next one. Nothing takes it back:
+        from here on, whatever happens to the rest of the answer, the model has made this call."""
+        before = self._last_item()
+        answer.released.append(call)
+        if len(answer.released) == 1:
+            answer.reply_id = answer.item_id
+            await self._keep(answer, [call], "completed")
+            self._now, answer.said, answer.no_effect = answer, 0, False
+            if answer.text:
+                before = await self._end_text(answer, "completed", before)
+            # What it may say behind this is an item of its own.
+            answer.item_id, answer.text = _id("item"), ""
+        else:
+            self._add_call(answer.reply_id, call)
+            await self._save("call", {"reply": answer.reply_id, "call": call})
+        await self._send_call(answer, call, before)
 
     def _reporting(self, options: Options) -> tuple[str, ...]:
         """The functions that are called once for each time that something is so. Without a picture, they are like others."""
@@ -1571,8 +1665,10 @@ class Conversation:
 
     async def _take_back(self, answer: Answer) -> None:
         """Ends the calls that the client saw begin and that nobody will ask it to carry out."""
-        begun, answer.begun, answer.call_ids = answer.begun, {}, []
-        await self._break_off(answer, begun.values())
+        kept = {call["call_id"] for call in answer.released}
+        begun, answer.begun = answer.begun, {id: call for id, call in answer.begun.items() if id in kept}
+        answer.call_ids = []
+        await self._break_off(answer, [call for id, call in begun.items() if id not in kept])
 
     async def _break_off(self, answer: Answer, begun: Iterable[dict]) -> None:
         for call in begun:
@@ -1932,25 +2028,42 @@ class Conversation:
         return [{k: v for k, v in tool.items() if k != "once"} for tool in tools] + wait, must_call
 
     async def _stream(self, answer: "Answer", messages: list[dict], anew: bool = False) -> None:
+        """If anything goes wrong after a call was released, the answer ends with what was released. The model is asked
+        again once it has the results, and knows nothing of the rest, so it writes that anew."""
+        try:
+            await self._stream_all(answer, messages, anew)
+        except TooLong:
+            raise
+        except EngineError as e:
+            if not answer.released:
+                raise
+            log.warning("session %s: the answer ends after its last good call: %s", self.id, e)
+            await self._take_back(answer)
+            answer.calls = list(answer.released)
+
+    async def _stream_all(self, answer: "Answer", messages: list[dict], anew: bool) -> None:
         tools, must_call = self._tools(answer)
         reporting = self._reporting(answer.options)
         plain = [tool["name"] for tool in tools if _takes_nothing(tool)]
         most, calls, unsaid = answer.options.most, [], 0
         single = {} if answer.options.parallel else {"one_call": True}
         started, first = time.monotonic(), True
+        ready = Ready(answer.options.parallel)
         async for part in self.engine.stream(
             messages, tools, self.customer, self.id, must_call=must_call, max_tokens=most, **single
         ):
             if first:
                 first = False
                 metrics.time("openpersist_first_part_seconds", time.monotonic() - started, model=self.model)
-            if anew and self._newer and not answer.text:
+            if anew and self._newer and not (answer.text or answer.released):
                 raise Newer
             match part:
                 case str() if answer.early:
                     unsaid += len(part)
                     if unsaid > MAX_EARLY_TEXT and not answer.told:
                         raise NotYet("the model talks, and calls nothing")
+                case str() if answer.released and not (answer.text or part.strip()):
+                    pass  # an empty line between two calls
                 case str():
                     if not answer.text:
                         answer.text_at = answer.place()
@@ -1968,26 +2081,36 @@ class Conversation:
                         content_index=0,
                         delta=part,
                     )
-                case Piece() if part.name in (LOOK, *reporting):
-                    pass  # it may be nothing new
-                case Piece() if part.name in plain:
-                    pass  # `_checked` may leave out what it writes
-                case Piece() if any(part.name == tool["name"] != WAIT for tool in tools):
-                    await self._add_to_call(answer, answer.call_id(part.call), part.name, part.arguments)
                 case Piece():
-                    pass  # `_checked` sees to it
+                    seen = part.name not in (LOOK, *reporting)  # that may be nothing new
+                    # `_checked` may leave out what the model writes for a function without arguments, and sees to it that
+                    # a call of a function that it wasn't given is not passed on.
+                    known = any(part.name == tool["name"] != WAIT for tool in tools)
+                    if seen and known and part.name not in plain and not ready.gave(part.call):
+                        await self._add_to_call(answer, answer.call_id(part.call), part.name, part.arguments)
+                    for i, call in ready.after(part):
+                        if call["name"] in (WAIT, LOOK, *reporting):
+                            continue
+                        try:
+                            call = {"call_id": answer.call_id(i)} | _checked(call, tools)
+                        except WrongCall:  # what comes of it is decided at the end
+                            ready.stop()
+                            break
+                        await _unbroken(self._release(answer, call))
                 case Usage():
                     answer.usage = (answer.usage or Usage()) + part
                     self.used += part
                     self._last = part
                 case _:
                     calls = part if answer.options.parallel else part[:1]
-        kept = {answer.call_id(i) for i in range(len(calls))}
+        released = {call["call_id"] for call in answer.released}
+        kept = {answer.call_id(i) for i in range(len(calls))} | released
         if left := [id for id in answer.begun if id not in kept]:  # a model that repeated its call
             await self._break_off(answer, [answer.begun.pop(id) for id in left])
-        answer.calls = [
+        answer.calls = answer.released + [
             {"call_id": answer.call_id(i)} | _checked(call, [*tools, WAIT_TOOL])
             for i, call in enumerate(calls)
+            if answer.call_id(i) not in released
         ]
         if [call["name"] for call in answer.calls] == [LOOK]:
             answer.so = json.loads(answer.calls[0]["arguments"])
@@ -2004,6 +2127,9 @@ class Conversation:
         self._add_reply(
             answer.item_id, answer.text, calls, "completed" if status == "completed" else "incomplete"
         )
+        self._waits_for = []
+        if self._frame in answer.frames:
+            self._frame = None
         if words:  # what it acted on, in case the service stops before all of it is written down
             await self._save("heard", words)
         await self._save("reply", reply)
@@ -2150,6 +2276,11 @@ def _typed(texts: list[str]) -> list[dict]:
     return [{"type": "input_text", "text": text} for text in texts]
 
 
+def _told_to_model(call: dict) -> dict:
+    function = {"name": call["name"], "arguments": call["arguments"]}
+    return {"id": call["call_id"], "type": "function", "function": function}
+
+
 def _call_item(call: dict) -> dict:
     """Its id comes from the call's own, so that it is the same after a restart."""
     id = call["call_id"].replace("call_", "item_", 1)
@@ -2178,6 +2309,16 @@ def _unknown(asked: dict, where: str, known: set[str]) -> list[str]:
     return [
         f"{where}{str(name)[:80]}" for name, value in asked.items() if value is not None and name not in known
     ]
+
+
+async def _unbroken(work) -> None:
+    """Whoever stops the answer waits until this is done, so that a call is either given out and saved, or neither."""
+    task = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
 
 
 def _checked(call: dict, tools: list[dict]) -> dict:

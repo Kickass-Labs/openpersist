@@ -147,6 +147,7 @@ Each of these says at its top how to start it.
 | In `evals` | What it checks |
 | --- | --- |
 | `lines.py` | How soon and how sharp a new screen arrives on a poor connection, over a WebSocket and over WebRTC. It needs no GPU |
+| `several.py` | How soon an app can carry out each call of an answer that has several |
 | `steps.py` | Whether a model works as well with more of its last screens in view |
 | `again.py` | What [reactions without the model](server.md#reactions-without-the-model) save, and whether they are ever wrong. `screens.py` records real apps for it |
 | `looks.py` | How long one look at a screen takes, and how often it is right. `faster.py` runs it for several settings of llama.cpp |

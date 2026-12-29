@@ -31,7 +31,7 @@ console.log(await live.ask("Who is there?"));
 | `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL. `watch(source, { every: 2 })` looks every 2 seconds |
 | `listen(stream)` | Let it hear a stream, or the microphone if you give none |
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer. Both take `{ pictures: [...] }`, and `say` also `{ answer: false }`, which asks for no answer yet |
-| `answer()`, `stop()` | Ask for an answer now, or stop the one being written |
+| `answer()`, `stop()` | Ask for an answer now, or stop the one being written and its calls that have not begun |
 | `change(instructions)` | Give it a new job partway through |
 | `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed`, with an `error`, means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |

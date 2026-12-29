@@ -169,7 +169,7 @@ For sound from somewhere else, such as a phone call, send it yourself: `await li
 | `await live.ask(text)` | Says something, waits until the model has made all its calls, and returns its answer |
 | `await live.say(text)` | Says something and doesn't wait. With `answer=False`, it doesn't ask for an answer either |
 | `await live.answer()` | Asks for an answer now |
-| `await live.stop()` | Stops the answer that is being written |
+| `await live.stop()` | Stops the answer that is being written, and its calls that have not begun |
 | `await live.change(instructions)` | Gives it a new job partway through |
 
 `ask` and `say` also take pictures: `await live.ask("What is this?", photo)`.

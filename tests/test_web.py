@@ -16,7 +16,7 @@ from service import serving
 from test_conversation import FOREVER, RATE, WAIT, Talker, kinds, press, sound
 from test_rtc import shade
 
-from openpersist.server.engine import Unavailable
+from openpersist.server.engine import Piece, Unavailable
 
 sys.path.append(str(Path(__file__).parent.parent / "examples"))
 import web
@@ -431,3 +431,37 @@ async def test_a_page_hears_that_the_model_is_still_starting(store, monkeypatch)
         await page.evaluate("live.on('error', ({ error }) => (window.why = error.message)); 0")
         assert await page.evaluate("live.ask('Hello')") == "Hi."
         assert "the model is starting" in await page.evaluate("why")
+
+
+async def test_a_page_carries_out_a_call_while_the_next_is_written(store):
+    """And once it stops the answer, what has not begun is called off."""
+    written, going = [Piece(i, "press", json.dumps({"button": name})) for i, name in enumerate("AB")], []
+
+    class Slow(Talker):
+        async def stream(self, *args, **more):
+            async for part in super().stream(*args, **more):
+                if part is written[1] and not going:
+                    while "A" not in await page.evaluate("pressed"):
+                        await asyncio.sleep(0.01)
+                    going.append(True)
+                yield part
+
+    engine = Slow([*written, press("A") + press("B")], ["Done."], [*written, FOREVER], ["Fine."])
+    async with serving(engine, store=store, origins=Anyone(), app="") as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url))
+        assert await page.evaluate("live.ask('Press them')") == "Done."
+        assert await page.evaluate("pressed") == ["A", "B"]
+
+        await page.evaluate("() => { pressed = []; go = new Promise((done) => (window.end = done)); }")
+        await page.evaluate("() => { window.asked = live.ask('Press them'); }")
+        await page.wait_for_function("pressed.length === 1")
+        await asyncio.sleep(0.1)
+        await page.evaluate("live.stop()")
+        assert await page.evaluate("asked") == ""
+        await page.evaluate("end()")
+        await asyncio.sleep(0.1)
+        assert len(engine.prompts) == 3
+        assert await page.evaluate("live.ask('And now?')") == "Fine."
+        assert await page.evaluate("pressed") == ["A"]
+    results = [m["content"] for m in engine.prompts[-1] if m["role"] == "tool"]
+    assert results[-2:] == ["A is pressed", "not carried out: the app stopped this answer"]

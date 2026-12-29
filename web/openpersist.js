@@ -24,6 +24,7 @@ const LISTEN = 500; // milliseconds between looks at whether a WebRTC connection
 const LOST = 7; // looks in a row without a sign of life after which it is made again
 const MOST = 180_000; // letters of pictures in one event over WebRTC, which takes 256 KB at once
 const MOST_TEXT = 20_000; // letters of a result that a server takes
+const CALLED_OFF = "not carried out: the app stopped this answer";
 const UNKNOWN =
   "unknown: the app was restarted, so this may or may not have happened. Check before doing it again";
 
@@ -68,6 +69,8 @@ class LiveSession {
   #reported = new Set(); // call ids whose results went out on this connection
   #working = Promise.resolve();
   #queued = 0;
+  #moreToCome = false; // whether the answer that these are from has not ended yet
+  #calledOff = new Set(); // calls that `stop` came before
   #source = null;
   #lastShown = "";
   #shownAt = 0;
@@ -250,7 +253,7 @@ class LiveSession {
     return stop;
   }
 
-  /** Stops the answer that is being written. */
+  /** Stops the answer that is being written, and what it called that hasn't begun yet. */
   async stop() {
     await this.#send("response.cancel");
   }
@@ -363,6 +366,7 @@ class LiveSession {
 
   /** Tells the server what it missed, and asks again for an answer that never came. */
   #catchUp(calls) {
+    this.#moreToCome = false;
     this.#lastShown = "";
     this.#reported.clear();
     if (this.#seen && !this.#source) this.#sendNow("input_image_buffer.append", { image: this.#seen });
@@ -432,7 +436,14 @@ class LiveSession {
     if (event.type === "response.created") for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
     if (event.type === "input_audio_buffer.committed") this.#owed = true;
     if (event.type === "input_image_buffer.appended" && event.client_event_id === this.#onItsWay) this.#arrived();
-    if (event.type === "response.done") this.#answered(event.response);
+    if (event.type === "response.function_call_arguments.done") {
+      this.#moreToCome = true; // the next one may still be on its way
+      this.#queue([event]);
+    }
+    if (event.type === "response.done") {
+      this.#moreToCome = false;
+      this.#answered(event.response);
+    }
     if (event.type === "error") this.#refused(event.error);
     this.#tell(event.type, event);
   }
@@ -465,9 +476,14 @@ class LiveSession {
 
   #answered({ output, status, status_details: details }) {
     const calls = output.filter((item) => item.type === "function_call");
-    if (calls.length) return this.#queue(calls);
+    const stopped = details?.reason === "client_cancelled";
+    if (calls.length && !stopped) return this.#queue(calls);
+    if (calls.length) {
+      for (const call of calls) this.#calledOff.add(call.call_id);
+      this.#mustGoOn = false;
+    }
     if (details?.reason === "turn_detected") return; // someone spoke, and gets an answer once they stop
-    const text = output.flatMap((item) => item.content.map((part) => part.text)).join("");
+    const text = output.flatMap((item) => (item.content ?? []).map((part) => part.text)).join("");
     // It keeps watching, and an answer is still to come. With nothing to watch, that was all.
     if (!text && status === "completed" && (this.#seen || this.#source)) return;
     this.#owed = false;
@@ -489,13 +505,17 @@ class LiveSession {
       this.#working = this.#working.then(async () => {
         this.#results.set(call.call_id, this.#failure ? UNKNOWN : await this.#run(call));
         this.#report(call.call_id);
-        if (--this.#queued === 0) await this.#goOn();
+        this.#queued--;
       });
     }
+    this.#working = this.#working.then(() => {
+      if (this.#queued === 0 && !this.#moreToCome) return this.#goOn();
+    });
   }
 
   /** What the model is told. A failure is told too, so that it can try something else. */
-  async #run({ name, arguments: values }) {
+  async #run({ call_id: id, name, arguments: values }) {
+    if (this.#calledOff.has(id)) return CALLED_OFF;
     try {
       const tool = this.#tools.get(name);
       if (!tool) return "failed: there is no such function";

@@ -1075,7 +1075,7 @@ def written(name, *pieces, call=0):
 
 
 async def test_a_call_is_seen_while_the_model_writes_it(store):
-    *pieces, _ = written("press", '{"button": ', '"Exp', 'ort"}')
+    pieces = [Piece(0, "press", part) for part in ('{"button": ', '"Exp', 'ort"')]
     engine = Talker(["On it.", *pieces, FOREVER], written("press", '{"button": ', '"Export"}'))
     async with serving(engine, store=store, app="") as url, connect(url) as socket:
         await begin(socket)
@@ -1084,7 +1084,7 @@ async def test_a_call_is_seen_while_the_model_writes_it(store):
         types = [e["type"] for e in events]
         assert types[4:] == ["response.output_item.added", *["response.function_call_arguments.delta"] * 3]
         assert [e["output_index"] for e in events[4:]] == [1] * 4
-        assert "".join(e["delta"] for e in events[5:]) == '{"button": "Export"}'
+        assert "".join(e["delta"] for e in events[5:]) == '{"button": "Export"'
         await send(socket, "response.cancel")
         events = await until(socket, "response.done")
         [dropped] = [
@@ -1092,7 +1092,7 @@ async def test_a_call_is_seen_while_the_model_writes_it(store):
             for e in events
             if e.get("item", {}).get("status") == "incomplete" and "name" in e["item"]
         ]
-        assert dropped["arguments"] == '{"button": "Export"}'
+        assert dropped["arguments"] == '{"button": "Export"'
         assert [item["type"] for item in events[-1]["response"]["output"]] == ["message"]
 
         await send(socket, "response.create")
