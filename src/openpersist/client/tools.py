@@ -24,6 +24,9 @@ class Tool:
     description: str = ""
     parameters: dict = field(default_factory=lambda: {"type": "object", "properties": {}})
     once: bool = False  # for each time that what it reports becomes true, see `once`
+    aims: tuple[float, float] | None = (
+        None  # the right and lower edge of the screen in its x and y, see `aims`
+    )
 
     def describe(self) -> dict:
         return {
@@ -92,6 +95,28 @@ def once(function: Callable | Tool) -> Tool:
     It is called once each time that becomes true, and again only after it was not true for a second.
     """
     return replace(tool(function), once=True)
+
+
+def aims(function: Callable | Tool | None = None, *, size: tuple[float, float] = (1000, 1000)):
+    """For a function that does something at the place `x`, `y` of the screen, such as a click.
+
+    It only runs if the screen still looks the same there as when the model decided. Otherwise the model is told, and
+    looks again. `size` is what `x` and `y` are at the right and at the lower edge.
+    """
+    if function is None:
+        return lambda function: aims(function, size=size)
+    known = tool(function)
+    properties = known.parameters.get("properties", {})
+    if not {"x", "y"} <= properties.keys():
+        raise TypeError(f"{known.name}: a function that aims needs x and y")
+    edges = zip(("x", "y"), size, ("left", "top"), ("right", "bottom"), strict=True)
+    said = {
+        name: {"description": f"0 at the {start} edge of the screen, {edge:g} at the {end} edge"}
+        | properties[name]
+        for name, edge, start, end in edges
+    }
+    parameters = known.parameters | {"properties": properties | said}
+    return replace(known, parameters=parameters, aims=tuple(size))
 
 
 def _schema(hint) -> dict:

@@ -597,19 +597,30 @@ QUIETER = (
 )
 
 
+# With `--tokenizer-mode=mistral` there is no template, and vLLM refuses everything that is meant for one.
+NO_TEMPLATE = "chat_template is not supported for Mistral tokenizers"
+WITHOUT_TEMPLATE = ({"reasoning_effort": "none"}, {"reasoning_effort": "low"})
+
+
 class VLLM(ModelServer):
     ways = QUIETER
     separates_customers = True
     keeps_prompts = True
+    has_template = True
+
+    def refusal(self, status: int, text: str, way: dict | None = None) -> EngineError:
+        if NO_TEMPLATE in text and way is not None and (self.has_template or way is not self._ways[0]):
+            if self.has_template:  # or another session noticed it first
+                self.has_template, self._ways, self._taken = False, [*WITHOUT_TEMPLATE], None
+            return AskAgain("the model has no chat template")
+        return super().refusal(status, text, way)
 
     def _options(self, pattern: str | None, customer: str) -> dict:
-        options = {"chat_template_kwargs": self._ways[0]}
+        options = {"chat_template_kwargs": self._ways[0]} if self.has_template else {**self._ways[0]}
         # vLLM ends the thought there, if it runs with a `--reasoning-parser`
         if self.thoughts and not self.always_thinks and not pattern:
-            options = {
-                "chat_template_kwargs": {"enable_thinking": True},
-                "thinking_token_budget": self.thoughts,
-            }
+            options = {"chat_template_kwargs": {"enable_thinking": True}} if self.has_template else {}
+            options["thinking_token_budget"] = self.thoughts
         if pattern:
             options["structured_outputs"] = {"regex": pattern}
         if customer:

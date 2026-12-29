@@ -50,6 +50,7 @@ The [quick start](start.md) shows both parts.
 | [OpenSkydive, by nafisfaysal](#openskydive-by-nafisfaysal) | Mac |
 | [Glide](#glide) | Mac |
 | [NanoSkydive](#nanoskydive) | Mac, Linux |
+| [oma-use](#oma-use) | Linux (Omarchy) |
 | [opensky, by Abhishek764](#opensky-by-abhishek764) | Windows, Mac, Linux |
 | [Open Skydive, by Rikinshah787](#open-skydive-by-rikinshah787) | Mac, Linux |
 | [OpenSkydive, by Nexting](#openskydive-by-nexting) | Mac |
@@ -85,17 +86,7 @@ Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers c
 
 ### On a Mac
 
-With a server somewhere else, use the [app you download](https://github.com/walidboulanouar/freefall/releases):
-
-```
-openpersist connect freefall
-```
-
-1. Quit Freefall, and open it again.
-2. Paste your key under Settings > Models > API keys > `OPENAI_API_KEY`.
-3. Turn on Live.
-
-With `openpersist up`, build it yourself, because the app only takes encrypted addresses:
+The app you download only takes encrypted addresses. So with `openpersist up`, build it yourself:
 
 ```
 git clone https://github.com/walidboulanouar/freefall
@@ -105,7 +96,8 @@ make app
 open app/build/Freefall.app
 ```
 
-The rest is the same, and any word will do as the key.
+1. Under Settings > Models > API keys > `OPENAI_API_KEY`, enter any word.
+2. Turn on Live.
 
 The app's live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
 
@@ -120,6 +112,20 @@ openpersist connect freefall
 ```
 
 It prints a line that starts Freefall with a request. Put your own request in it.
+
+### On a Mac, with a server somewhere else
+
+Use the [app you download](https://github.com/walidboulanouar/freefall/releases):
+
+```
+openpersist connect freefall
+```
+
+1. Quit Freefall, and open it again.
+2. Paste your key under Settings > Models > API keys > `OPENAI_API_KEY`.
+3. Turn on Live. Its planner is as above.
+
+### Its relatives
 
 Agents that grew out of Freefall connect with the same command, in their folder.
 
@@ -491,6 +497,18 @@ Without `--live` it only shows what it would do. For a server with keys, put you
 ```
 NANOSKYDIVE_API_KEY=your key
 ```
+
+## oma-use
+
+```
+git clone https://github.com/itskaitou/oma-use
+cd oma-use
+openpersist connect oma-use
+omarchy pkg add python-websockets python-certifi
+./install.sh
+```
+
+`connect` sets the model that looks at the screen. For a server with keys, set `OPENAI_API_KEY` to yours. Other questions, such as those about speech, still go to the `base_url` in `~/.config/oma-use/config.toml`.
 
 ## opensky, by Abhishek764
 

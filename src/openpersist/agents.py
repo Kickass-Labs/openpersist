@@ -108,6 +108,13 @@ def session(file: str, delegate: str, name: str = "configuration", before: str =
 
 
 # What ours needs besides the packages of an agent in Python. `after` is one of those.
+# What both of oma-use's requests begin with, with ours before it the second time
+_OMA_USE = (
+    r"(        if self\.base_url == .*\n(            .*\n|\r?\n(?=            ))+)?"
+    r"        scheme, host, port, path = self\._parse_url\(self\.base_url\)\r?\n"
+)
+
+
 def lines_after(file: str, after: str, *lines: str) -> Change:
     found = "".join(rf"\r?\n{re.escape(line)}" for line in lines)
     return Change(file, rf"(?<=\n){re.escape(after)}({found})?(?=\r?\n)", "\n".join((after, *lines)))
@@ -661,6 +668,47 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         adds=(("chat.py", "openpersist_chat.py"), ("nanoskydive.py", "openpersist_nano.py")),
         build=('uv run nano.py --live "open the calculator and compute 12*7"',),
         then="Put your key into .env as NANOSKYDIVE_API_KEY=... first.",
+    ),
+    Agent(
+        "oma-use",
+        "oma-use",
+        "itskaitou/oma-use",
+        (
+            Change(
+                "lib/oma_use_cdp_live.py",
+                _OMA_USE + r"(?=        payload = json\.dumps\(body,)",
+                """        if self.base_url == "<HTTP>/v1":
+            from oma_use_openpersist import ask
+
+            text, ended, ms, _ = ask(self, body)
+            return {"choices": [{"message": {"content": text}, "finish_reason": ended}]}, ms
+        scheme, host, port, path = self._parse_url(self.base_url)
+""",
+            ),
+            Change(
+                "lib/oma_use_cdp_live.py",
+                _OMA_USE + r"(?=        payload = json\.dumps\(\{\*\*body,)",
+                """        if self.base_url == "<HTTP>/v1":
+            from oma_use_openpersist import ask
+
+            return ask(self, body, on_delta)
+        scheme, host, port, path = self._parse_url(self.base_url)
+""",
+            ),
+            # Its installer names every file
+            lines_after(
+                "install.sh",
+                'install -m 0755 "$SRC_DIR/lib/oma_use_world.py" "$LIB_DIR/oma_use_world.py"',
+                'install -m 0755 "$SRC_DIR/lib/oma_use_openpersist.py" "$LIB_DIR/oma_use_openpersist.py"',
+                'install -m 0755 "$SRC_DIR/lib/oma_use_openpersist_chat.py" "$LIB_DIR/oma_use_openpersist_chat.py"',
+            ),
+        ),
+        adds=(("chat.py", "lib/oma_use_openpersist_chat.py"), ("oma_use.py", "lib/oma_use_openpersist.py")),
+        settings=".config/oma-use/config.toml",
+        # Only the loop that looks at the screen has a live connection. What else it asks a model goes to its base_url.
+        values=(("vlm", "live_vision_url", "<HTTP>/v1"), ("vlm", "live_vision_model", "<MODEL>")),
+        build=("omarchy pkg add python-websockets python-certifi", "./install.sh"),
+        then="Set OPENAI_API_KEY to your key before you start it.",
     ),
     Agent(
         "opensky-abhishek",

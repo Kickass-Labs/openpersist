@@ -234,12 +234,16 @@ def stream(messages, address, model, key="", most=4096, about=None):
     return from_thread(ask())
 
 
-def from_thread(parts):
-    """What an asynchronous generator gives, on a thread that knows nothing of asyncio."""
+def _loop_for_threads():
     global _loop
     if _loop is None:
         _loop = asyncio.new_event_loop()
         threading.Thread(target=_loop.run_forever, daemon=True, name="openpersist").start()
+    return _loop
+
+
+def from_thread(parts):
+    """What an asynchronous generator gives, on a thread that knows nothing of asyncio."""
     pieces = queue.SimpleQueue()
 
     async def pass_on():
@@ -249,7 +253,7 @@ def from_thread(parts):
         finally:
             await parts.aclose()
 
-    answer = asyncio.run_coroutine_threadsafe(pass_on(), _loop)
+    answer = asyncio.run_coroutine_threadsafe(pass_on(), _loop_for_threads())
     answer.add_done_callback(lambda _: pieces.put(None))
     try:
         yield from iter(pieces.get, None)

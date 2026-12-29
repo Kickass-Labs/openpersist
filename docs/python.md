@@ -78,6 +78,20 @@ press = openpersist.Tool(
 
 The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them. [Read what they type](#read-what-someone-types) without `input()`, which holds up Ctrl+C.
 
+### Click where the model says
+
+Mark a function that takes a place on the screen with `aims`:
+
+```python
+@openpersist.aims
+def click(x: int, y: int) -> str:
+    """Clicks at a place on the screen."""
+```
+
+The model is then told that `x` and `y` go from 0 to 1000. Your function doesn't run if the screen has changed at that place since the model decided. The model hears so and looks again. After two such refusals in a row, the next call runs anyway, because some things on a screen never rest.
+
+Some models slip into pixels, which makes them click beside the target. Then ask for pixels, with the size of the picture you show: `@openpersist.aims(size=(1280, 720))`. In our tests, Inkling 2 Small made no such mistakes that way.
+
 ## Show it something
 
 ```python
@@ -155,7 +169,7 @@ For sound from somewhere else, such as a phone call, send it yourself: `await li
 | `await live.ask(text)` | Says something, waits until the model has made all its calls, and returns its answer |
 | `await live.say(text)` | Says something and doesn't wait. With `answer=False`, it doesn't ask for an answer either |
 | `await live.answer()` | Asks for an answer now |
-| `await live.stop()` | Stops the answer that is being written |
+| `await live.stop()` | Stops the answer that is being written, and its calls that have not begun |
 | `await live.change(instructions)` | Gives it a new job partway through |
 
 `ask` and `say` also take pictures: `await live.ask("What is this?", photo)`.

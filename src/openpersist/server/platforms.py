@@ -204,9 +204,11 @@ VLLM_FLAGS = {
     "nemochonk": _parsers("mistral", "mistral") + " --tokenizer-mode=mistral",
     "ministral-3": _parsers("mistral"),
     "ling-3": _parsers("ling3", "ling3"),
+    "holotron4": _parsers("qwen3_coder", "nemotron_v3"),
     "holo4": _parsers("qwen3_coder", "qwen3"),
     "lfm3": _parsers("qwen3_coder", "qwen3"),
     "minicpm-v": _parsers("qwen3_coder", "qwen3"),
+    "step-3.7": _parsers("step3p5", "step3p5"),
     "step3-vl": _parsers("hermes", "deepseek_r1"),
 }
 

@@ -26,7 +26,7 @@ from test_conversation import (
 from websockets.asyncio.client import connect
 
 import openpersist
-from openpersist.server.engine import Unavailable
+from openpersist.server.engine import Piece, Unavailable
 
 QUIET = sound(0.6, loud=False)
 SPEECH = "input_audio_buffer.speech_started"
@@ -330,3 +330,22 @@ async def test_the_python_client_acts_early(store):
     ):
         await live.hear(sound(0.6))
         await asyncio.wait_for(pressed.wait(), 5)  # and nobody has stopped speaking
+
+
+async def test_a_call_goes_out_mid_sentence_while_the_model_still_writes(store):
+    call = Piece(0, "press", '{"button": "Export"}')
+    engine = Talker([call, FOREVER], ["Exported."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, sound(0.6))
+        call = the_call(await until(socket, "response.function_call_arguments.done"))
+        await answer(socket, call, "pressed")
+        await send(socket, "response.cancel")
+        events = await until(socket, "response.done")
+        assert [i["type"] for i in events[-1]["response"]["output"]] == ["function_call"]
+        await speak(socket, sound(0.2) + QUIET)
+        events = await until(socket, "response.done")
+    last = engine.prompts[-1]
+    assert [m["role"] for m in last] == ["system", "user", "assistant", "tool", "user"][-len(last) :]
+    assert len(sounds(last)) == 1
+    assert "finished speaking" in last[-1]["content"][-1]["text"]

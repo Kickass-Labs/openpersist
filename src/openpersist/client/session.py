@@ -27,7 +27,7 @@ from urllib.parse import urlencode, urlsplit
 from websockets.asyncio.client import connect as open_socket
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
-from openpersist.client.devices import Microphone
+from openpersist.client.devices import Microphone, differs
 from openpersist.client.tools import Tool, run, tool
 
 try:
@@ -46,7 +46,11 @@ HERE = "ws://127.0.0.1:8080"  # where a server you run yourself is
 LOCAL = ("localhost", "127.0.0.1", "::1")
 MOST_EVENTS = 10_000  # kept for a program that is not reading them; the oldest go first
 LOOKED = {"frame_after": None}  # so that the server doesn't wait for a picture that never comes
+MOST_HELD_BACK = 2  # calls in a row that don't run because the screen changed where they aimed
+CHANGED_THERE = "not done: the screen changed at that place before it could happen. Look at it again"
 UNKNOWN = "unknown: the app was restarted, so this may or may not have happened. Check before doing it again"
+
+CALLED_OFF = "not carried out: the app stopped this answer"
 
 
 class SessionError(Exception):
@@ -185,10 +189,15 @@ class LiveSession:
         self._aside: set[str] = set()  # calls that only report something, so it keeps looking while they run
         self._reported: set[str] = set()  # call ids whose results went out on this connection
         self._calls: asyncio.Queue[list[dict]] = asyncio.Queue()
+        self._more_to_come = False  # whether the answer that these are from has not ended yet
+        self._called_off: set[str] = set()  # calls that `stop` came before
         self._picture: Callable[[], bytes | Awaitable[bytes]] | None = None
         self._last_shown = ""
         self._no_picture = ""  # why the last one could not be taken
         self._seen = ""  # the newest frame given to `see`, because the server doesn't save it
+        self._newest: bytes | None = None  # what was shown last, in either way
+        self._decided_on: bytes | None = None  # the same when the answer that is being written began
+        self._held_back = 0  # calls in a row that did not run because the screen changed where they aimed
         self._showing = asyncio.Lock()
 
     # What you use
@@ -227,7 +236,7 @@ class LiveSession:
 
     async def see(self, picture: bytes) -> None:
         """Shows a new frame, as a JPEG or PNG. The model looks at the newest one."""
-        self._seen = _url(picture)
+        self._seen, self._newest = _url(picture), picture
         await self._send("input_image_buffer.append", image=self._seen)
 
     async def hear(self, pcm: bytes) -> None:
@@ -256,7 +265,7 @@ class LiveSession:
         self._start(self._watch(every))
 
     async def stop(self) -> None:
-        """Stops the answer that is being written."""
+        """Stops the answer that is being written, and what it called that hasn't begun yet."""
         await self._send("response.cancel")
 
     async def change(self, instructions: str) -> None:
@@ -377,7 +386,7 @@ class LiveSession:
 
     async def _catch_up(self, socket, calls: list[dict]) -> None:
         """Tells the server what it missed, and asks again for an answer that never came."""
-        self._last_shown = ""
+        self._last_shown, self._more_to_come = "", False
         if self._seen and not self._picture:
             await _send_on(socket, "input_image_buffer.append", image=self._seen)
         for item in list(self._unsaved.values()):
@@ -416,11 +425,16 @@ class LiveSession:
             case "conversation.item.done":
                 self._unsaved.pop(event["item"]["id"], None)
             case "response.created":
+                self._decided_on = self._newest
                 for ask in self._asks:
                     ask.heard = ask.item_id not in self._unsaved
             case "input_audio_buffer.committed":
                 self._owed = True
+            case "response.function_call_arguments.done":  # the next one may still be on its way
+                self._more_to_come = True
+                self._queue([{name: event[name] for name in ("call_id", "name", "arguments")}])
             case "response.done":
+                self._more_to_come = False
                 self._answered(event["response"])
             case "error":
                 log.warning("the server says: %s", event["error"]["message"])
@@ -438,11 +452,15 @@ class LiveSession:
                 ask.answer.set_exception(SessionError(error["message"]))
 
     def _answered(self, response: dict) -> None:
-        if calls := [item for item in response["output"] if item["type"] == "function_call"]:
+        calls = [item for item in response["output"] if item["type"] == "function_call"]
+        details = response["status_details"] or {}
+        if calls and details.get("reason") != "client_cancelled":
             self._queue(calls)
             return
-        text = "".join(p["text"] for item in response["output"] for p in item["content"])
-        details = response["status_details"] or {}
+        if calls:
+            self._called_off |= {call["call_id"] for call in calls}
+            self._must_go_on = False
+        text = "".join(p["text"] for item in response["output"] for p in item.get("content", ()))
         if details.get("reason") == "turn_detected":
             return  # someone spoke, and gets an answer once they stop
         if not text and response["status"] == "completed" and (self._seen or self._picture):
@@ -459,23 +477,47 @@ class LiveSession:
     # Your functions
 
     def _queue(self, calls: list[dict]) -> None:
-        new = [call for call in calls if call["call_id"] not in self._results]
+        new = [
+            call | {"decided_on": self._decided_on} for call in calls if call["call_id"] not in self._results
+        ]
         self._results |= {call["call_id"]: None for call in new}
         self._aside |= {c["call_id"] for c in new if c["name"] in self._tools and self._tools[c["name"]].once}
         self._owed = self._must_go_on = True
-        if new:
-            self._calls.put_nowait(new)
+        self._calls.put_nowait(new)  # also if there are none, because the model may be waiting to go on
 
     async def _work(self) -> None:
         """Carries out calls one after another, then asks for the next answer."""
         while True:
             for call in await self._calls.get():
                 known = self._tools.get(call["name"])
-                output = await known.call(call["arguments"]) if known else "failed: there is no such function"
+                if call["call_id"] in self._called_off:
+                    output = CALLED_OFF
+                elif not known:
+                    output = "failed: there is no such function"
+                elif known.aims and await self._has_changed(known.aims, call):
+                    output = CHANGED_THERE
+                else:
+                    output = await known.call(call["arguments"])
                 self._results[call["call_id"]] = output
                 await self._try(lambda socket, id=call["call_id"]: self._report(socket, id))
-            if self._calls.empty():
+            if self._calls.empty() and not self._more_to_come:
                 await self._try(self._go_on)
+
+    async def _has_changed(self, size: tuple[float, float], call: dict) -> bool:
+        """Whether the screen is not the same any more where a call aims."""
+        before = call.get("decided_on")
+        try:
+            now = await run(self._picture) if self._picture else self._newest
+            place = json.loads(call["arguments"])
+            changed = bool(before and now) and await asyncio.to_thread(
+                differs, before, now, place["x"] / size[0], place["y"] / size[1]
+            )
+        except Exception as e:  # noqa: BLE001
+            log.warning("not checked whether the screen changed before %s: %s", call["name"], e)
+            changed = False
+        # Something that moves all the time, such as a video, must not keep it from ever being pressed.
+        self._held_back = self._held_back + 1 if changed and self._held_back < MOST_HELD_BACK else 0
+        return self._held_back > 0
 
     async def _go_on(self, socket) -> None:
         if not self._must_go_on:
@@ -535,7 +577,7 @@ class LiveSession:
                 return LOOKED
             taken = time.perf_counter()
             try:
-                picture = await run(self._picture)
+                picture = self._newest = await run(self._picture)
                 if self.transport == "webrtc":
                     await socket.film(picture, taken)
                     if socket.filmed or not (must or socket.lacks_a_picture):
