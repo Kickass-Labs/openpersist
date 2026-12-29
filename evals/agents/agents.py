@@ -118,6 +118,16 @@ AGENTS = {
         [["click 842 484\n", "click 136 319\nok"]]
         + [['do "click both circles"\n'], ["click 842 484\nclick 136 319\n", "ok"]],
     ),
+    "oma-use": Agent(
+        "itskaitou/oma-use",
+        "a151d49",
+        ("python", "oma-use.py", "{repo}"),
+        [["«click!414,632»"]]
+        + [['«click_type!300,200,"A', "n", 'n"»', '«click_type!300,260,"Oslo"»«click!120,330»']]
+        + [["I am finished."], ['«done!"Exported."»'], ['{"carried_out":true}']]
+        + [[5, "«click!1,1»"], ["«scroll!down,5»"]],
+        needs=("websockets>=15", "certifi", "pillow"),
+    ),
     "opensky-abhishek": Agent(
         "Abhishek764/opensky",
         "75002a0",

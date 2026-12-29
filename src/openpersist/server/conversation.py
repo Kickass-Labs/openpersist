@@ -102,6 +102,10 @@ LOOKS_AGAIN = (
     "(You are already waiting, and this is the screen now. If what the user asked for can be done or answered now, "
     f"do it at once, without explaining. Otherwise call {WAIT}.)"
 )
+# With `shows_before`, a model that waits also sees the screen that it last waited at. With only the newest one, Inkling 2
+# Small read 91 degrees, was to speak at 90, and could not tell whether it was getting warmer or colder.
+BEFORE = "(The screen when you last looked:)"
+NOW = "(The screen now:)"
 # Freefall sends no picture while nothing changes. Gemma 4 12B clicked a file once, waited for it to open, and was never
 # asked again.
 # "What is still missing? Do that now" made it act where it had to wait.
@@ -344,6 +348,8 @@ class Answer:
 
 
 class Conversation:
+    shows_before = False  # being tried, see BEFORE
+
     def __init__(
         self,
         socket,
@@ -410,6 +416,7 @@ class Conversation:
         self._patience = LOOK_AGAIN  # seconds until it is asked again although no picture came as a message
         self._leaving: list[str] = []  # deleted pictures that the next answer still sees
         self._waits_for: list[Part] = []  # what the user had said when it chose that
+        self._waited_on: Frame | None = None  # the screen it saw when it last chose that
         self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
         self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
         self._in_vain: Counter[str] = (
@@ -1457,6 +1464,8 @@ class Conversation:
         else:
             self._watching = not actions and bool(on_watch or waits)
             self._waits_for = self._said[: answer.said]
+            if answer.frames:
+                self._waited_on = answer.frames[0] if self._watching else None
         before = self._last_item()
         if status != "completed" or not answer.frames or (answer.text or actions) and not reports:
             reports = []  # it didn't judge the picture
@@ -1822,9 +1831,21 @@ class Conversation:
                 hint = [_words(NO_EFFECT + (SOMETHING_ELSE if answer.same else ""))]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
-            content = answer.frames + self._with_words(said) + hint
+            before = (
+                self._waited_on
+                if self.shows_before and answer.again and not self._reports_now(answer)
+                else None
+            )
+            earlier = []
+            if before and answer.frames and before is not answer.frames[0]:
+                earlier = [_words(BEFORE), before, _words(NOW)]
+            content = earlier + answer.frames + self._with_words(said) + hint
             messages.append({"role": "user", "content": content})
         return messages
+
+    def _reports_now(self, answer: Answer) -> bool:
+        """Whether it is asked what is so now, for functions that are called once each time."""
+        return any(tool["name"] == LOOK for tool in self._tools(answer)[0])
 
     def _last_step(self) -> str:
         """What the model called last, and what came of it."""

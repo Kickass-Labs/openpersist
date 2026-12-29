@@ -12,6 +12,8 @@ from contextlib import suppress
 log = logging.getLogger(__name__)
 
 WIDEST = 1280  # pixels of a picture's longer side; larger ones take longer and rarely help
+NOTICEABLE = 40  # of 255: a JPEG alone differs by less from one picture to the next
+SOME = 0.03  # of the pixels around a place, so that a blinking cursor is no change
 CHUNK_MS = 50  # of sound in one piece
 QUIET = 5  # seconds of nothing but zeros, which a real microphone never gives
 ALLOW = "System Settings > Privacy & Security"  # where a Mac's owner allows a program to see and hear
@@ -37,6 +39,30 @@ def screen() -> bytes:
     file = io.BytesIO()
     picture.save(file, "JPEG", quality=80)
     return file.getvalue()
+
+
+def differs(before: bytes, now: bytes, x: float, y: float) -> bool:
+    """Whether two pictures of a screen differ around a place, given from 0 to 1 across and down."""
+    from PIL import Image, ImageChops
+
+    if before == now:
+        return False
+    patches = []
+    for picture in (before, now):
+        with Image.open(io.BytesIO(picture)) as image:
+            image = image.convert("L")
+            wide, tall = image.width / 32, image.width / 51  # half of 80 by 50 pixels in a picture 1280 wide
+            box = (
+                x * image.width - wide,
+                y * image.height - tall,
+                x * image.width + wide,
+                y * image.height + tall,
+            )
+            patches.append(image.crop([round(side) for side in box]))
+    if patches[0].size != patches[1].size:
+        return True
+    counts = ImageChops.difference(*patches).histogram()
+    return sum(counts[NOTICEABLE:]) > SOME * sum(counts)
 
 
 def _allowed_to_look() -> None:

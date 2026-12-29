@@ -1,4 +1,5 @@
 import asyncio
+import io
 import itertools
 import json
 import statistics
@@ -6,12 +7,14 @@ import time
 from typing import Annotated, Literal
 
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 from service import serving
 from test_conversation import FOREVER, WAIT, Talker, press
 
 import openpersist
 from openpersist.client import live as browser
 from openpersist.client import session as client
+from openpersist.client.devices import differs
 from openpersist.client.tools import tool
 from openpersist.server import platforms
 
@@ -352,3 +355,91 @@ async def test_a_proxy_is_not_asked_for_what_runs_on_this_computer(store, monkey
             assert await live.ask("Hi") == "Hello."
             assert live.transport == transport
         await platforms.at(place(url).replace("ws", "http", 1))  # raises if nothing can be reached
+
+
+def _drawn(left: int, label: str = "") -> bytes:
+    """A screen with one button, whose left edge is there."""
+    image = Image.new("RGB", (1280, 720), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((left, 340, left + 140, 386), "blue")
+    draw.text((left + 40, 350), label, "white", ImageFont.load_default(24))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
+def _click(x: int, y: int) -> list:
+    return [[{"name": "click", "arguments": json.dumps({"x": x, "y": y})}]]
+
+
+@pytest.mark.parametrize("shows", ["watch", "see"])
+async def test_a_click_waits_for_another_look_if_the_button_moved(store, shows):
+    clicked, screens = [], [_drawn(600), _drawn(200)]
+
+    @openpersist.aims
+    def click(x: int, y: int) -> str:
+        """Clicks."""
+        clicked.append((x, y))
+
+    engine = Talker(_click(523, 504), _click(211, 504), ["Done."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url), tools=[click]) as live,
+    ):
+        now = screens[0]
+        if shows == "watch":
+            live.watch(lambda: now, every=60)
+        else:
+            await live.see(now)
+        check = live._has_changed
+
+        async def moves_first(*args):
+            nonlocal now
+            if now is screens[0]:
+                now = screens[1]
+                if shows == "see":
+                    await live.see(now)
+            return await check(*args)
+
+        live._has_changed = moves_first
+        assert await live.ask("Click the button") == "Done."
+    assert clicked == [(211, 504)]
+    assert "the screen changed at that place" in engine.prompts[1][-2]["content"]
+    described = click.parameters["properties"]["x"]
+    assert described["description"] == "0 at the left edge of the screen, 1000 at the right edge"
+
+
+async def test_a_place_that_never_rests_can_still_be_clicked(store):
+    clicked, left = [], itertools.cycle((600, 200))
+
+    @openpersist.aims(size=(1280, 720))
+    def click(x: int, y: int) -> str:
+        """Clicks."""
+        clicked.append((x, y))
+
+    engine = Talker(*[_click(670, 363)] * 3, ["Done."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url), tools=[click]) as live,
+    ):
+        live.watch(lambda: _drawn(next(left)), every=60)
+        assert await live.ask("Click the button") == "Done."
+    assert len(clicked) >= 1
+
+
+def test_only_what_changes_at_the_place_counts():
+    button = _drawn(600, "Save")
+    assert not differs(button, _drawn(600, "Save"), 0.52, 0.5)
+    assert differs(button, _drawn(600, "Delete"), 0.52, 0.5)
+    assert differs(button, _drawn(200, "Save"), 0.52, 0.5)
+    assert not differs(button, _drawn(200, "Save"), 0.9, 0.9)
+    assert not differs(
+        button, _drawn(600, "Save"), 1.4, 0.5
+    )  # off the screen: that is for the function to say
+
+
+def test_a_function_that_aims_needs_a_place():
+    def press(button: str) -> None: ...
+
+    with pytest.raises(TypeError, match="needs x and y"):
+        openpersist.aims(press)

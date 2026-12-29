@@ -39,6 +39,13 @@ weights = "unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL"
 download = 6
 hears = false
 
+["sico-gui-4b"]
+name = "Sico-GUI 4B"
+maker = "Microsoft"
+weights = "bartowski/Sico-GUI-4B-GGUF:Q4_K_M"
+download = 3
+hears = false
+
 ["gemma-4-26b"]
 name = "Gemma 4 26B"
 maker = "Google"

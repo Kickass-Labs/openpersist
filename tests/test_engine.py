@@ -447,6 +447,54 @@ async def test_the_way_to_the_least_thinking_is_found(server, kind, in_the_end, 
     assert engine.thoughts == (engines.A_THOUGHT if always else 0)  # it needs room for it
 
 
+@pytest.mark.parametrize(
+    ("known", "in_the_end"),
+    [
+        (("none", "high"), {"reasoning_effort": "none"}),
+        (("low", "high"), {"reasoning_effort": "low"}),
+        ((), {}),
+    ],
+)
+async def test_vllm_with_mistrals_own_tokenizer_is_asked_without_a_template(known, in_the_end):
+    def answer(request):
+        body = json.loads(request.content)
+        if "chat_template_kwargs" in body:
+            return httpx.Response(400, text="chat_template is not supported for Mistral tokenizers.")
+        effort = body.get("reasoning_effort")
+        if effort and effort not in known:
+            return httpx.Response(400, text=f"reasoning_effort='{effort}' is not supported for this model")
+        return httpx.Response(200, text=lines(delta("stop", content="ok")))
+
+    engine = answered_by(VLLM("http://127.0.0.1:1", "m"), answer)
+    before = engine.manner[0]
+    for _ in range(4):
+        with suppress(AskAgain):
+            assert [part async for part in engine.stream([], []) if isinstance(part, str)] == ["ok"]
+    assert engine._options(None, "") == engine.manner[0] == in_the_end
+    # A session that asked at the same time as the first one is told to ask again, too.
+    late = engine.refusal(400, "chat_template is not supported for Mistral tokenizers.", before)
+    assert isinstance(late, AskAgain)
+    assert engine.manner[0] == in_the_end
+
+
+async def test_a_mistral_model_that_always_thinks_is_kept_at_the_least_thinking():
+    def answer(request):
+        body = json.loads(request.content)
+        if "chat_template_kwargs" in body:
+            return httpx.Response(400, text="chat_template is not supported for Mistral tokenizers.")
+        if body.get("reasoning_effort") == "none":  # NemoChonk Nano thinks twice as long without any setting
+            return httpx.Response(400, text="reasoning_effort='none' is not supported for this model")
+        return httpx.Response(200, text=lines(delta(reasoning_content="Hm."), delta("stop", content="ok")))
+
+    engine = answered_by(VLLM("http://127.0.0.1:1", "m"), answer)
+    for _ in range(5):
+        with suppress(AskAgain):
+            assert [part async for part in engine.stream([], []) if isinstance(part, str)] == ["ok"]
+    assert engine._options(None, "")["reasoning_effort"] == "low"
+    assert engine.always_thinks
+    assert engine.thoughts == engines.A_THOUGHT
+
+
 async def test_a_model_that_was_given_thoughts_is_asked_no_differently_when_it_has_them():
     engine = answered_by(VLLM("http://127.0.0.1:1", "m"), thinks_unless("glm-5.3"))
     engine.thoughts = 60

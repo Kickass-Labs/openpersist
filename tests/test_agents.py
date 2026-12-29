@@ -509,6 +509,13 @@ def test_an_agent_in_python_gets_a_live_connection_and_what_it_needs(tmp_path, n
 
 # These ask with a client that we give a live connection, which takes several files.
 CLIENTS = {
+    "oma-use": {
+        "lib/oma_use_cdp_live.py": "    def _post_chat(self, body):\n"
+        "        scheme, host, port, path = self._parse_url(self.base_url)\n        payload = json.dumps(body, sort_keys=True)\n"
+        "    def _post_chat_stream(self, body, on_delta=None):\n"
+        "        scheme, host, port, path = self._parse_url(self.base_url)\n        payload = json.dumps({**body, 'stream': True})\n",
+        "install.sh": '\ninstall -m 0755 "$SRC_DIR/lib/oma_use_world.py" "$LIB_DIR/oma_use_world.py"\n',
+    },
     "pombagira": {
         "src/pombagira/brain.py": "\nimport httpx\nself.client = httpx.Client(\n    timeout=9,\n)\n",
         "scripts/app-requirements.txt": "a\nhttpx\nb\n",

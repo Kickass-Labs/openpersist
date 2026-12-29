@@ -23,6 +23,7 @@ A session stays with the model it started on. To switch, start another session.
 | `gemma-4-e4b` | yes | NVIDIA card with 8 GB, or a Mac with 16 GB | Smaller computers |
 | `gemma-4-e2b` | yes | Less than that | Trying it out |
 | `nemotron-3.5-bolt-e4b` | no | The same as `gemma-4-e4b` | An alternative to it, from NVIDIA |
+| `sico-gui-4b` | no | NVIDIA card with 8 GB | Using a computer. The best small one at hitting buttons, from Microsoft |
 | `gemma-4-26b` | no | NVIDIA card with 24 GB, or with 16 GB and 32 GB in the computer | More careful than the others, and slower |
 | `qwen4-35b-a3b` | no | The same, and 33 GB on the disk | The newest Qwen |
 | `qwen3.8-27b` | no | NVIDIA card with 24 GB | Using a computer |
@@ -94,9 +95,12 @@ Each of these fits on one GPU, and ran in vLLM with openpersist. [How fast and h
 | Qwen3.8 27B | 48 GB | Using a computer, but slower to start than Holo4 |
 | Inkling 2 Mini | 48 GB | Thinks a moment before it acts |
 | MiniCPM-V 4.7 35B A3B | 48 GB | Speech and simple screens. It often misses buttons |
+| Holotron4 30B | 48 GB | Clicking, with 27 sessions at once. It can [get stuck waiting](benchmarks.md#models), so prefer Holo4 |
+| NemoChonk Nano 95B | 80 GB, H100 or newer | Speech, with 109 sessions at once. It always thinks first, so a call begins after 1.1 s. Its licence forbids hosting it for others |
 | Ling 3.2 Air | 96 GB | Speech. Not for clicks: it presses too high |
 | Muse Glimmer 1.5 | 96 GB | Speech and simple screens. It always thinks first, so a call begins after 2.8 s |
 | Agent-Venus 35B | 96 GB | Speech and simple screens. It [mixes two scales](#where-a-model-clicks) when it clicks |
+| Step 3.7 Flash, 4-bit | 288 GB, one B300 | Speech, with 99 sessions at once. It always thinks first, but a call begins after 0.5 s. It often presses too high or too low |
 | Qwen3.8 Flash Next, 4-bit | 288 GB, one B300 | Speech and using a computer. The quickest of these. Its licence asks for a separate one if your business is hosting models, or an assistant for coding or office work |
 
 These are larger. We ran each on two B300, 576 GB together:
@@ -114,21 +118,23 @@ If your app has a function for scrolling, say in its description which way a pos
 
 If you try Holo-3.1, end each request with "Use your function." Without it, the 4B called one in 1 of 10 requests, and with it in 10 of 10.
 
-With Holo4, MiniCPM-V, Ling, Agent-Venus, Qwen3.8 Flash Next, GLM-5.3-Flash, Hy4.1 flash and DeepSeek V4.1 Flash, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
+With Holo4, Holotron4, MiniCPM-V, Ling, Agent-Venus, Qwen3.8 Flash Next, GLM-5.3-Flash, Hy4.1 flash and DeepSeek V4.1 Flash, leave [`early`](protocol.md#acting-while-someone-speaks) off. They guess what someone is about to say.
 
 [How to start them](server.md#start-the-model-server).
 
 ### Where a model clicks
 
-Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Four give pixels of the picture you sent, some or all of the time, even when they are asked for 0 to 1000:
+Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Six give pixels of the picture you sent, some or all of the time, even when they are asked for 0 to 1000:
 
 | Model | |
 | --- | --- |
 | GLM-5.3-Flash, Ling 3.3 flash | Pixels, each time. Read that way, each hit 36 of 36 moving buttons |
 | DeepSeek V4.1 Flash | 0 to 1000 for the first press in a session, and pixels from then on: 33 of 33 |
+| NemoChonk Nano 95B | 0 to 1000, but the height in pixels in 7 of 36 presses |
+| MiMo V2.6 Distill 9B | Pixels: 25 of 36, and none on our scale |
 | Agent-Venus 35B | Now one, now the other: of 36 presses, 25 fit pixels and 9 fit 0 to 1000 |
 
-So with these, except Agent-Venus, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press. For Agent-Venus we know no way yet.
+So with the first three, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press. For NemoChonk and Agent-Venus we know no way yet, and MiMo [has other problems](#models-that-dont-work).
 
 ## A model server that already runs
 
@@ -168,10 +174,10 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 
 | Model | |
 | --- | --- |
-| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, Kimi K3.1 Pro, GLM-4.6V, Ling, Holo4, Agent-Venus 35B, MiniCPM-V 4.7 | Don't think when asked not to |
+| Gemma 4, Qwen3.5 to 3.8, Nemotron 3, DeepSeek V4.1, Kimi K3.1 Pro, GLM-4.6V, Ling, Holo4, Holotron4, Agent-Venus 35B, MiniCPM-V 4.7 | Don't think when asked not to |
 | MiniMax M3, Hy4 | The same, with a word of their own |
-| Mistral's | Only think when asked to |
-| Muse Glimmer, GLM-5.3-Flash, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
+| Ministral 3 | Only thinks when asked to |
+| Muse Glimmer, GLM-5.3-Flash, NemoChonk, Step 3.7, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
 | LFM3 | The 2B thinks although it is asked not to. Its first few answers may show that |
 | Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way |
 
@@ -179,7 +185,7 @@ This is mostly from the models' chat templates, which we ran with a session's me
 
 ## Models that don't work
 
-Fara1.5 4B calls functions, but repeats a call after it was told the result. UI-Venus 2 9B does so too: it hits every button, then often presses it again instead of saying that it is done. SenseNova Loop 9B needs a newer llama.cpp than the one that `openpersist up` downloads. Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
+Fara1.5 4B calls functions, but repeats a call after it was told the result. UI-Venus 2 9B does so too: it hits every button, then often presses it again instead of saying that it is done. SenseNova Loop 9B needs a newer llama.cpp than the one that `openpersist up` downloads. Sico-GUI 2B answers in words instead of a call; its 4B and 9B versions work. MiMo V2.6 Distill 9B often says that it is done without having called anything. Granite Vision 5.0 4B answers with its own instructions instead of a call. Molmo 3 takes no functions, and MolmoWeb 2 only knows its own fixed ones, as their chat templates and pages say.
 
 Qwen2.5-VL, InternVL3.5 and SmolVLM2 come with a chat template that leaves out functions without a word, so they can't call any. `openpersist up` notices this when it tries them.
 

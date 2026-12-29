@@ -13,7 +13,7 @@ from service import IMAGE, answer, receive, send, serving, show
 from websockets.asyncio.client import connect
 
 from openpersist.server.audio import Ear
-from openpersist.server.conversation import _same
+from openpersist.server.conversation import Conversation, _same
 from openpersist.server.engine import (
     VLLM,
     EngineError,
@@ -203,6 +203,28 @@ async def test_it_keeps_watching_until_there_is_something_to_do(store):
     assert engine.tools[0] == ["press", "keep_watching"]
     hints = ["already waiting" in json.dumps(prompt) for prompt in engine.prompts]
     assert hints == [False, True, True]  # or each look would seem to be the first
+
+
+async def test_a_model_that_waits_can_also_see_the_screen_before(store, monkeypatch):
+    monkeypatch.setattr(Conversation, "shows_before", True)
+    engine = Talker([WAIT], [WAIT], ["It is ready."], ["You are welcome."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Tell me once it is ready.")
+        for frame in ("one", "two", "three"):
+            await show(socket, frame)
+            if frame == "one":
+                await send(socket, "response.create")
+            await until(socket, "response.done")
+        await type_text(socket, "Thank you.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    first, second, third, last = (json.dumps(prompt[-1]) for prompt in engine.prompts)
+    assert [text.count(IMAGE) for text in (first, second, third)] == [1, 2, 2]
+    assert second.index("last looked") < second.index("screen now") < second.index("already waiting")
+    pictures = [[p for p in prompt[-1]["content"] if p["type"] == "image_url"] for prompt in engine.prompts]
+    assert pictures[1] == [pictures[0][0], pictures[2][0]]  # the one before, and the one after it
+    assert "last looked" not in last
 
 
 async def test_it_goes_on_watching_after_an_answer_that_was_cut_off_with_nothing_in_it(store):

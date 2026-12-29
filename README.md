@@ -74,6 +74,7 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [OpenSkydive, by nafisfaysal](https://github.com/nafisfaysal/OpenSkydive) | Mac | `openpersist connect openskydive-nafis` | [Steps](docs/agents.md#openskydive-by-nafisfaysal) |
 | [Glide](https://github.com/kendrekaran/glide) | Mac | `openpersist connect glide` | [Steps](docs/agents.md#glide) |
 | [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) | Mac, Linux | `openpersist connect nanoskydive` | [Steps](docs/agents.md#nanoskydive) |
+| [oma-use](https://github.com/itskaitou/oma-use) | Linux (Omarchy) | `openpersist connect oma-use` | [Steps](docs/agents.md#oma-use) |
 | [opensky, by Abhishek764](https://github.com/Abhishek764/opensky) | Windows, Mac, Linux | `openpersist connect opensky-abhishek` | [Steps](docs/agents.md#opensky-by-abhishek764) |
 | [Open Skydive, by Rikinshah787](https://github.com/Rikinshah787/open-skydive) | Mac, Linux | `openpersist connect openskydive-rikin` | [Steps](docs/agents.md#open-skydive-by-rikinshah787) |
 | [OpenSkydive, by Nexting](https://github.com/Nexting-ai/open-skydive) | Mac | Its own settings | [Steps](docs/agents.md#openskydive-by-nexting) |

@@ -14,7 +14,7 @@ It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyD
 
 ## These work
 
-Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to Charlie on 2026-12-28, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to Charlie on 2026-12-28, oma-use on 2026-12-29, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
@@ -47,6 +47,7 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [OpenSkydive](https://github.com/nafisfaysal/OpenSkydive) (nafisfaysal, written requests) | cbc92f4 |
 | [Glide](https://github.com/kendrekaran/glide) (written requests) | c319bca |
 | [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive) (written requests, on its own practice screen) | 2b945f0 |
+| [oma-use](https://github.com/itskaitou/oma-use) (written requests, only its loop that looks at the screen) | a151d49 |
 | [opensky](https://github.com/Abhishek764/opensky) (Abhishek764, written requests) | 75002a0 |
 | [Open Skydive](https://github.com/Rikinshah787/open-skydive) (Rikinshah787) | da7eef1 |
 | [OpenSkydive](https://github.com/Nexting-ai/open-skydive) (Nexting, over its setting for the address) | a18c810 |
@@ -101,7 +102,7 @@ Open Skydive (Rikinshah787), OpenSkydive (Nexting), Airflow and TipTour have liv
 
 Two versions of Freefall for Windows, by [voyager67](https://github.com/voyager67/freefall-windows) (879957a) and [lingdujieshuo](https://github.com/lingdujieshuo/freefall-windows) (7812d2a), work with `openpersist connect freefall`, with typed requests.
 
-NanoSkydive, opensky (Abhishek764) and open-skydive (Steelman) are in Python and also use `chat.py`. opensky gets [`calls.py`](../../src/openpersist/into/calls.py) for its functions.
+NanoSkydive, opensky (Abhishek764) and open-skydive (Steelman) are in Python and also use `chat.py`. oma-use does too, under its own short commands: it gets no functions, and [`oma_use.py`](../../src/openpersist/into/oma_use.py) hands it the text as it is written. opensky gets [`calls.py`](../../src/openpersist/into/calls.py) for its functions.
 
 Pombagira, Line, Parachute, QwenDive and OpenDive (sahilmahendrakar) are in Python and use `calls.py` too. The first four keep their own client, httpx or OpenAI's, which gets [`transport.py`](../../src/openpersist/into/transport.py). OpenDive gets [`opendive.py`](../../src/openpersist/into/opendive.py), for what its own small models leave to a larger one.
 

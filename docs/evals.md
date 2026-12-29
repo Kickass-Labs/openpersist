@@ -128,7 +128,7 @@ Measured on 60 English recordings from LibriSpeech, people reading aloud with li
 
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the model clients of 55 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+This needs no model and no GPU. It runs the model clients of 56 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
 
 ## Check it on a camera
 
