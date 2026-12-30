@@ -53,7 +53,7 @@ async def test_the_program_in_the_skill_works_as_written(store, entry, tmp_path)
     door, key = entry
     engine = Talker([[SWITCH]], ["It is on."])
     engine.model = "gemma-4-12b"
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         env = os.environ | {"OPENPERSIST_SERVER": url.split("/v1/")[0], "OPENPERSIST_KEY": key or "none"}
         assert await run(program, tmp_path, env) == ["It is on."]
 
@@ -66,7 +66,7 @@ async def test_it_speaks_up_by_itself_as_in_the_guide(store, capsys):
     screens = itertools.count()
     engine = Talker([], ["Someone is at the door."], [], ["They have left."], [], [], [], [])
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=url.split("/v1/")[0]) as live,
     ):
         task = asyncio.create_task(program["follow"](live, lambda: b"screen %d" % next(screens)))
@@ -83,14 +83,14 @@ async def test_it_speaks_up_by_itself_as_in_the_guide(store, capsys):
 def test_typed_lines_do_not_hold_up_ctrl_c(tmp_path):
     import pty
 
-    text = (ROOT / "docs/python.md").read_text(encoding="utf-8")
-    code = re.search(r"```python\n(import asyncio\nimport sys\nimport threading.*?)```", text, re.DOTALL)[1]
-    code += """
+    code = """
+import asyncio
+from openpersist.client.devices import typed
+
 async def main():
-    lines = typed()
     print("ready", flush=True)
-    while True:
-        print("typed:", await lines.get(), flush=True)
+    async for line in typed():
+        print("typed:", line.strip(), flush=True)
 
 try:
     asyncio.run(main())

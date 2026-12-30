@@ -30,7 +30,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `tools` | Your functions |
 | `server` | The address. Without it, `OPENPERSIST_SERVER`, or else `ws://127.0.0.1:8080` |
 | `key` | Without it, `OPENPERSIST_KEY`. A server on your own computer needs none |
-| `session` | The id of an earlier session, to pick it up |
+| `session` | The id of an earlier session, to pick it up, or [a file to keep it in](#pick-a-session-up-again) |
 | `transport` | `"webrtc"` goes [over WebRTC](#over-webrtc). A WebSocket if you leave it out |
 | `rate` | Samples a second of the sound you send: 8,000, 16,000, 24,000 or 48,000. 24,000 if you leave it out |
 | `pause` | Seconds of silence that end what was said. 0.5 if you leave it out. With `None`, only `answer()` starts an answer |
@@ -38,6 +38,8 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself. It only counts on a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` has |
 | `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
 | `screens` | How many of the last screens the model sees while it works through several steps. Up to 6 if you leave it out. With `1`, Gemma 4 12B clicks more exactly and each step is sooner, but it forgets what is no longer on the screen |
+| `temperature` | 0 to 2. It is 0 if you leave it out |
+| `reasoning` | How much the model thinks before it answers: `"low"`, `"medium"` or `"high"`. That takes seconds. If you leave it out, it thinks as little as it can |
 
 ## Give it functions
 
@@ -59,7 +61,7 @@ async def press(
 - **What you return is what the model learns.** Return a short text that says what happened. Anything else becomes JSON, and nothing becomes `ok`. The model gets at most 20,000 characters, and is told if yours was longer.
 - **An error is told to the model** as `failed: ...`, so it can try something else. Your program goes on.
 - **`async` or not:** both work. An ordinary function runs in a thread, so slow code doesn't hold up the session.
-- **One at a time:** calls run one after another, in the order the model made them.
+- **One at a time:** calls run one after another, in the order the model made them. The model waits for them, except for those [in the background](#let-something-run-in-the-background).
 
 Do you need your own JSON Schema, or a function that you only know while the program runs? Use a `Tool`:
 
@@ -76,7 +78,24 @@ press = openpersist.Tool(
 )
 ```
 
-The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them. [Read what they type](#read-what-someone-types) without `input()`, which holds up Ctrl+C.
+The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them.
+
+### Let something run in the background
+
+While a function runs, the model waits. It sees nothing new and can't act on what you say. For something that takes longer than a few seconds, such as a download, a search or a phone call, mark it with `background`:
+
+```python
+@openpersist.background
+async def render(film: str) -> str:
+    """Renders a film. This takes minutes."""
+```
+
+The model is told `started, and it runs in the background. You are told when it has ended`, and goes on seeing, hearing and calling your other functions. When it has ended, a message from the app says what it returned, and the model answers.
+
+- **To let it be stopped,** give the model a second function that stops it. It runs right away.
+- **The same call twice** doesn't start it twice while it is running.
+- **`ask` doesn't wait for it.** It returns what the model says after the start.
+- **It ends with your program.** The model isn't told that, also if you pick the session up again.
 
 ### Click where the model says
 
@@ -88,9 +107,11 @@ def click(x: int, y: int) -> str:
     """Clicks at a place on the screen."""
 ```
 
-The model is then told that `x` and `y` go from 0 to 1000. Your function doesn't run if the screen has changed at that place since the model decided. The model hears so and looks again. After two such refusals in a row, the next call runs anyway, because some things on a screen never rest.
+Your function gets `x` and `y` from 0 to 1000. [Some models](models.md#where-a-model-clicks) click more exactly in pixels, so openpersist asks those for pixels and converts them.
 
-Some models slip into pixels, which makes them click beside the target. Then ask for pixels, with the size of the picture you show: `@openpersist.aims(size=(1280, 720))`. In our tests, Inkling 2 Small made no such mistakes that way.
+Your function doesn't run if the screen has changed at that place since the model decided, or if the row it is in has moved. The model hears so and looks again. After two such refusals in a row, the next call runs anyway, because some things on a screen never rest.
+
+To choose for yourself, give a size: with `@openpersist.aims(size=(1280, 720))`, every model is asked for pixels of a picture that large, and your function gets them as they are. `size=(1000, 1000)` always asks for 0 to 1000. A description of your own for `x` or `y` also turns the choice off.
 
 ## Show it something
 
@@ -100,7 +121,15 @@ live.watch(openpersist.screen)
 
 `watch` keeps showing it what a function returns, but only when it has changed. It looks twice a second, or as often as you say: `every=2` is every two seconds. `openpersist.screen` is one for the main screen of this computer. After your functions ran, the model always gets a fresh picture.
 
-For a camera or a window, give it a function of your own. It takes no arguments and returns a JPEG or PNG as `bytes`. A picture about 1,280 wide is a good size: larger ones take longer and rarely help.
+For a camera, install `openpersist[camera]`:
+
+```python
+live.watch(openpersist.camera())
+```
+
+`camera(1)` is the second camera of your computer, and `camera("rtsp://...")` one in your network. It always gives the newest frame, and connects again by itself.
+
+For a window or anything else, give it a function of your own. It takes no arguments and returns a JPEG or PNG as `bytes`. A picture about 1,280 wide is a good size: larger ones take longer and rarely help.
 
 On a Mac, allow your terminal under System Settings > Privacy & Security > Screen Recording, and then open the terminal again.
 
@@ -160,6 +189,8 @@ live.listen()
 
 That is the microphone, until the session ends. A pause in what you say starts an answer. It needs a model that takes sound, and says so at once if this one doesn't. `python -m sounddevice` lists the microphones, and `listen` takes the number or the name of one. On Linux, it needs `sudo apt install libportaudio2`.
 
+If someone speaks up while several calls wait for their turn, those that have not begun are not carried out, because it may be "stop". The model hears so, and decides again with what was said.
+
 For sound from somewhere else, such as a phone call, send it yourself: `await live.hear(pcm)` takes 16-bit mono samples. Send them as they come in, in small pieces of about 100 ms. A recording that stops right after the last word has no pause, so send 1.5 seconds of silence after it: `await live.hear(bytes(72_000))`.
 
 ## Talk to it in writing
@@ -169,32 +200,14 @@ For sound from somewhere else, such as a phone call, send it yourself: `await li
 | `await live.ask(text)` | Says something, waits until the model has made all its calls, and returns its answer |
 | `await live.say(text)` | Says something and doesn't wait. With `answer=False`, it doesn't ask for an answer either |
 | `await live.answer()` | Asks for an answer now |
-| `await live.stop()` | Stops the answer that is being written, and its calls that have not begun |
+| `await live.stop()` | Stops the answer that is being written, and all calls that have not begun |
 | `await live.change(instructions)` | Gives it a new job partway through |
 
 `ask` and `say` also take pictures: `await live.ask("What is this?", photo)`.
 
 ### Read what someone types
 
-```python
-import asyncio
-import sys
-import threading
-
-
-def typed() -> asyncio.Queue:
-    """The lines typed into the terminal, while the program goes on."""
-    loop, lines = asyncio.get_running_loop(), asyncio.Queue()
-
-    def read():
-        for line in sys.stdin:
-            loop.call_soon_threadsafe(lines.put_nowait, line.strip())
-
-    threading.Thread(target=read, daemon=True).start()
-    return lines
-```
-
-`await live.say(await lines.get())` passes a line on. Do it in a task of its own, beside the one that follows the events. With `input()` or `asyncio.to_thread`, the program would wait for one more line before Ctrl+C ends it.
+`live.read()` passes on each line that is typed into the terminal, until the session ends. Don't use `input()` for that: it holds up Ctrl+C.
 
 ## Follow what happens
 
@@ -217,12 +230,21 @@ async for event in live:
 
 ## Pick a session up again
 
-After a break of up to two minutes, the client goes on by itself. To go on in another program, or after yours was closed, keep `live.id`:
+After a break of up to a day, the client goes on by itself. `async for event in live` gives you `disconnected` and `connected` around it. To go on in another program, or after yours was closed, keep `live.id`:
 
 ```python
 async with openpersist.connect("gemma-4-12b", tools=[open_door], session=saved_id) as live:
     ...
 ```
+
+Or let a file keep it. The first time, this starts a session, and after that your program goes on in the same one:
+
+```python
+async with openpersist.connect(tools=[open_door], session=Path("door.session")) as live:
+    ...
+```
+
+If the server doesn't know that session any more, a new one begins. `Path` is from `pathlib`.
 
 It has to be the same model. The instructions and what was said are still there. Your functions have to be given again, because they are in your program.
 
@@ -231,5 +253,6 @@ It has to be the same model. The instructions and what was said are still there.
 ## Larger examples
 
 - `examples/thermostat.py` is the smallest app.
+- `examples/browser.py` is [an agent with a goal in a browser window](browser.md).
 - `examples/talk.py` shows the model a browser window, lets it hear you, and carries out what it asks for.
 - `examples/home.py` watches a camera in Home Assistant, and tells an automation there each time someone comes.

@@ -23,7 +23,7 @@ jobs:
       - run: pytest
       - run: docker build -t openpersist . && docker run --rm openpersist python -c "import openpersist.server.app, openpersist.guide"
 
-  # What developers run on their own computers: the client, the guide and the service. Browser tests stay on Linux.
+  # What developers run on their own computers: the client, the guide and the service. Most browser tests stay on Linux.
   desktop:
     strategy:
       fail-fast: false
@@ -40,4 +40,5 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e '.[dev]'
+      - run: playwright install chromium
       - run: pytest --ignore tests/test_browser.py --ignore tests/test_web.py --ignore tests/test_flights.py --durations 8

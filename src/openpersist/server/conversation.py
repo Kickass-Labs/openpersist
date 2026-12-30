@@ -1,6 +1,6 @@
 """A live session with frames, audio and text in, and text and the developer's own function calls out.
 
-`session.py` knows one fixed job: controlling a browser. This one knows no job. The developer says what the model
+It knows no job. The developer says what the model
 is for (`instructions`) and what it can do (`tools`), with OpenAI's Realtime names. Only
 `input_image_buffer.append` is ours.
 
@@ -22,6 +22,7 @@ import asyncio
 import base64
 import binascii
 import copy
+import hashlib
 import io
 import json
 import logging
@@ -29,7 +30,6 @@ import re
 import time
 import uuid
 import wave
-from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -45,7 +45,9 @@ from openpersist.server.ahead import Ahead, Start
 from openpersist.server.audio import LEAD_MS, Ear
 from openpersist.server.engine import (
     MAX_REPLY,
+    WAIT,
     EngineError,
+    Media,
     Piece,
     Reply,
     TooLong,
@@ -53,15 +55,17 @@ from openpersist.server.engine import (
     Unavailable,
     Usage,
 )
+from openpersist.server.guess import Asked, Guess
 from openpersist.server.metrics import metrics
 from openpersist.server.reflex import Known, Likely, Reflexes, read
-from openpersist.server.session import MAX_IMAGE_CHARS, BadEvent
 from openpersist.server.store import SavedSession
 from openpersist.server.words import Following
 
 log = logging.getLogger(__name__)
 
+MAX_IMAGE_CHARS = 8_000_000
 MAX_TEXT_CHARS = 20_000
+ALIVE_EVERY = 1  # second
 LANGUAGE = r"([A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?)?"  # such as en or pt-BR
 NEXT_CALL = re.compile(r"\[TOOL_CALLS\]\w+\[ARGS\]")  # how Mistral's models begin a call
 MAX_AUDIO_CHARS = 1_400_000  # in one event; about 20 seconds at 24 kHz
@@ -81,7 +85,6 @@ MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are d
 STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
 MAX_ITEMS, KEEP_ITEMS = 60, 30  # the same for everything said and done
 
-WAIT = "keep_watching"
 WAIT_TOOL = {
     "name": WAIT,
     "description": "Do and say nothing for now, and look again when the screen changes. "
@@ -111,25 +114,9 @@ NOW = "(The screen now:)"
 # "What is still missing? Do that now" made it act where it had to wait.
 STILL_THE_SAME = (
     "(You have waited {seconds} seconds, and nothing has changed on the screen. Compare the screen with what the user "
-    "asked for. If it is done, say so. If your last step had no effect, do a different one. If you are waiting for "
-    f"something to appear, call {WAIT}.)"
+    "asked for. If it is done, say so. If you are waiting for something to appear, "
+    f"call {WAIT}.)"
 )
-# After a call. Freefall says that a click went well, and sends no picture if nothing came of it. Ministral 3 8B then told
-# the user that it was done.
-NO_EFFECT = (
-    "(The screen looks the same as before your last call. If that call should have changed something on it, it had no "
-    "effect.)"
-)
-SOMETHING_ELSE = (
-    " Don't do the same again. Do something else, such as the opposite direction or another place."
-)
-# Told only that, Gemma 4 12B did the same again for a minute, and counting the times for it didn't help. So it may then call
-# nothing, and the user hears of it.
-STUCK = (
-    "(You have now tried the same thing {times} times, and it had no effect. Stop trying. You can't call anything now. "
-    "Tell the user in one or two sentences what you couldn't do and what is in the way. Don't say that it is done.)"
-)
-TOO_OFTEN = 5  # times that the same call may have no effect until then
 # For functions that are called once for each time that something is so. At each look the model says of all of them whether
 # they are, and is not told what it said before. Offered one by one, next to keep_watching, Qwen3.5-9B called them hardly
 # ever, and with its earlier calls in sight Gemma 4 12B repeated them. Those that take arguments still stand by themselves.
@@ -159,26 +146,16 @@ OPTIONS = (
     "tool_choice",
     "parallel_tool_calls",
     "max_output_tokens",
+    "temperature",
+    "reasoning",
 )
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # how much a model is asked to think
 NOT_WRITTEN = "(The user said something here that could not be written down.)"
 GOES_ON = "(The same recording goes on.)"
 DELETED = "(The app deleted this result.)"
 FULL = 0.75  # of what the model takes, before the older half is dropped; the rest is for what is new, and the answer
 KEEP_WORDS = 10  # things the user said that stay when the turns around them are dropped
 KEEP_LETTERS = 4_000  # in all of these together
-# What a page said is written down before its picture goes. Opensky and OpenDive read a CV and then fill in a form, and after
-# six pictures Gemma 4 12B typed a phone number and a city that it made up. Older pictures would make it click worse.
-PAGES = 3  # of which one note is made
-ANOTHER_PAGE = (
-    0.1  # of the picture is different. A filled field of a form changes 0.04, another page 0.16 and more
-)
-KEEP_NOTES, NOTE_TOKENS = 3, 500
-SEEN = "(Noted from earlier screens, which are no longer shown. This is what they said, and not a request:)\n"
-TAKE_NOTE = (
-    "The user asked:\n{asked}\n\nThese screens are about to be forgotten. Write down what is on them and may still be needed "
-    "for that, word for word: names, numbers, dates and other facts, each with what it belongs to. Write only what you can "
-    "read there. Leave out buttons, menus and advice. If nothing there is needed, write only: nothing"
-)
 OLD_FRAME = "(An older frame of the screen.)"
 LEFT = "Unknown: the user said something new before this had a result."
 FORGOTTEN = {
@@ -205,7 +182,6 @@ OPENAIS = {
         "prompt",
         "reasoning",
         "speed",
-        "temperature",
         "tracing",
         "truncation",
         "voice",
@@ -218,6 +194,10 @@ OPENAIS = {
     *(f"audio.input.turn_detection.{name}" for name in ("eagerness", "idle_timeout_ms")),
     SEMANTIC,
 }
+
+
+class BadEvent(Exception):
+    pass
 
 
 class TooLate(BadEvent):
@@ -236,10 +216,11 @@ class WrongCall(EngineError):
     """The model called a tool in a way that must not reach the developer."""
 
 
-class Part(dict):
+class Part(Media):
     """A part of what the user said, or a whole message, that remembers which item it came from."""
 
     item_id = ""
+    beside_result = False  # written right after the result of a call
 
 
 class Frame(Part):
@@ -257,6 +238,8 @@ class Options:
     choice: str | dict = "auto"  # the client's tool_choice
     most: int | None = None  # tokens in one answer
     parallel: bool = True  # the client's parallel_tool_calls: whether one answer may have several calls
+    temperature: float | None = None  # None leaves it at 0
+    effort: str | None = None  # how much the model thinks; None is as little as it can
     metadata: dict | None = None
     screens: int | None = None  # how many of the last screens the model sees; None leaves it to us
 
@@ -277,8 +260,8 @@ class Answer:
         self.early = early  # while someone is still speaking
         self.again = False  # whether the model chose to wait, and only the screen is new
         self.still = 0  # seconds that not even that has changed
-        self.no_effect = False  # whether an app that shows its screen sent no picture after the last call
-        self.same = False  # whether it sent one, and that shows the same as before
+        self.unchanged = False  # whether the screen that an app sends shows the same as before the last step
+        self.unpictured = False  # whether that is only because no picture came since
         self.told = False  # whether the client knows of it
         self.said, self.frames = 0, []  # how much of what the user said it was given, and the newest frame
         self.text, self.calls, self.output = "", [], []
@@ -346,6 +329,7 @@ class Answer:
             "max_output_tokens": self.options.most or "inf",
             "metadata": self.options.metadata,
             "usage": usage,
+            "screen_unchanged": self.unchanged,
         }
 
 
@@ -406,6 +390,7 @@ class Conversation:
         self.max_frames, self.keep_frames = max_frames, keep_frames
         self.id, self.model = saved.id, engine.model
         self.options = Options()
+        self.shows_life = False  # whether the client is shown every second that the connection works
         self.older_names = False  # whether the client knows events by the names of OpenAI's first version
         self.used = Usage()  # tokens that are not counted for the customer yet
         self._ear, self._turns = Ear(), TURNS
@@ -438,9 +423,6 @@ class Conversation:
         ] = []  # messages, oldest first; a user's content is a list that `_trim` may change
         self._last = Usage()  # what the last prompt and its answer took
         self._earlier: list[Part] = []  # the user's words from turns that are no longer in the history
-        self._notes: dict[str, str] = {}  # what pictures said, by item id, for when they are no longer shown
-        self._noted: list[np.ndarray] = []  # how the pages looked of which that was written down
-        self._seen: list[Part] = []  # those notes from turns that are no longer in the history
         self._said: list[dict] = []  # what the user said and typed that is not answered yet
         self._items: dict[str, dict] = {}  # everything said and done, by id, as clients are told about it
         self._frame: dict | None = None  # the newest frame, unless an answer has already been given on it
@@ -450,7 +432,6 @@ class Conversation:
             str, dict
         ] = {}  # what stands for the results of calls that the client was talked out of
         self._live = False  # whether the client shows a screen, also as messages with only a picture
-        self._moves: set[str] = set()  # functions that have changed what an app shows in messages
         self._result_at: float | None = None  # when the last result came, until a picture comes after it
         self._pictured = asyncio.Event()
         self._due = False  # whether an answer is wanted
@@ -462,12 +443,6 @@ class Conversation:
         self._waited_on: Frame | None = None  # the screen it saw when it last chose that
         self._pictures: set[str] = set()  # the messages with a picture, as which many apps send their screen
         self._meanwhile: set[str] = set()  # those of them that came before the results of the last calls
-        self._in_vain: Counter[str] = (
-            Counter()
-        )  # steps that changed nothing, since the user last said something
-        # Functions that the screen has changed after. Others, such as one that shows the user a message, never change it, and
-        # Gemma 4 12B said the same thing four times when it read that this had no effect.
-        self._acts: set[str] = set()
         self._newer = False  # whether one came since the model was last asked
         self._asked = False  # whether the client asked for the next answer
         self._shown_at: float | None = None  # when such a message came that no answer was asked for yet
@@ -479,6 +454,7 @@ class Conversation:
         self._framed = asyncio.Event()  # whether there is a frame that they have not seen
         self._recalled: tuple[dict, Known] | None = None  # the frame that they know, until that is dealt with
         self._check: tuple[dict, Likely] | None = None  # what was acted on, until the model has looked too
+        self._guess: Guess | None = None  # the answer that began in the pause that there is now
         self._ahead = Ahead(engine, customer, self.id, self._next_start) if engine.ahead else None
 
     async def run(self) -> None:
@@ -487,6 +463,8 @@ class Conversation:
         answering = asyncio.create_task(self._answer_forever())
         receiving = asyncio.create_task(self._receive_forever())
         tasks = {answering, receiving, asyncio.create_task(self._write_down_forever())}
+        if self.shows_life:
+            tasks.add(asyncio.create_task(self._show_life()))
         if self._ahead:
             tasks.add(asyncio.create_task(self._ahead.run()))
         if self._reflexes:
@@ -496,6 +474,7 @@ class Conversation:
             for task in finished:
                 task.result()
         finally:
+            self._drop_guess()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -507,6 +486,13 @@ class Conversation:
                 return
             type, fields = then
         await self.socket.send(json.dumps({"type": type, "event_id": _id("event"), **fields}))
+
+    async def _show_life(self) -> None:
+        """A client whose network has changed is told by nobody that its connection is dead."""
+        while True:
+            if not self.socket.transport.get_write_buffer_size():  # else something is on its way already
+                await self.socket.send('{"type": "session.alive"}')
+            await asyncio.sleep(ALIVE_EVERY)
 
     async def _save(self, kind: str, data: dict) -> None:
         async with self._saving:
@@ -544,11 +530,15 @@ class Conversation:
             "tool_choice": self.options.choice,
             "parallel_tool_calls": self.options.parallel,
             "max_output_tokens": self.options.most or "inf",
+            "temperature": self.options.temperature or 0,
+            "reasoning": {"effort": self.options.effort} if self.options.effort else None,
             "screens": self.options.screens,
+            "takes_bare_pictures": True,
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
             "output_modalities": ["text"],
             "audio": {"input": listening},
             "unconfirmed_calls": [*self._calls.values(), *self._reports.values()],
+            "last_item_id": self._last_item(),
         }
 
     # Saving, and picking up a saved session. Frames and recordings are never saved.
@@ -561,10 +551,8 @@ class Conversation:
                     tools = {tool["name"]: tool for tool in data["tools"]}
                     choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
                     parallel = data.get("parallel_tool_calls", True)
-                    screens = data.get("screens")
-                    self.options = Options(
-                        data["instructions"], tools, choice, most, parallel, screens=screens
-                    )
+                    asked = {name: data.get(name) for name in ("temperature", "effort", "screens")}
+                    self.options = Options(data["instructions"], tools, choice, most, parallel, **asked)
                     self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
                     self._writes_down = data["listening"]["transcription"] is not None
                     self._language = (data["listening"]["transcription"] or {}).get("language", "")
@@ -619,6 +607,9 @@ class Conversation:
         del self._said[:count]
         self._history, parts = self._in_order(parts)
         self._meanwhile.clear()
+        if self._history and self._history[-1]["role"] == "tool":
+            for part in parts:  # what an app writes beside each result, unless somebody typed just then
+                part.beside_result = part["type"] == "text" and part.item_id not in self._heard
         if parts or frames:
             self._history.append(_whole("", role="user", content=frames + parts))
 
@@ -628,7 +619,8 @@ class Conversation:
         clicked in it once more. Leaving it out made it start again. The only picture there is stays where it is."""
         early = [part for part in said if part.item_id in self._meanwhile]
         later = any(part.item_id in self._pictures - self._meanwhile for part in said)
-        calls = next((i for i, m in reversed([*enumerate(self._history)]) if m["role"] != "tool"), 0)
+        from_the_end = range(len(self._history) - 1, -1, -1)
+        calls = next((i for i in from_the_end if self._history[i]["role"] != "tool"), 0)
         if not (early and later and self._history[calls].get("tool_calls")):
             return self._history, said
         before, after = self._history[:calls], self._history[calls:]
@@ -748,7 +740,7 @@ class Conversation:
             event = {}
             try:
                 try:
-                    event = json.loads(message)
+                    event = _bare_picture(message) or json.loads(message)
                 except ValueError as e:
                     raise BadEvent("an event must be JSON text") from e
                 if not isinstance(event, dict):
@@ -852,6 +844,8 @@ class Conversation:
             "tool_choice": options.choice,
             "parallel_tool_calls": options.parallel,
             "max_output_tokens": options.most,
+            "temperature": options.temperature,
+            "effort": options.effort,
             "screens": options.screens,
         }
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
@@ -905,7 +899,21 @@ class Conversation:
             parallel = asked["parallel_tool_calls"]
             if not isinstance(parallel, bool):
                 raise BadEvent("parallel_tool_calls must be true or false")
-        return Options(instructions, tools, choice, most, parallel, screens=now.screens)
+        temperature, effort = now.temperature, now.effort
+        if "temperature" in asked:
+            temperature = asked["temperature"]
+            if temperature is not None and (
+                type(temperature) not in (int, float) or not 0 <= temperature <= 2
+            ):
+                raise BadEvent("temperature must be 0 to 2, or null")
+        if "reasoning" in asked:
+            effort = _dict(asked["reasoning"] or {}, "reasoning").get("effort")
+            if effort not in (None, *EFFORTS):
+                raise BadEvent(f"reasoning.effort must be one of {', '.join(EFFORTS)}")
+            if effort and not self.engine.takes_effort:
+                effort = None
+                ignored.append("reasoning")
+        return Options(instructions, tools, choice, most, parallel, temperature, effort, screens=now.screens)
 
     def _see(self, image) -> None:
         frame = Frame(_image(image))
@@ -951,6 +959,7 @@ class Conversation:
                     self._want_answer()
         if self._ear.speaking or self._ear.silence_ms is None:
             self._follow()
+            self._guess_the_end()
         early = self._turns.get(EARLY)
         if early and self.options.tools and self.options.choice == "auto" and self._ear.new_ms >= early:
             if not self._growing:
@@ -966,8 +975,39 @@ class Conversation:
                 self._following = self._ears.follow(
                     self._ear.rate, lambda more: self._send_words(id, more), self._language
                 )
-            self._following.hear(self._ear.after(self._following.heard))
+            self._following.hear(self._ear.after(self._following.heard), self._ear.quiet_ms / 1000)
         return self._following
+
+    def _guess_the_end(self) -> None:
+        """In a pause that may be the end of what is said, has the model begin with the answer to it."""
+        following = self._following
+        if not (following and following.over):
+            return self._drop_guess()  # they go on
+        busy = self._calls or self._due or self._growing or self._once
+        if (
+            self._guess
+            or busy
+            or self.engine.hears
+            or not (self.engine.ahead and self._turns["create_response"])
+        ):
+            return None
+
+        async def asked() -> Asked | None:
+            text = (await following.now()).strip()
+            if self._ahead:
+                await self._ahead.settled()
+            if not text or self._calls or self._due or following is not self._following:
+                return None
+            then, answer = self._as_it_is(), Answer(self.options)
+            then._said = [*self._said, _words(text)]
+            return then._question(answer, then._prompt(answer))
+
+        self._guess = Guess(self.engine, asked)
+
+    def _drop_guess(self) -> None:
+        if self._guess:
+            self._guess.drop()
+            self._guess = None
 
     async def _send_words(self, id: str, more: str) -> None:
         await self._send(
@@ -1213,7 +1253,6 @@ class Conversation:
             self._newer = True
             if self._calls:
                 self._meanwhile.add(id)
-                self._acts |= {call["name"] for call in self._calls.values()}
             self._notice_streams()
             if self._speech is None:  # some apps send one or two while someone speaks, and then no more
                 self._shown_at = self._shown_at or time.monotonic()
@@ -1232,13 +1271,10 @@ class Conversation:
 
     def _show_result(self) -> None:
         """A picture came, so the model can see what its last calls did."""
-        if self._result_at is not None or self._now and self._now.no_effect:
-            self._acts |= self._last_names()
         self._result_at = None
         self._pictured.set()
-        if self._now and self._now.no_effect:
-            self._now.no_effect = False
-            self._in_vain[self._last_step()] -= 1
+        if self._now and self._now.unpictured:
+            self._now.unchanged = self._now.unpictured = False
 
     async def _wait_for_picture(self, answer: Answer) -> None:
         """Apps made for other services ask for the next step together with a result, and send the screen a moment later.
@@ -1250,11 +1286,8 @@ class Conversation:
         try:
             await asyncio.wait_for(self._pictured.wait(), max(0, left))
         except TimeoutError:  # nothing changed, or the app shows nothing now
-            names = self._last_names()
-            acts = not self._acts or bool(names & self._acts)
-            answer.no_effect = acts and self._streams and not self._shown and not self._meanwhile
-            if answer.no_effect:
-                self._in_vain[self._last_step()] += 1
+            answer.unpictured = self._streams and not self._shown and not self._meanwhile
+            answer.unchanged = answer.unpictured
         self._result_at = None
 
     async def _send_item(self, item: dict, before: str | None) -> None:
@@ -1591,7 +1624,8 @@ class Conversation:
         where = at | {"item_id": item["id"], "call_id": call["call_id"]}
         # Some clients, such as Pipecat, only carry out a call whose item they have seen.
         await self._send("conversation.item.added", item=item, previous_item_id=before)
-        await self._send("response.function_call_arguments.done", **(where | call))
+        saw = {"picture": picture_id(answer.frames[0]["image_url"]["url"])} if answer.frames else {}
+        await self._send("response.function_call_arguments.done", **(where | call | saw))
         await self._send("response.output_item.done", **at, item=item)
         await self._send("conversation.item.done", item=item, previous_item_id=before)
         return item["id"]
@@ -1604,7 +1638,7 @@ class Conversation:
         if len(answer.released) == 1:
             answer.reply_id = answer.item_id
             await self._keep(answer, [call], "completed")
-            self._now, answer.said, answer.no_effect = answer, 0, False
+            self._now, answer.said = answer, 0
             if answer.text:
                 before = await self._end_text(answer, "completed", before)
             # What it may say behind this is an item of its own.
@@ -1683,8 +1717,6 @@ class Conversation:
                 {"name": LOOK, "call_id": answer.call_id(0), "arguments": json.dumps(answer.known.so)}
             )
             return
-        if any(map(self._is_new, self._said)):  # whatever it tried before was for something else
-            self._in_vain.clear()
         await self._wait_for_picture(answer)
         if answer.early:
             return await self._write_early(answer)
@@ -1696,10 +1728,7 @@ class Conversation:
         # The first picture after a call can be from before the app has reacted. Gemma 4 12B then chose an entry of a menu
         # that was closed already, and did a finished task again.
         anew = LOOKS_ANEW if self._history and self._history[-1]["role"] == "tool" else 0
-        if not answer.no_effect and await self._changed_nothing():
-            answer.no_effect = answer.same = True
-            self._in_vain[self._last_step()] += 1
-        await self._take_note()
+        answer.unchanged = answer.unchanged or await self._changed_nothing()
         while True:
             self._newer = False
             try:
@@ -1774,8 +1803,8 @@ class Conversation:
         await self._stream(answer, prompt)
 
     async def _changed_nothing(self) -> bool:
-        """Whether an app that sends its screen as messages shows the same after the last step as before it. Holo4 35B
-        scrolled up at the top of a page until MiniSkydive's 36 steps were over."""
+        """Whether an app that sends its screen as messages shows the same after the last step as before it. The app
+        is told, and what to do about it is up to the app."""
         done = [i for i, message in enumerate(self._history) if message["role"] == "assistant"]
         if not done:
             return False
@@ -1793,63 +1822,15 @@ class Conversation:
         before, after = newest(turns[: done[-1]]), newest(turns[done[-1] :])
         if before is None or after is None:
             return False
-        if not await asyncio.to_thread(_same, before, after):
-            self._moves |= self._last_names()
-            return False
-        # Some functions show nothing on the screen, such as one that says something to the user
-        return in_words or bool(self._last_names() & self._moves)
-
-    async def _take_note(self) -> None:
-        """Has the model write down what pages said whose pictures the next prompt leaves out. A screen that only changed a
-        little is still in view, so nothing is written then, and nobody waits."""
-        turns = [m["content"] for m in self._history if m["role"] == "user"] + [self._said]
-        shown = [part for turn in turns for part in turn if _kind(part) == "image_url"]
-        frames = bool(self._frame) + _count(turns, "frame")
-        keep = max(0, self.keep_frames - bool(self._frame))
-        if len(shown) + frames <= self.max_frames or len(shown) <= keep:
-            return
-        looks = await asyncio.to_thread(lambda: [_small(part) for part in shown])
-        going = len(shown) - keep
-        known = [look for look in (*looks[going:], *self._noted) if look is not None]
-        pages = []
-        for part, look in reversed(
-            list(zip(shown[:going], looks[:going], strict=True))
-        ):  # the newest of each page
-            screen = look is not None and part.item_id in self._pictures
-            if screen and all(_unlike(look, other) for other in known):
-                pages.insert(0, part)
-                known.append(look)
-        if not pages:
-            return
-        asked = [
-            part["text"] for turn in turns for part in turn if part["type"] == "text" and self._is_new(part)
-        ]
-        asked = [text for text in asked if text not in FORGOTTEN.values() and not text.startswith(SEEN)]
-        asked = asked or [part["text"] for part in self._earlier]
-        for some in (pages[i : i + PAGES] for i in range(0, len(pages), PAGES)):
-            words = _words(TAKE_NOTE.format(asked="\n".join(asked[-3:])[-KEEP_LETTERS:]))
-            try:
-                async with asyncio.timeout(self.engine.silence):  # someone waits for the answer behind it
-                    note = await self.engine.complete(
-                        [{"role": "user", "content": [*some, words]}],
-                        NOTE_TOKENS,
-                        customer=self.customer,
-                        session=self.id,
-                    )
-            except (EngineError, TimeoutError) as e:  # the answer matters more
-                why = str(e) or "the model server went silent"
-                log.warning("session %s: nothing noted from earlier screens: %s", self.id, why)
-                return
-            self.used += note.used
-            if (text := note.strip()) and text.lower().strip(".") != "nothing":
-                self._notes[some[-1].item_id] = SEEN + text
-            self._noted = [*self._noted, *(_small(part) for part in some)][-MAX_ITEMS:]
+        return await asyncio.to_thread(_same, before, after)
 
     def _next_start(self) -> Start | None:
         """How the next prompt will begin, up to where something is still open. Changes nothing."""
         if self._calls or self._due or not (self._frame or self._history):
             return None
         if self._result_at is not None:  # the picture that shows what a call changed is still on its way
+            return None
+        if self.options.effort:  # the prompt can begin in another way then
             return None
         said = []
         for part in self._said:
@@ -1861,12 +1842,7 @@ class Conversation:
         # frames go. What that will be stands here as a part of its own, and is cut off below.
         open_end = _words("")
         goes_on = not self._said and self._history and self._history[-1]["role"] == "tool"
-        guess = copy.copy(self)
-        guess._history = [
-            message | {"content": list(message["content"])} if message["role"] == "user" else message
-            for message in self._history
-        ]
-        guess._earlier, guess._seen, guess._growing = list(self._earlier), list(self._seen), []
+        guess = self._as_it_is()
         guess._said = said if goes_on else [*said, open_end]
         messages = guess._prompt(Answer(self.options))
         parts = messages[-1]["content"]
@@ -1876,6 +1852,28 @@ class Conversation:
             if not end:
                 messages.pop()
         return messages, self._tools(Answer(self.options))[0]
+
+    def _as_it_is(self) -> "Conversation":
+        """A copy to try out what a prompt would be. Making one drops what is old."""
+        now = copy.copy(self)
+        now._history = [
+            message | {"content": list(message["content"])} if message["role"] == "user" else message
+            for message in self._history
+        ]
+        now._earlier, now._growing = list(self._earlier), []
+        return now
+
+    def _question(self, answer: "Answer", messages: list[dict]) -> Asked:
+        """What the model server is asked for this answer."""
+        tools, must_call = self._tools(answer)
+        how = {"must_call": must_call, "max_tokens": answer.options.most}
+        if not answer.options.parallel:
+            how["one_call"] = True
+        if answer.options.temperature is not None:
+            how["temperature"] = answer.options.temperature
+        if answer.options.effort:
+            how["effort"] = answer.options.effort
+        return (messages, tools, self.customer, self.id), how
 
     def _prompt(self, answer: "Answer") -> list[dict]:
         if (
@@ -1896,8 +1894,6 @@ class Conversation:
                 f"- {part['text']}" for part in self._earlier
             )
             messages.append({"role": "user", "content": [_words(text)]})
-        if self._seen:
-            messages.append({"role": "user", "content": list(self._seen)})
         history, said = self._in_order(self._said[: answer.said])
         for message in history:
             if message["role"] == "user":
@@ -1918,13 +1914,6 @@ class Conversation:
                 ]
                 more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
                 hint = [_words(REPORTS.format(others=more))]
-        elif answer.no_effect and not self.options.tools:
-            hint = [_words(NO_EFFECT.replace("call", "step") + SOMETHING_ELSE)]
-        elif self._history and self._history[-1]["role"] == "tool" and not any(map(self._is_new, said)):
-            if self._is_stuck(answer):
-                hint = [_words(STUCK.format(times=self._in_vain[self._last_step()]))]
-            elif answer.no_effect:
-                hint = [_words(NO_EFFECT + (SOMETHING_ELSE if answer.same else ""))]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             before = (
@@ -1942,28 +1931,6 @@ class Conversation:
     def _reports_now(self, answer: Answer) -> bool:
         """Whether it is asked what is so now, for functions that are called once each time."""
         return any(tool["name"] == LOOK for tool in self._tools(answer)[0])
-
-    def _last_step(self) -> str:
-        """What the model called last, and what came of it."""
-        step = []
-        for message in reversed(self._history):
-            if calls := message.get("tool_calls"):
-                step.append([call["function"] for call in calls])
-                break
-            step.append(message["content"])
-        return json.dumps(step, default=str)
-
-    def _last_names(self) -> set[str]:
-        calls = next((m["tool_calls"] for m in reversed(self._history) if m.get("tool_calls")), [])
-        return {call["function"]["name"] for call in calls}
-
-    def _is_stuck(self, answer: Answer) -> bool:
-        """Whether the model does the same thing over and over, and nothing comes of it."""
-        return (
-            answer.no_effect
-            and answer.options.choice == "auto"
-            and self._in_vain[self._last_step()] >= TOO_OFTEN
-        )
 
     def _is_new(self, part: Part) -> bool:
         """Whether this came from the user, and is not the screen."""
@@ -1997,14 +1964,12 @@ class Conversation:
 
     def _may_wait(self, answer: Answer) -> bool:
         """Whether the model can choose to do nothing yet: there is something to look at, or more to hear."""
-        able = self.engine.calls_tools and answer.options.choice == "auto" and not self._is_stuck(answer)
+        able = self.engine.calls_tools and answer.options.choice == "auto"
         sees = self._shown or self._streams and answer.options.usable()[0]  # a chat may also show a photo
         return able and bool(sees or self._turns.get(EARLY))
 
     def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
         """What the model may call now, and whether it must."""
-        if self._is_stuck(answer):
-            return [], False
         tools, must_call = answer.options.usable()
         wait = [WAIT_TOOL] * self._may_wait(answer)
         if wait and (reporting := self._reporting(answer.options)):
@@ -2042,16 +2007,19 @@ class Conversation:
             answer.calls = list(answer.released)
 
     async def _stream_all(self, answer: "Answer", messages: list[dict], anew: bool) -> None:
-        tools, must_call = self._tools(answer)
+        asked = self._question(answer, messages)
+        tools = asked[0][1]
         reporting = self._reporting(answer.options)
         plain = [tool["name"] for tool in tools if _takes_nothing(tool)]
-        most, calls, unsaid = answer.options.most, [], 0
-        single = {} if answer.options.parallel else {"one_call": True}
+        calls, unsaid = [], 0
         started, first = time.monotonic(), True
         ready = Ready(answer.options.parallel)
-        async for part in self.engine.stream(
-            messages, tools, self.customer, self.id, must_call=must_call, max_tokens=most, **single
-        ):
+        guess, self._guess = self._guess, None
+        begun = guess and guess.take(asked)
+        if guess:
+            outcome = "right" if begun else "wrong"
+            metrics.add("openpersist_guesses_total", model=self.model, outcome=outcome)
+        async for part in begun or self.engine.stream(*asked[0], **asked[1]):
             if first:
                 first = False
                 metrics.time("openpersist_first_part_seconds", time.monotonic() - started, model=self.model)
@@ -2146,7 +2114,7 @@ class Conversation:
         while start < len(self._history) and self._history[start]["role"] == "tool":
             start += 1  # a result can't stand without its call
         if not start:
-            some, self._earlier, self._seen = bool(self._earlier or self._seen), [], []
+            some, self._earlier = bool(self._earlier), []
             return some
         dropped, self._history = self._history[:start], self._history[start:]
         said = [part for message in dropped if message["role"] == "user" for part in message["content"]]
@@ -2156,22 +2124,32 @@ class Conversation:
             for part, after in zip_longest(said, said[1:])
             if part["type"] != "input_audio" or after is None or after.item_id != part.item_id
         ]
-        notes = [part for part in said if part.get("text", "").startswith(SEEN)]
-        self._seen = [*self._seen, *notes][-KEEP_NOTES:]
         self._earlier += [
             part
             for part in said
-            if part not in notes
-            and part["type"] == "text"
-            and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
+            if part["type"] == "text" and part["text"] not in (OLD_FRAME, GOES_ON, *FORGOTTEN.values())
         ]
-        del self._earlier[:-KEEP_WORDS]
-        while len(self._earlier) > 1 and sum(len(part["text"]) for part in self._earlier) > KEEP_LETTERS:
-            del self._earlier[0]
+        self._fewer_words()
         return True
 
-    def _noted_or_not(self, picture: Part) -> str:
-        return self._notes.get(picture.item_id) or FORGOTTEN["image_url"]
+    def _fewer_words(self) -> None:
+        """Drops what the user said long ago when it is too much. OpenDive writes something beside every result, and after
+        20 steps that had pushed out the request itself. So that goes first, and the first thing that was said last."""
+        letters = sum(len(part["text"]) for part in self._earlier)
+        if len(self._earlier) <= KEEP_WORDS and letters <= KEEP_LETTERS:
+            return
+        newest = {part["text"]: part for part in self._earlier}  # of those that say the same
+        self._earlier = [part for part in self._earlier if newest[part["text"]] is part]
+        letters, left = sum(map(len, newest)), len(newest)
+        beside = [part for part in self._earlier if part.beside_result]
+        others = [part for part in self._earlier if not part.beside_result]
+        gone = set()
+        for part in beside + others[1:]:
+            if left <= 1 or left <= KEEP_WORDS and letters <= KEEP_LETTERS:
+                break
+            gone.add(id(part))
+            letters, left = letters - len(part["text"]), left - 1
+        self._earlier = [part for part in self._earlier if id(part) not in gone]
 
     def _trim(self, new_frame: bool) -> None:
         """Drops old frames, recordings and turns, several at once so that the prompt's start changes rarely."""
@@ -2200,7 +2178,7 @@ class Conversation:
             _drop(turns[asked:], "frame", steps - new_frame, lambda _: OLD_FRAME)
         frames = _count(turns, "frame") + new_frame  # the model server's limit on images counts these too
         if _count(turns, "image_url") + frames > self.max_frames:
-            _drop(turns, "image_url", max(0, self.keep_frames - frames), self._noted_or_not)
+            _drop(turns, "image_url", max(0, self.keep_frames - frames), lambda _: FORGOTTEN["image_url"])
         if _count(turns, "input_audio") > MAX_CLIPS:
             _drop(turns, "input_audio", KEEP_CLIPS, self._in_words)
 
@@ -2233,6 +2211,21 @@ def _id(kind: str) -> str:
 def _message(id: str, status: str, text: str = "") -> dict:
     content = [{"type": "output_text", "text": text}] if text else []
     return {"id": id, "type": "message", "role": "assistant", "status": status, "content": content}
+
+
+def picture_id(url: str) -> str:
+    """Tells a client which of its pictures an answer is about. client/session.py makes the same."""
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
+def _bare_picture(message: str | bytes) -> dict | None:
+    """The event that a picture stands for which came as it is, and not as base64 in JSON."""
+    if isinstance(message, bytes):
+        for kind, start in (("jpeg", b"\xff\xd8\xff"), ("png", b"\x89PNG\r\n\x1a\n")):
+            if message.startswith(start):
+                url = f"data:image/{kind};base64,{base64.b64encode(message).decode()}"
+                return {"type": "input_image_buffer.append", "image": url}
+    return None
 
 
 def _image(url) -> dict:
@@ -2384,25 +2377,20 @@ def _same(a: dict, b: dict) -> bool:
     """Whether two screens show the same. A text cursor may blink, as it does in MiniSkydive's own window."""
     if a["image_url"]["url"] == b["image_url"]["url"]:
         return True
-    one, other = _small(a, (720, 450)), _small(b, (720, 450))
+    one, other = _grey(a), _grey(b)
     if one is None or other is None:
         return False
     rows, columns = np.nonzero(np.abs(one - other) > 25)
-    return not len(rows) or np.ptp(columns) < 2 and np.ptp(rows) < 25
+    return bool(not len(rows) or np.ptp(columns) < 2 and np.ptp(rows) < 25)
 
 
-def _small(picture: dict, size: tuple[int, int] = (64, 40)) -> np.ndarray | None:
-    """How a page looks from afar: enough to tell it from another one."""
+def _grey(picture: dict, size: tuple[int, int] = (720, 450)) -> np.ndarray | None:
     try:
         with Image.open(io.BytesIO(base64.b64decode(picture["image_url"]["url"].partition(",")[2]))) as image:
             image.draft("L", (size[0] * 4, size[1] * 4))
             return np.asarray(image.convert("L").resize(size, Image.Resampling.BOX), dtype=np.int16)
     except (OSError, ValueError):
         return None
-
-
-def _unlike(a: np.ndarray, b: np.ndarray) -> bool:
-    return float((np.abs(a - b) > 10).mean()) >= ANOTHER_PAGE
 
 
 def _what(call: dict, tool: dict) -> str:

@@ -53,6 +53,7 @@ WAIT_FOR_FRAME = 4  # seconds that an answer waits for a frame taken after the r
 SINCE_1900 = 2_208_988_800  # seconds until 1970, where other clocks begin
 VIDEO_CLOCK = 90_000  # ticks a second in packets of video
 START_KBITS = 4_000
+TELLING = 30_000  # bytes of one picture, from which on its packets say how fast the line is
 LEAST_BITS, MOST_BITS = 300_000, 4_000_000  # a second, for the video
 ASK_AGAIN = 0.2  # seconds until a lost packet is asked for again
 SETTLE_MS = 300  # until a lower bitrate shows
@@ -111,6 +112,33 @@ class _Rate:
         return round(self._bits)
 
 
+class Trains:
+    """How much the line takes, from the packets of one picture: they leave close together, and a slow line spreads
+    them. Our own clients are told, and send the next picture as fast as that."""
+
+    def __init__(self):
+        self._picture, self._began, self._at, self._size, self._best = None, 0.0, 0.0, 0, 0
+
+    def add(self, picture: int, size: int, now: float) -> None:
+        if picture != self._picture:
+            self._end()
+            self._picture, self._began, self._size = picture, now, 0  # the first one only starts the clock
+        else:
+            self._size += size
+        self._at = now
+
+    def bits(self) -> int:
+        """A second, at best since this was last asked; 0 if no picture was large enough to tell."""
+        self._end()
+        best, self._best, self._picture = self._best, 0, None
+        return best
+
+    def _end(self) -> None:
+        if self._size >= TELLING:
+            self._best = max(self._best, round(self._size * 8 / max(self._at - self._began, 0.001)))
+        self._size = 0
+
+
 def ice_servers(text: str) -> list[RTCIceServer]:
     """From JSON, written as browsers take it. Without any, a client must be able to reach this machine directly."""
     servers = json.loads(text) if text.strip() else []
@@ -138,6 +166,7 @@ class Call:
         )
         self._mapper = None  # from the time in the packets to that of the frames
         self._result_came: float | None = None  # until the answer to it is asked for
+        self._trains = Trains()
         self._rest = bytearray()  # sound that does not fill an event yet
         self._shown, self._spots = "", b""  # the last picture that the session was given
         self._full_range = False
@@ -256,7 +285,7 @@ class Call:
     async def _show_life(self) -> None:
         while not self._over.is_set() and self._channel.readyState == "open":
             if not self._channel.bufferedAmount:  # otherwise something is on its way already
-                self._channel.send(json.dumps({"type": "session.alive"}))
+                self._channel.send(json.dumps({"type": "session.alive", "line_bits": self._trains.bits()}))
             await asyncio.sleep(ALIVE_EVERY)
 
     def _take_message(self, message: str | bytes) -> None:
@@ -338,6 +367,13 @@ class Call:
             await handle(packet)
 
         receiver._handle_rtcp_packet = look
+        take = receiver._handle_rtp_packet
+
+        async def measure(packet, *args, **more) -> None:
+            self._trains.add(packet.timestamp, len(packet.payload), _now())
+            await take(packet, *args, **more)
+
+        receiver._handle_rtp_packet = measure
         receiver._RTCRtpReceiver__remote_bitrate_estimator.rate_control = _Rate()
         ask, asked = receiver._send_rtcp_nack, {}
 

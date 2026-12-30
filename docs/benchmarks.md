@@ -8,11 +8,21 @@ One session, everything on one computer, medians. `evals/speed.py`
 
 | What you wait for | Gemma 4 12B on an RTX 4080 | Gemma 4 E4B on a MacBook, M2 Pro with 16 GB |
 | --- | --- | --- |
-| After a new picture and a request, a function call begins | 0.2 s | 1.1 s |
-| The function call is complete | 0.33 s | 1.3 s |
-| After a spoken question, the answer is complete | 0.6 s | 1.5 s |
+| After a new picture and a request, a function call begins | 0.18 s | 1.1 s |
+| The function call is complete | 0.23 s | 1.3 s |
+| After a spoken question, once the pause is noticed, the answer is complete | 0.36 s | 1.5 s |
 
-openpersist's own part of that is about 2 milliseconds. The rest is the model.
+### Without the model
+
+What is left of a step if the model takes no time: from the picture being taken until the model server has it, and from the end of the model's call until your function runs. Medians, a full screen of 301 KB as JPEG, everything on the PC with the RTX 4080. `evals/added.py`
+
+| | Time |
+| --- | --- |
+| Over a WebSocket | 12 ms |
+| Over WebRTC, one line of the screen changed | 38 ms |
+| Over WebRTC, the whole screen changed | 49 ms |
+
+A server somewhere else adds the line there and back.
 
 ### Reading pictures ahead
 
@@ -113,7 +123,7 @@ The model sees its last screens too, up to six, and most then press where the bu
 
 ## Using a computer
 
-The [browser agent](browser.md) on our practice flight site, `evals/flights.html`: fill in the form, close a pop-up, and choose the cheapest nonstop flight, which sells out just then. A run is right if the page to review the right flight is showing at the end. RTX 4080, up to 90 seconds.
+The browser agent of openpersist 0.14 and earlier, which had a kind of session of its own, on our practice flight site, `evals/flights.html`: fill in the form, close a pop-up, and choose the cheapest nonstop flight, which sells out just then. A run is right if the page to review the right flight is showing at the end. RTX 4080, up to 90 seconds.
 
 | Model | | Right | Time |
 | --- | --- | --- | --- |

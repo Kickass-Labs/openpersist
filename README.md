@@ -182,13 +182,11 @@ And the connection around the model:
 
 | | |
 | --- | --- |
-| What openpersist itself adds to an answer | about 2 ms |
+| One step without the model: from the picture to the model, and from its call to your function | 12 ms, on one computer |
 | An hour with 167 crashes and lost connections | 8,389 function calls, none lost and none doubled |
 | The model sees a changed line on a 1 Mbit/s upload that loses 3% | after 0.12 s over WebRTC, 1.06 s over a WebSocket |
 | Speech written down | 3.8% of the words wrong, ready as soon as the pause is noticed |
 | First function call while someone still speaks, if you turn that on | 2.3 s before the last word, 22 of 24 right |
-
-And with an agent: Freefall with Gemma 4 12B got 40 of 40 small tasks right with openpersist, and 20 alone. In a real app, JupyterLab, it was a tie, and Opensky did worse. [The whole comparison](docs/benchmarks.md#with-and-without-openpersist)
 
 [All benchmarks](docs/benchmarks.md), and [how to run them yourself](docs/evals.md).
 
@@ -198,7 +196,6 @@ It is early, and the connection may still change. Next:
 
 - [ ] **A hosted version:** deploy your agent fast, without a GPU of your own
 - [ ] **More agents:** a live mode for those that only send screenshots today
-- [ ] **Eyes open during actions:** the model keeps watching while a slow function runs
 - [ ] **Speech out:** the agent talks back
 - [ ] **OpenAI's newer live protocol,** beside Realtime
 - [ ] **Models made for live video,** which take in a stream and not single pictures

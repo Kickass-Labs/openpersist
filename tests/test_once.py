@@ -34,7 +34,7 @@ async def test_something_that_is_reported_at_each_look_is_told_once_each_time_it
     monkeypatch.setattr("openpersist.server.conversation.GONE", 0.2)
     here, empty = [reports("tell_what_is_so", arrived=True)], [reports("tell_what_is_so", arrived=False)]
     engine, tools = watched(here, here, empty, here, empty, [WAIT], here)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=tools)
         await type_text(socket, "Tell me each time someone comes.")
         await show(socket, "0")
@@ -68,7 +68,7 @@ async def test_how_long_something_was_gone_does_not_depend_on_how_fast_the_model
             yield part
 
     engine.stream = slowly
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=tools)
         await type_text(socket, "Tell me each time someone comes.")
         await show(socket, "0")
@@ -88,7 +88,7 @@ async def test_what_is_reported_differs_by_its_fixed_choices(store):
         tools=["log"],
         parameters=step,
     )
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=tools)
         await show(socket, "0")
         await send(socket, "response.create")
@@ -100,7 +100,7 @@ async def test_what_is_reported_differs_by_its_fixed_choices(store):
 async def test_it_goes_on_watching_for_reports_after_it_said_or_did_something(store):
     press_tool = {"type": "function", "name": "press"}
     engine, tools = watched(["Blue."], [press("a")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=[*tools, press_tool])
         await type_text(socket, "What colour is the door? And tell me when someone comes.")
         await show(socket, "0")
@@ -115,7 +115,7 @@ async def test_it_starts_watching_with_the_first_picture_even_if_that_comes_afte
 ):
     monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.05)
     engine, tools = watched(["I will."], [reports("tell_what_is_so", arrived=True)])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=tools)
         await type_text(socket, "Tell me each time someone comes.")
         await send(socket, "response.create")
@@ -128,7 +128,7 @@ async def test_it_starts_watching_with_the_first_picture_even_if_that_comes_afte
 
 async def test_a_report_without_a_result_is_named_after_a_break(store):
     engine, tools = watched([reports("tell_what_is_so", arrived=True)])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket, tools=tools)
             await show(socket, "0")
@@ -155,7 +155,7 @@ async def test_a_python_function_can_be_marked(store):
 
     engine = Talker([reports("tell_what_is_so", arrived=True)], *[[WAIT]] * 20)
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url), tools=[arrived]) as live,
     ):
         await live.see(b"a door")

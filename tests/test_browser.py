@@ -1,22 +1,16 @@
-"""The whole path with a real browser and a scripted model."""
+"""The browser agent of the examples, with a real browser and a scripted model."""
 
-import asyncio
-import functools
+import argparse
+import json
 from pathlib import Path
 
-from answers import DONE, click
-from service import ScriptedEngine, serving
-
-from openpersist.client import cli, live
-from openpersist.client.browser import Browser
+import browser as example
+import pytest
+from service import serving
+from test_conversation import Talker
+from window import Browser, functions
 
 DEMO = (Path(__file__).parent.parent / "examples" / "demo.html").as_uri()
-
-
-async def run(url, browser, approve):
-    seen = []
-    await live.run(browser, "goal", url.split("/v1")[0], "test", approve, seen.append)
-    return seen[1:]  # the first line only names the session
 
 
 async def middle_of(browser, selector):
@@ -27,59 +21,39 @@ async def middle_of(browser, selector):
     return round(x * 1000 / size["width"]), round(y * 1000 / size["height"])
 
 
-async def test_the_command_takes_the_server_and_model_there_are(store, monkeypatch, capsys):
-    async with serving(ScriptedEngine(DONE), store=store) as url:
-        monkeypatch.setenv("OPENPERSIST_SERVER", url.split("/v1")[0] + "/")
-        monkeypatch.setattr(cli, "Browser", functools.partial(Browser, headless=True))
-        monkeypatch.setattr("sys.argv", ["openpersist", DEMO, "goal"])
-        async with asyncio.timeout(30):
-            await asyncio.to_thread(cli.main)
-    assert "Done. Session" in capsys.readouterr().out
+async def test_the_example_works_until_the_model_says_that_it_is_done(store, capsys):
+    async with Browser(DEMO, headless=True) as window:
+        x, y = await middle_of(window, "#export")
+    engine = Talker([[{"name": "click", "arguments": json.dumps({"x": x, "y": y})}]], ["It is exporting."])
+    asked = {"url": DEMO, "goal": "Export it.", "model": "", "session": "", "record": None, "headless": True}
+    async with serving(engine, store=store) as url:
+        await example.run(argparse.Namespace(server=url.split("/v1")[0], **asked))
+    said = capsys.readouterr().out
+    assert f"click {{'x': {x}, 'y': {y}}}: ok" in said and said.endswith("It is exporting.\n")
+    assert engine.tools[0] == ["click", "type", "key", "scroll", "keep_watching"]
 
 
-async def never(*_):
-    raise AssertionError("asked for approval of a harmless press")
-
-
-async def test_presses_the_right_button_and_finishes(store):
-    async with Browser(DEMO, headless=True) as browser:
-        x, y = await middle_of(browser, "#export")
-        async with serving(ScriptedEngine(click(x, y), DONE), store=store) as url:
-            seen = await run(url, browser, never)
-        assert seen[0].endswith(": ok")
-        assert "Exporting" in await browser.page.inner_text("#status")
-
-
-async def test_a_refused_press_does_not_happen(store):
+@pytest.mark.parametrize(
+    ("words", "then", "came_of_it"),
+    [("Delete report", None, "refused: the user"), ("Submit", "Delete all", "not done: the screen changed")],
+)
+async def test_a_risky_press_waits_for_a_yes_to_just_that(words, then, came_of_it):
     asked = []
+    async with Browser(DEMO, headless=True) as window:
+        change = "document.getElementById('discard').textContent = "
 
-    async def refuse(name, arguments, label):
-        asked.append(label)
-        return False
+        async def approve(label):
+            asked.append(label)
+            if then:
+                await window.page.evaluate(change + json.dumps(then))
+            return bool(then)
 
-    async with Browser(DEMO, headless=True) as browser:
-        await browser.page.evaluate("document.getElementById('discard').textContent = 'Delete report'")
-        x, y = await middle_of(browser, "#discard")
-        async with serving(ScriptedEngine(click(x, y), DONE), store=store) as url:
-            seen = await run(url, browser, refuse)
-        assert asked == ["Delete report"]
-        assert "refused by the user" in seen[0]
-        assert "not been exported" in await browser.page.inner_text("#status")
-
-
-async def test_a_yes_does_not_carry_over_to_a_changed_screen(store):
-    async with Browser(DEMO, headless=True) as browser:
-        await browser.page.evaluate("document.getElementById('discard').textContent = 'Submit'")
-
-        async def approve_late(name, arguments, label):
-            await browser.page.evaluate("document.getElementById('discard').textContent = 'Delete all'")
-            return True
-
-        x, y = await middle_of(browser, "#discard")
-        async with serving(ScriptedEngine(click(x, y), DONE), store=store) as url:
-            seen = await run(url, browser, approve_late)
-        assert "screen changed" in seen[0]
-        assert "not been exported" in await browser.page.inner_text("#status")
+        await window.page.evaluate(change + json.dumps(words))
+        x, y = await middle_of(window, "#discard")
+        click = functions(window, approve)[0]
+        assert (await click(x=x, y=y)).startswith(came_of_it)
+        assert asked == [words]
+        assert "not been exported" in await window.page.inner_text("#status")
 
 
 async def test_risk_of_enter_follows_the_form():

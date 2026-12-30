@@ -90,6 +90,11 @@ class Ahead:
             return len(messages) > len(known)
         return any(part["type"] != "text" for part in more[len(known[-1]["content"]) :])
 
+    async def settled(self) -> None:
+        """Waits for what is being read now."""
+        if self._reading and not self._reading.done():
+            await asyncio.wait({self._reading})
+
     async def make_way(self, messages: list[dict]) -> None:
         """Before an answer to this prompt: waits for what it needs, and breaks off what it doesn't."""
         self._answering = True

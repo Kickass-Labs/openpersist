@@ -18,7 +18,7 @@ All three can be on one computer, or each somewhere else.
 2. **Someone speaks or types.** Half a second of silence ends what was said, and starts an answer. Text starts one when your app asks for it. If you turn it on, the model is also asked [while someone is still speaking](protocol.md#acting-while-someone-speaks), and can act before they finish.
 3. **The model gets a short prompt:** your instructions, your functions, what was said and done so far, and the newest frame. The model server still remembers the beginning, so it only reads what is new.
 4. **The answer streams back** while the model writes it: words, or a call to one of your functions. The arguments of a finished call always fit your function's schema.
-5. **Your app carries out the call** and sends back the result with a fresh frame.
+5. **Your app carries out the call** and sends back the result with a fresh frame. The model doesn't wait for functions that you mark to run [in the background](python.md#let-something-run-in-the-background).
 6. **The model goes on** from there, until the job is done. If there is nothing to do yet, it can choose to keep watching. It then looks again when the screen changes.
 
 Speaking stops an answer that is being written, so you can interrupt it.
@@ -37,24 +37,25 @@ Measured with everything on one computer and one session. These are medians.
 
 | What you wait for | Gemma 4 12B on an RTX 4080 | Gemma 4 E4B on a MacBook, M2 Pro with 16 GB |
 | --- | --- | --- |
-| After a new picture and a request, a function call begins | about 200 ms | about 1,100 ms |
-| The function call is complete | 330 ms | 1,300 ms |
-| After a spoken question, the answer is complete | about 600 ms | about 1,500 ms |
+| After a new picture and a request, a function call begins | about 180 ms | about 1,100 ms |
+| The function call is complete | 230 ms | 1,300 ms |
+| After a spoken question, once the pause is noticed, the answer is complete | about 360 ms | about 1,500 ms |
 
 With llama.cpp, the model writes only the parts of a call that can differ, once it has made such a call. Saying yes or no about a new picture then takes 160 ms on the RTX 4080 instead of 340. For everything else, Gemma 4 12B and E4B get a small model beside them on NVIDIA cards, which guesses the next few words, so that a click takes 220 ms instead of 360. With your own llama.cpp, `--spec-type draft-mtp` turns that on. After a few seconds without work, a graphics card slows itself down, and the next look takes up to 270 ms longer.
 
-Nearly all of that is the model, and most of it is reading the new picture. So a faster model or GPU makes it faster. If the server is somewhere else, add the way there and back. [Measure your own](evals.md#check-speed).
+About 12 ms of a call is [openpersist and the way through it](benchmarks.md#without-the-model). The rest is the model, and most of it is reading the new picture. So a faster model or GPU makes it faster. If the server is somewhere else, add the way there and back. [Measure your own](evals.md#check-speed).
 
 ## When something breaks
 
 Wi-Fi drops, laptops sleep and servers restart. Each step is saved before the next one depends on it, so the session goes on where it was:
 
-- Our clients connect again by themselves, for up to two minutes.
+- Our clients notice a dead connection within about five seconds, also when a laptop changes its network, and connect again by themselves for up to a day. Other agents do with [`openpersist up` beside them](server.md#an-agent-that-stops-when-the-line-breaks).
 - What you said and was not confirmed is sent again. It is never added twice.
 - A function that already ran is not run again. Its result is sent once the connection is back.
+- A call that arrives after more than three seconds without a connection isn't carried out: the screen may have changed. The model looks again and decides anew.
 - If your whole app was restarted, it can [pick the session up by its id](python.md#pick-a-session-up-again). The model is then told that the last call may or may not have happened, so that it checks first.
 
-Sound from while the connection was broken is lost, and so is movement between two answers.
+What was said out loud meanwhile is heard once the connection is back, up to the last minute. Movement between two answers is lost.
 
 ## What is saved
 

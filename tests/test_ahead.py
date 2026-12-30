@@ -67,7 +67,7 @@ def frames(messages):
 
 async def test_what_was_read_is_how_the_next_prompt_begins(store):
     engine = Reader([press("a")], ["Done."], [press("b")], ["Done."], ["Bye."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for turn in ("one", "two"):
             await show(socket, turn)
@@ -100,7 +100,7 @@ async def test_a_model_that_only_reads_does_not_read_words_that_are_still_missin
 
     engine = Reader(["Yes."])
     engine.hears, engine.ears = False, Ears()
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await speak(socket, sound(0.4, loud=False) + sound(1) + sound(0.6, loud=False))
@@ -111,7 +111,7 @@ async def test_a_model_that_only_reads_does_not_read_words_that_are_still_missin
 
 async def test_an_answer_waits_for_its_own_picture_and_not_for_an_older_one(store):
     engine = Reader(["One."], ["Three."], takes=0.3)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await have(lambda: engine.starts)
@@ -133,7 +133,7 @@ async def test_an_answer_waits_for_its_own_picture_and_not_for_an_older_one(stor
 
 async def test_of_many_frames_only_the_newest_is_read_next(store):
     engine = Reader(takes=0.5)  # longer than sending them all
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for i in range(20):
             await show(socket, f"{i:04}")
@@ -145,7 +145,7 @@ async def test_of_many_frames_only_the_newest_is_read_next(store):
 
 async def test_nothing_depends_on_it(store):
     engine = Reader(["Yes."], [FOREVER], error=Unavailable("away"))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "Is it on?")
@@ -165,7 +165,7 @@ async def test_nothing_depends_on_it(store):
 async def test_it_is_off_unless_asked_for(store):
     engine = Reader(["Yes."])
     engine.ahead = False
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "Is it on?")
@@ -223,7 +223,7 @@ async def test_llama_cpp_reads_no_further_than_the_messages_go(last, ends):
 
 async def test_typed_words_alone_are_not_worth_another_request(store):
     engine = Reader(["Yes."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await have(lambda: engine.finished)
@@ -239,7 +239,7 @@ async def test_typed_words_alone_are_not_worth_another_request(store):
 async def test_a_screen_that_blinks_by_itself_is_read_less_and_less(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     engine = Reader(["Done."], ["Yes."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, "data:image/png;base64,0")
         await type_text(socket, "Write it.")
@@ -263,7 +263,7 @@ async def test_a_screen_that_blinks_by_itself_is_read_less_and_less(store, monke
 async def test_nothing_is_read_ahead_for_an_answer_that_is_asked_for_at_once(store):
     """The answer would wait for another request that saves it nothing: 0.04 s with llama.cpp."""
     engine = Reader(["Yes."], ["No."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for turn in (1, 2):
             engine.log.clear()

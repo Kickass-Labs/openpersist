@@ -22,7 +22,7 @@ async def test_the_guide_works_as_written(store, entry, tmp_path):
     door, key = entry
     engine = Talker([[SWITCH]], ["It is on."], [[SWITCH]], ["It is on."], ["Yes."])
     engine.model = "gemma-4-12b"
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         env = os.environ | {
             "OPENPERSIST_SERVER": url.split("/v1/")[0],
             "OPENPERSIST_KEY": key or "none",
@@ -60,7 +60,7 @@ async def test_the_program_that_sees_and_hears_works_as_written(store, entry, tm
     note = {"name": "remember", "arguments": '{"note": "Milk"}'}
     engine = Talker([[note]], ["Written down."])
     engine.model, engine.hears = "gemma-4-12b", True
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         env = os.environ | {"OPENPERSIST_SERVER": url.split("/v1/")[0], "OPENPERSIST_KEY": key or "none"}
         once = watching.replace('print(event["text"])', 'return print(event["text"])')
         said = await run(once.replace('"notes.txt"', repr(str(tmp_path / "notes.txt"))), tmp_path, env)

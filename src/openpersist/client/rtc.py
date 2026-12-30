@@ -37,6 +37,8 @@ TAIL = 0.1  # seconds that the last sound may still be on its way
 AT_ONCE = 180_000  # letters of pictures in one event; the data channel takes 256 KB
 START_BITS, LEAST_BITS, MOST_BITS = 1_500_000, 800_000, 4_000_000  # a second, of video
 PACE, LEAST_PACE = 2.5, 1_000_000  # times that bitrate, and bits a second: how fast one picture may leave
+MOST_PACE = 100_000_000  # on a line that has shown that it takes more
+PROBE_AGAIN = 30  # seconds until that is tried again on one that didn't
 BURST = 0.02  # seconds of that at once
 SMALL = 300  # bytes; sound doesn't wait
 CALM = 5  # seconds without a lost picture after which the bitrate may be what it was
@@ -217,6 +219,8 @@ class Line:
         match event["type"]:
             case "session.alive":
                 self._alive = self._alive or asyncio.create_task(self._listen())
+                if self._pacer:
+                    self._pacer.learn(event.get("line_bits") or 0)
                 return
             case "session.closed":
                 return self._end(event["code"], event["reason"])
@@ -348,15 +352,37 @@ class _Pacer:
     def __init__(self, send, encoder: "_Encoder", ssrc: int):
         self._send, self._encoder, self._ssrc, self._next = send, encoder, ssrc.to_bytes(4), 0.0
         self.ahead: int | None = None  # of the time in the packets, compared with that of the frames
+        self._proven = 0.0  # bits a second that the line has shown to take
+        self._most, self._most_until = MOST_PACE, 0.0  # what it did not take, and how long that is believed
+        self._losses, self._used = 0, float("inf")  # the lowest pace since the last report
+
+    @property
+    def pace(self) -> float:
+        return max(LEAST_PACE, PACE * self._encoder.bits, self._proven)
+
+    def learn(self, bits: int) -> None:
+        """What the server measured of the last pictures. The pace doubles as long as the line keeps up with it."""
+        now, used = time.perf_counter(), self._used
+        self._used = float("inf")
+        if self._encoder.losses != self._losses:
+            self._losses, self._proven = self._encoder.losses, 0.0
+            self._most, self._most_until = 0.0, now + PROBE_AGAIN
+        elif bits:
+            if now >= self._most_until:
+                self._most = MOST_PACE
+            if bits < 0.7 * used:
+                self._most, self._most_until = 0.9 * bits, now + PROBE_AGAIN
+                self._proven = self._most
+            else:
+                self._proven = min(2 * used, self._most)
 
     async def send(self, packet: bytes) -> None:
         if self.ahead is None and packet[8:12] == self._ssrc and self._encoder.at is not None:
             self.ahead = int.from_bytes(packet[4:8]) - self._encoder.at
         if len(packet) > SMALL:
             now = time.perf_counter()
-            self._next = max(self._next, now - BURST) + len(packet) * 8 / (
-                max(LEAST_PACE, PACE * self._encoder.bits)
-            )
+            self._used = min(self._used, self.pace)
+            self._next = max(self._next, now - BURST) + len(packet) * 8 / self.pace
             await asyncio.sleep(max(0, self._next - now))
         await self._send(packet)
 
@@ -367,6 +393,7 @@ class _Encoder(vpx.Vp8Encoder):
 
     bits, most = START_BITS, MOST_BITS
     _whole_at, _not_before = 0.0, 0.0
+    losses = 0  # pictures that did not arrive
     _last, _spots, _moved_at = None, b"", 0.0
     at: int | None = None  # the time of the newest frame
 
@@ -376,6 +403,7 @@ class _Encoder(vpx.Vp8Encoder):
         whole = size != (frame.width, frame.height) or self._is_another(frame)
         if force_keyframe and now >= self._not_before:
             # A picture was lost, so the line can't take that much. The next would be lost as well, and so on.
+            self.losses += 1
             self.most = max(LEAST_BITS, self.bits * 0.6 if now - self._whole_at < CALM else MOST_BITS)
             whole = True
         self.bits = max(LEAST_BITS / 2, min(config.target_bitrate or START_BITS, self.most))

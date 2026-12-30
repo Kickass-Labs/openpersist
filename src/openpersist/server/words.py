@@ -17,13 +17,14 @@ import base64
 import io
 import math
 import os
+import threading
 import wave
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
 
-from openpersist.server.engine import EngineError, ModelServer, Reply
+from openpersist.server.engine import EngineError, ModelServer, Reply, Unavailable
 
 # With one thread for each piece of sound, eight people could speak at once on a PC with 14 cores.
 THREADS = 1
@@ -33,6 +34,10 @@ LEAD = (
     0.2  # seconds of silence before the first word; without any, a model for many languages drops that word
 )
 TAIL = 1.0  # seconds of silence after the last word; with 0.6, the end of it was often missing
+# Seconds of a pause after which it is taken to be the end. The silence behind it is then made up, and the words are there
+# before the pause is long enough to count.
+MAYBE_OVER = 0.2
+AGAIN = 0.3  # seconds of real sound that are heard again if it was not, because a word begins softly
 
 
 class Words(ModelServer):
@@ -41,7 +46,7 @@ class Words(ModelServer):
     settings: ClassVar[dict[str, type]] = {"folder": str, "threads": int, "at_once": int}
     picked = needs_url = False
     separates_customers = True  # it keeps nothing between two recordings
-    calls_tools = keeps_to_patterns = False
+    calls_tools = False
 
     def __init__(
         self,
@@ -52,10 +57,31 @@ class Words(ModelServer):
         threads: int = THREADS,
         at_once: int = AT_ONCE,
         recognizer=None,
+        get: Callable[[], Path] | None = None,
     ):
+        """With `get`, the folder still has to be brought here. It is called on a thread of its own."""
         super().__init__(url, model)
-        self._recognizer = recognizer or _load(Path(folder), threads)
+        self._recognizer: Future = Future()
+        if get:
+            threading.Thread(target=self._bring, args=(get, threads), daemon=True).start()
+        else:
+            self._recognizer.set_result(recognizer or _load(Path(folder), threads))
         self._pool = ThreadPoolExecutor(at_once, "words")
+
+    def _bring(self, get: Callable[[], Path], threads: int) -> None:
+        try:
+            self._recognizer.set_result(_load(get(), threads))
+        except Exception as e:  # noqa: BLE001 - whatever it is, the sessions have to hear of it
+            self._recognizer.set_exception(EngineError(str(e) or type(e).__name__))
+
+    async def loaded(self) -> None:
+        """Waits until it can write. Raises EngineError if it never will."""
+        coming = asyncio.wrap_future(self._recognizer)
+        coming.add_done_callback(
+            lambda it: it.cancelled() or it.exception()
+        )  # nobody may be left to hear of it
+        await asyncio.wait([coming])  # which, if it is cancelled, leaves the other alone
+        coming.result()
 
     def follow(
         self, rate: int, on_words: Callable[[str], Awaitable[None]] | None = None, language: str = ""
@@ -81,24 +107,44 @@ class Words(ModelServer):
 class Following:
     """What is being said in one recording. Words are only added, and never changed later."""
 
-    def __init__(self, recognizer, pool: ThreadPoolExecutor, rate: int, on_words, language: str):
+    def __init__(self, recognizer: Future, pool: ThreadPoolExecutor, rate: int, on_words, language: str):
         self._recognizer, self._pool, self._rate, self._on_words = recognizer, pool, rate, on_words
-        self._stream = recognizer.create_stream()
+        self._stream, self._language = None, language
         self._resampler = None if rate == RATE else Resampler(rate)
-        self._stream.set_option("language", language or "auto")
         self._waiting = bytearray(int(LEAD * rate) * 2)
         self._working: asyncio.Task | None = None
         self.heard = 0  # bytes so far
         self.text = ""
+        self.over = False  # whether the silence after the last word was made up already
+        self._skipped = b""  # the last real sound since then
 
-    def hear(self, pcm: bytes) -> None:
+    def hear(self, pcm: bytes, quiet: float = 0) -> None:
+        """`quiet` is for how many seconds nobody has spoken, at the end of this."""
         self.heard += len(pcm)
+        if self.over and quiet:
+            self._skipped = (self._skipped + pcm)[-int(AGAIN * self._rate) * 2 :]
+            return
+        if self.over:
+            self.over, pcm, self._skipped = False, self._skipped + pcm, b""
         self._waiting += pcm
-        if self._waiting and (self._working is None or self._working.done()):
+        if quiet >= MAYBE_OVER:
+            self.over = True
+            self._waiting += self._silence(quiet)
+        self._go_on()
+
+    def _silence(self, quiet: float) -> bytes:
+        return bytes(max(0, int((TAIL - quiet) * self._rate)) * 2)
+
+    def _go_on(self) -> None:
+        ready = self._recognizer.done()  # if not, the sound waits here
+        if ready and self._waiting and (self._working is None or self._working.done()):
             self._working = asyncio.create_task(self._work())
 
     async def now(self) -> str:
         """The words of everything heard until now."""
+        if not self._recognizer.done():
+            raise Unavailable("the speech model is still being downloaded")
+        self._go_on()
         if self._working:
             try:
                 await asyncio.shield(self._working)
@@ -108,7 +154,9 @@ class Following:
 
     def end(self, quiet: float = 0) -> None:
         """Nothing more comes. The last `quiet` seconds were silence already."""
-        self.hear(bytes(max(0, int((TAIL - quiet) * self._rate)) * 2))
+        if not self.over:
+            self._waiting += self._silence(quiet)
+            self._go_on()
 
     async def _work(self) -> None:
         while self._waiting:
@@ -122,13 +170,17 @@ class Following:
     def _decode(self, pcm: bytes) -> str:
         import numpy
 
+        recognizer = self._recognizer.result()
+        if not self._stream:
+            self._stream = recognizer.create_stream()
+            self._stream.set_option("language", self._language or "auto")
         samples = numpy.frombuffer(pcm, dtype=numpy.int16).astype(numpy.float32) / 32768
         if self._resampler:
             samples = self._resampler(samples)
         self._stream.accept_waveform(RATE, samples)
-        while self._recognizer.is_ready(self._stream):
-            self._recognizer.decode_stream(self._stream)
-        return self._recognizer.get_result(self._stream)
+        while recognizer.is_ready(self._stream):
+            recognizer.decode_stream(self._stream)
+        return recognizer.get_result(self._stream)
 
 
 class Resampler:

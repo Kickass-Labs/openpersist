@@ -33,7 +33,7 @@ uv tool install openpersist
 openpersist up
 ```
 
-The first start downloads the model itself, one that suits your computer, and a small one that writes down speech. Together that is 4.5 to 9 GB, once. When it says this, it is ready:
+The first start downloads the model itself, one that suits your computer, and a small one that writes down speech. Together that is 5 to 9 GB, once. If it breaks off, start it again, and it goes on where it was. When it says this, it is ready:
 
 ```text
 Ready at ws://127.0.0.1:8080 with the model gemma-4-12b. Ctrl+C stops it.

@@ -2,8 +2,7 @@
 
 `POST /v1/realtime/calls?model=NAME` opens the same session over WebRTC, if that is installed; see rtc.py.
 
-Adding `&session=ID` picks a saved session up again after a crash or a dropped connection. `&app=browser` opens
-the ready-made session that controls a browser window. `GET /v1/models` lists the models.
+Adding `&session=ID` picks a saved session up again after a crash or a dropped connection. `GET /v1/models` lists the models.
 
 A hosted service is built around this one. It brings its own `Door`, its own `Store` and more kinds of model servers.
 """
@@ -26,11 +25,10 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from openpersist.server import models
-from openpersist.server.conversation import Conversation
+from openpersist.server.conversation import MAX_IMAGE_CHARS, Conversation
 from openpersist.server.door import Door, Guest, OneKey, door
 from openpersist.server.engine import Usage
 from openpersist.server.metrics import metrics
-from openpersist.server.session import MAX_IMAGE_CHARS, Session
 from openpersist.server.store import FileStore, Store, TakenOver
 
 try:
@@ -57,9 +55,8 @@ PROTOCOL, KEY_PROTOCOL = "realtime", "openai-insecure-api-key."  # what web page
 # Reasons to close that a client should not answer by connecting again.
 TAKEN_OVER, NOT_ALLOWED, IDLE = 4001, 4003, 4004
 
-# What a session is for: whatever tools the developer brings, or controlling a browser.
 OPENAIS = r"gpt-([\w.]+-)*(realtime|audio)"  # its models for this kind of connection
-APPS = {"": Conversation, "browser": Session}
+MOVED = "the browser agent is an example now: examples/browser.py\n"
 
 
 @dataclass
@@ -68,8 +65,8 @@ class Asked:
 
     guest: Guest
     engine: models.ModelServer
-    app: str
     session_id: str  # empty for a new session
+    alive: bool = False  # whether it wants to be shown every second that we are there
     older_names: bool = False  # whether it knows events by the names of OpenAI's first version
 
 
@@ -148,7 +145,9 @@ class Service:
         if guest.stop:
             return connection.respond(403, f"{guest.stop}\n")
 
-        model, app, session_id = (query.get(name, "") for name in ("model", "app", "session"))
+        if query.get("app"):
+            return connection.respond(404, MOVED)
+        model, session_id = (query.get(name, "") for name in ("model", "session"))
         if not model:  # that of the session, or else the first one here
             saved = await self.store.find(session_id, guest.name) if session_id else None
             model = saved[0] if saved else next(iter(self.engines))
@@ -158,17 +157,16 @@ class Service:
             model = next(iter(self.engines))
         if model not in self.engines:
             return connection.respond(404, f"unknown model; this server has {', '.join(self.engines)}\n")
-        if app not in APPS:
-            return connection.respond(404, "unknown app; leave it out, or use browser\n")
-        if app and not self.engines[model].keeps_to_patterns:
-            return connection.respond(404, f"{model} can't run the browser agent\n")
-        asked = Asked(guest, self.engines[model], app, session_id)
-        asked.older_names = "realtime=v1" in request.headers.get_all("OpenAI-Beta")
+        asked = Asked(guest, self.engines[model], session_id)
+        asked.older_names = asks_for_older_names(request)
+        asked.alive = "alive" in query
         if session_id:
             saved = await self.store.find(session_id, guest.name)
             if saved is None:
                 return connection.respond(404, "unknown session\n")
-            saved_model, asked.app = saved
+            saved_model, app = saved
+            if app:  # saved by a version that still had the browser agent
+                return connection.respond(404, MOVED)
             if saved_model != model:
                 return connection.respond(409, f"this session belongs to the model {saved_model}\n")
         if full := self._full(asked):
@@ -176,14 +174,15 @@ class Service:
         if url.path == CALLS:
             return await self._take_call(connection, request, asked)
         connection.asked = asked
+        if _is_here(connection, request):
+            # Packing a picture and unpacking it takes 12 ms, and on one computer there is no line to save.
+            connection.protocol.available_extensions = None
 
     async def _take_call(self, connection, request, asked: Asked):
         """Answers an offer to connect over WebRTC. The session begins once the connection is there."""
         servers = await self.door.ice() if rtc else None
         if servers is None:
             return connection.respond(501, "WebRTC is not set up here; use a WebSocket\n")
-        if asked.app:
-            return connection.respond(404, "the browser agent needs a WebSocket\n")
         if len(self._calls) >= 2 * self.max_sessions:  # those that are open, and as many that connect
             return connection.respond(503, f"{FULL}\n")
         hears = bool(asked.engine.hears or asked.engine.ears)
@@ -261,15 +260,15 @@ class Service:
             if asked.session_id:
                 saved = await self.store.take(asked.session_id)
             else:
-                saved = await self.store.create(asked.engine.model, asked.guest.name, asked.app)
+                saved = await self.store.create(asked.engine.model, asked.guest.name)
                 del self._open[slot]
                 slot = saved.id
                 self._open[slot] = place
-            session = APPS[asked.app](
+            session = Conversation(
                 socket, asked.engine, saved, asked.guest.name, self.max_frames, self.keep_frames
             )
-            if isinstance(session, Conversation):
-                session.older_names = asked.older_names
+            session.older_names = asked.older_names
+            session.shows_life = asked.alive and isinstance(socket, ServerConnection)
             place.task = asyncio.create_task(session.run())
             metrics.add("openpersist_connections_total", kind="again" if asked.session_id else "new")
             code, reason = await self._run(session, place.task, asked)
@@ -391,6 +390,12 @@ def _address(connection, request) -> str:
         return ""
 
 
+def _is_here(connection, request) -> bool:
+    """Whether the client is on this computer, and not behind a proxy that is."""
+    behind = any(name in request.headers for name in ("X-Forwarded-For", "Forwarded", "Via"))
+    return not behind and _host(request) in LOCAL and (connection.remote_address or ("",))[0] in LOCAL
+
+
 def _host(request) -> str:
     """What the client calls this machine, without the port."""
     try:
@@ -410,10 +415,18 @@ def _key(request) -> str:
     return next((p.removeprefix(KEY_PROTOCOL) for p in offered if p.startswith(KEY_PROTOCOL)), "")
 
 
+def asks_for_older_names(request) -> bool:
+    return "realtime=v1" in request.headers.get_all("OpenAI-Beta")
+
+
 def _json(connection, data: dict):
-    answer = connection.respond(200, json.dumps(data))
+    return respond(connection, 200, json.dumps(data), "application/json")
+
+
+def respond(connection, status: int, body: str, kind: str):
+    answer = connection.respond(status, body)
     del answer.headers["Content-Type"]
-    answer.headers["Content-Type"] = "application/json"
+    answer.headers["Content-Type"] = kind
     return answer
 
 

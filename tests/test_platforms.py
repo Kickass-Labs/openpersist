@@ -524,7 +524,7 @@ async def test_our_own_model_is_not_downloaded_if_a_server_here_has_it(
     )
     served = []
 
-    async def serve(service, port, name):
+    async def serve(service, port, name, *_):
         served.append(name)
 
     async def no_download(*_):

@@ -8,8 +8,21 @@
 The documentation is in this package: `openpersist docs` lists the pages, `openpersist docs python` prints one.
 """
 
-from openpersist.client.devices import DeviceError, screen
+from openpersist.client.devices import DeviceError, camera, screen
+from openpersist.client.keys import short_key
 from openpersist.client.session import LiveSession, SessionError, connect
-from openpersist.client.tools import Tool, aims, once
+from openpersist.client.tools import Tool, aims, background, once
 
-__all__ = ["DeviceError", "LiveSession", "SessionError", "Tool", "aims", "connect", "once", "screen"]
+__all__ = [
+    "DeviceError",
+    "LiveSession",
+    "SessionError",
+    "Tool",
+    "aims",
+    "background",
+    "camera",
+    "connect",
+    "once",
+    "screen",
+    "short_key",
+]

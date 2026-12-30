@@ -74,7 +74,7 @@ async def test_the_session_in_the_guide_goes_as_written(store, entry):
     text = (DOCS / "protocol.md").read_text(encoding="utf-8").split("## A whole session")[1].split("```")[1]
     door, key = entry
     engine = Talker([[SWITCH]], ["The kitchen light is on."])
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         async with websockets.connect(url, additional_headers=headers) as socket:
             call = ""

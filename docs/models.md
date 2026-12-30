@@ -29,7 +29,7 @@ A session stays with the model it started on. To switch, start another session.
 | `qwen3.8-27b` | no | NVIDIA card with 24 GB | Using a computer |
 | `ministral-3-8b` | no | NVIDIA card with 8 GB | Quick calls, but not while someone is still speaking |
 | `inkling-2-mini` | no | NVIDIA card with 16 GB | Thinks a moment before it acts |
-| `qwen3.5-9b` | no | NVIDIA card with 16 GB | [The browser agent](browser.md) |
+| `qwen3.5-9b` | no | NVIDIA card with 16 GB | Using a computer |
 
 On an NVIDIA card, `gemma-4-12b` takes 10.4 GB. With less than 11 GB free when it starts, `openpersist up` says so and takes a slower way that needs 9 GB. With 11.5 GB free, it also loads a small model that makes clicks and texts faster.
 
@@ -60,7 +60,7 @@ Then start one:
 openpersist up --model gemma4:e4b
 ```
 
-Without `--model`, `openpersist up` takes the one from the table that suits your computer, if you downloaded it before. If not, it takes the best one that Ollama, LM Studio or llama.cpp has here. If there is none, it downloads its own, once, 4.5 to 9 GB with the one that writes down speech, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp). A model in vLLM is only taken if you name it.
+Without `--model`, `openpersist up` takes the one from the table that suits your computer, if you downloaded it before. If not, it takes the best one that Ollama, LM Studio or llama.cpp has here. If there is none, it downloads its own, once, 5 to 9 GB with the one that writes down speech, and runs it in [llama.cpp](https://github.com/ggml-org/llama.cpp). A model in vLLM is only taken if you name it.
 
 Before a model from another program is used, `up` tries it: the model gets two pictures and has to call a function with what it sees. If that goes wrong, you are told what happened, instead of finding out in your app.
 
@@ -124,7 +124,7 @@ With Holo4, Holotron4, MiniCPM-V, Ling, Agent-Venus, Qwen3.8 Flash Next, GLM-5.3
 
 ### Where a model clicks
 
-Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Six give pixels of the picture you sent, some or all of the time, even when they are asked for 0 to 1000:
+Most models give a place as 0 to 1000, from left to right and from top to bottom, whatever the picture's size. Eight give pixels of the picture you sent, some or all of the time, even when they are asked for 0 to 1000:
 
 | Model | |
 | --- | --- |
@@ -133,8 +133,9 @@ Most models give a place as 0 to 1000, from left to right and from top to bottom
 | NemoChonk Nano 95B | 0 to 1000, but the height in pixels in 7 of 36 presses |
 | MiMo V2.6 Distill 9B | Pixels: 25 of 36, and none on our scale |
 | Agent-Venus 35B | Now one, now the other: of 36 presses, 25 fit pixels and 9 fit 0 to 1000 |
+| Qwen4 35B, Inkling 2 Small | Mostly 0 to 1000, with pixels now and then. Asked for pixels, they gave pixels |
 
-So with the first three, ask for pixels in your function's description, and say how large your pictures are. We have not measured yet whether DeepSeek then keeps to pixels from the first press. For NemoChonk and Agent-Venus we know no way yet, and MiMo [has other problems](#models-that-dont-work).
+openpersist asks GLM, Ling, DeepSeek, Qwen4 35B and Inkling 2 Small for pixels by itself, by their names, when your function is marked with [`openpersist.aims`](python.md#click-where-the-model-says). Without it, ask for pixels in your function's description, and say how large your pictures are. Don't ask Gemma 4 or Qwen3.5 4B for pixels: they still answer from 0 to 1000, and hit none of 20 buttons. We have not measured yet whether DeepSeek then keeps to pixels from the first press. For NemoChonk and Agent-Venus we know no way yet, and MiMo [has other problems](#models-that-dont-work).
 
 ## A model server that already runs
 
@@ -170,7 +171,7 @@ For many users at once, [run `openpersist-server`](server.md#openpersist-server)
 
 ## Models that think first
 
-A thought costs seconds in a live session, so openpersist asks every model to answer without one. Models differ in how they want to be asked. If one thinks anyway, or its server refuses the question, openpersist asks in the next way and stays with the one that works. You don't have to set anything.
+A thought costs seconds in a live session, so openpersist asks every model to answer without one. Models differ in how they want to be asked. If one thinks anyway, or its server refuses the question, openpersist asks in the next way and stays with the one that works. You don't have to set anything. If your agent should have the thought, ask for it with [`reasoning`](protocol.md#every-event).
 
 | Model | |
 | --- | --- |
@@ -179,7 +180,7 @@ A thought costs seconds in a live session, so openpersist asks every model to an
 | Ministral 3 | Only thinks when asked to |
 | Muse Glimmer, GLM-5.3-Flash, NemoChonk, Step 3.7, Step3-VL | Always think. They are asked for as little as they allow, and get room for it. Expect a slower answer |
 | LFM3 | The 2B thinks although it is asked not to. Its first few answers may show that |
-| Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way |
+| Inkling 2, Qwen4 | Think for a moment, on purpose: they act more reliably that way. In llama.cpp, Inkling 2 often thinks of the request again after a function's result, and repeats the call |
 
 This is mostly from the models' chat templates, which we ran with a session's messages in December 2026. On vLLM, a model that thinks needs [its `--reasoning-parser`](server.md#start-the-model-server). Otherwise its thoughts arrive as if they were the answer, and `openpersist up --at` refuses it.
 
