@@ -33,7 +33,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from itertools import zip_longest
+from itertools import takewhile, zip_longest
 
 import numpy as np
 from jsonschema import Draft202012Validator
@@ -190,6 +190,10 @@ STARTED = (  # Gemma 4 E4B called it again and again when this only said that it
 )
 IN_BACKGROUND = "Runs in the background. Its result comes later, in a note from the app."
 FROM_APP = "(From the app, not from the user:)"
+# Beside the first picture after something started in the background. Without it, a picture without words looked like one
+# more request, and Gemma 4 E4B often started the same thing two or three times. Without its last sentence, it said that it
+# was "still waiting", and then also started something when it was only asked what it saw.
+ONLY_SHOWN = f"{FROM_APP}\nThis is only what is shown now. The user has said nothing new. Tell them that it has started."
 FORGOTTEN = {
     "input_audio": "(The user said something here. The recording is no longer kept.)",
     "image_url": "(The user sent a picture here. It is no longer kept.)",
@@ -2017,6 +2021,8 @@ class Conversation:
                 hint = [_words(STUCK.format(times=self._in_vain[self._last_step()]))]
             elif answer.no_effect:
                 hint = [_words(NO_EFFECT + (SOMETHING_ELSE if answer.same else ""))]
+            elif (said or answer.frames) and self._has_just_started() and all(map(_is_picture, said)):
+                hint = [_words(ONLY_SHOWN)]
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             before = (
@@ -2044,6 +2050,11 @@ class Conversation:
                 break
             step.append(message["content"])
         return json.dumps(step, default=str)
+
+    def _has_just_started(self) -> bool:
+        """Whether all that the model called last now runs in the background."""
+        results = takewhile(lambda message: message["role"] == "tool", reversed(self._history))
+        return all(result["content"] == STARTED for result in results)
 
     def _last_names(self) -> set[str]:
         calls = next((m["tool_calls"] for m in reversed(self._history) if m.get("tool_calls")), [])
@@ -2295,6 +2306,10 @@ class Conversation:
             _drop(turns, "image_url", max(0, self.keep_frames - frames), self._noted_or_not)
         if _count(turns, "input_audio") > MAX_CLIPS:
             _drop(turns, "input_audio", KEEP_CLIPS, self._in_words)
+
+
+def _is_picture(part: dict) -> bool:
+    return part["type"] == "image_url"
 
 
 def _is_asked(part: dict) -> bool:

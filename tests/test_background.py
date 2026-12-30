@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import pytest
-from service import answer, receive, send, serving, show
+from service import IMAGE, answer, receive, send, serving, show
 from test_conversation import PRESS, WAIT, Talker, press, sound, speak, the_call, type_text, until
 from websockets.asyncio.client import connect
 
@@ -65,6 +65,40 @@ async def goes_quiet(engine, prompts):
 
 def told(prompt, what="has finished. Its result"):
     return json.dumps(prompt).count(what)
+
+
+@pytest.mark.parametrize("says", ["nothing", "words", "words with a picture"])
+async def test_a_picture_right_after_the_start_is_not_taken_for_something_new_to_do(store, says):
+    engine = Talker([slow()], ["Started."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await show(socket, "one")
+        await type_text(socket, "Start it.")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+        await show(socket, "two")
+        if says != "nothing":
+            words = {"type": "input_text", "text": "What does this say?"}
+            pictures = [{"type": "input_image", "image_url": IMAGE + "note"}] if "picture" in says else []
+            item = {"type": "message", "role": "user", "content": [*pictures, words]}
+            await send(socket, "conversation.item.create", item=item)
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert told(engine.prompts[1], "The user has said nothing new") == (says == "nothing")
+
+
+async def test_what_was_called_beside_it_is_gone_on_with(store):
+    engine = Talker([slow() + press("A")], ["Pressed."])
+    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+        await begin(socket)
+        await type_text(socket, "Start it, and press A.")
+        await send(socket, "response.create")
+        calls = (await until(socket, "response.done"))[-1]["response"]["output"]
+        await answer(socket, next(call for call in calls if call.get("name") == "press"))
+        await show(socket, "one")
+        await send(socket, "response.create")
+        await until(socket, "response.done")
+    assert not told(engine.prompts[1], "The user has said nothing new")
 
 
 async def test_speech_is_answered_while_it_runs_and_the_result_is_told_by_itself(store):
