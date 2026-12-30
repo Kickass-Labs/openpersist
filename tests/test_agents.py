@@ -547,6 +547,11 @@ CLIENTS = {
         "server/gateway.py": "\nfrom PIL import Image\n_http = httpx.AsyncClient(\n    timeout=9,\n)\n",
         "requirements-server.txt": "websockets>=12.0\nb\n",
     },
+    "open-skydive": {
+        "desktop/chat-vision.mjs": "import { isLoopbackUrl } from '../src/key-detect.mjs'\n"
+        "  const url = provider.chatUrl instanceof URL ? provider.chatUrl : new URL(String(provider.chatUrl))\n",
+        "desktop/probe.mjs": "import { probeCodex } from './codex-planner.mjs'\n",
+    },
     "wingmode": {
         "crates/wingmode-models/src/lib.rs": "\nmod lines;\n",
         "crates/wingmode-models/src/openai_compat.rs": "let resp = http.send().await.map_err(|e| self.network(e))?;\n",

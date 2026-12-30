@@ -33,7 +33,7 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Opendive](https://github.com/BOT-HARI-01/opendive) (BOT-HARI-01) | 83a6d0b |
 | [OpenSkyDrive](https://github.com/OpenSkyDrive/openskydrive) | f1d18ba |
 | [openSkydive](https://github.com/ThinkFlowLab/openSkydive) (ThinkFlowLab, voice only) | fdd52e9 |
-| [Open Skydive](https://github.com/Valen-Team/open-skydive) (Valen-Team, voice only) | 6d3e44b |
+| [Open Skydive](https://github.com/Valen-Team/open-skydive) (Valen-Team, written requests: it writes down speech itself) | 37304d7 |
 | [Echo](https://github.com/deegolol/echo) (written requests: it writes down speech itself) | 7b57c7d |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | 996fee4 |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | 18ae998 |
