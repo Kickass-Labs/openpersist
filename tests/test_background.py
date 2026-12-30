@@ -11,6 +11,7 @@ from test_conversation import Talker, sound
 from test_web import CONNECT, Anyone, options, page_for
 
 import openpersist
+from openpersist.client import session
 
 
 def place(url):
@@ -110,8 +111,16 @@ async def test_the_same_job_is_not_started_twice_and_a_failure_is_told(store):
     assert len(started) == 2
 
 
-async def test_what_ends_while_the_server_is_gone_is_told_once_it_is_back(store):
-    finish = asyncio.Event()
+@pytest.mark.parametrize("noticed", [False, True])
+@pytest.mark.parametrize("what", ["a function ends", "something is typed"])
+async def test_what_comes_while_the_server_is_gone_is_told_once_it_is_back(store, monkeypatch, what, noticed):
+    finish, asked, send = asyncio.Event(), [], session._send_on
+
+    async def count(socket, type, **fields):
+        asked.extend([type] if type == "response.create" else [])
+        await send(socket, type, **fields)
+
+    monkeypatch.setattr(session, "_send_on", count)
 
     @openpersist.background
     async def render():
@@ -125,11 +134,24 @@ async def test_what_ends_while_the_server_is_gone_is_told_once_it_is_back(store)
         entered = openpersist.connect("test", server=place(url), tools=[render])
         live = await entered.__aenter__()
         await live.ask("Render it")
-    finish.set()
+    if noticed:
+        async with asyncio.timeout(5):
+            async for event in live:
+                if event["type"] == "disconnected":
+                    break
+    before = len(asked)
+    if what == "a function ends":
+        finish.set()
+    else:
+        saying = asyncio.create_task(live.say("the film is ready"))
     await asyncio.sleep(0.05)
     async with serving(engine, store=store, port=port):
         await until(lambda: len(engine.prompts) == 3)
+        await asyncio.sleep(0.3)
+        if what == "something is typed":
+            await saying
         await entered.__aexit__(None, None, None)
+    assert len(asked) == before + 1 and len(engine.prompts) == 3  # not twice
     assert said(engine.prompts[2]).count("the film is ready") == 1
 
 

@@ -221,7 +221,7 @@ def test_an_old_frame_is_never_shown_as_if_it_were_new(monkeypatch, film):
     monkeypatch.setattr(devices, "STALE", 0.3)
     look = openpersist.camera(film)
     look()
-    os.remove(film)  # the line to the camera breaks, and what it showed last is not what is there now
+    look.source += ".gone"  # the line to the camera breaks, and what it showed last is not what is there now
     with pytest.raises(openpersist.DeviceError):
         for _ in range(100):  # the film is 2 seconds long, or more on a busy computer
             look()

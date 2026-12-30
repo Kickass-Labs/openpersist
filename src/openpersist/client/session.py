@@ -580,6 +580,10 @@ class LiveSession:
     async def _send(self, type: str, **fields) -> None:
         """Waits while the connection is being made again."""
         while True:
+            if self._began and not self._socket and type in ("conversation.item.create", "response.create"):
+                if self._failure:
+                    raise SessionError(str(self._failure)) from self._failure
+                return  # `_catch_up` sees to it, and sending it again would ask twice
             await self._ready()
             socket = self._socket
             try:
