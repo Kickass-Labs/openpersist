@@ -40,7 +40,7 @@ from openpersist.server.door import door
 from openpersist.server.engine import CONTEXT, ENOUGH, EngineError, LlamaCpp, ModelServer, Starting, http_to
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
-from openpersist.server.words import Words
+from openpersist.server.words import TinyWords, Words
 
 log = logging.getLogger(__name__)
 
@@ -141,13 +141,38 @@ class SpeechModel:
     repository: str  # on Hugging Face, where its maker has the files one by one; unpacking them took a minute
     commit: str
     files: dict[str, tuple[int, str]]  # with their size and SHA-256
+    language: str = ""  # TinyASR has to be told, and is on GitHub
+
+    def url(self, name: str) -> str:
+        if self.language:
+            return f"https://raw.githubusercontent.com/{self.repository}/{self.commit}/{name}"
+        return fetch.on_hub(self.repository, self.commit, name)
 
     @property
     def size(self) -> int:
         return sum(size for size, _ in self.files.values())
 
 
-# What writes speech down, so that every model gets it as text. NVIDIA made both.
+def _tiny(language: str, languages: str, size: int, sha256: str) -> SpeechModel:
+    """TinyASR in one of its packs. A language is in the pack where it had the fewest wrong words."""
+    files = {
+        f"models/{languages}.tzf.gz": (size, sha256),
+        "models/silero_vad.onnx.gz": (
+            1_936_861,
+            "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        ),
+        "web/tinyasr-relaxed.wasm": (
+            881_201,
+            "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d",
+        ),
+    }
+    commit = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+    return SpeechModel(f"tinyasr-{languages}", "dkaraush/tinyasr", commit, files, language)
+
+
+FR_DE = "fr-de", 32_274_593, "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226"
+
+# What writes speech down, so that every model gets it as text. The first two are NVIDIA's, the others Telegram's.
 EARS = {
     "nemotron-3.5": SpeechModel(  # finds out by itself which of 28 languages is spoken
         "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
@@ -189,6 +214,14 @@ EARS = {
             ),
         },
     ),
+    "tinyasr-en": _tiny(
+        "en", "en-ru-uk", 33_400_935, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+    ),
+    "tinyasr-es": _tiny(
+        "es", "en-es-it-pt", 32_201_841, "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+    ),
+    "tinyasr-fr": _tiny("fr", *FR_DE),
+    "tinyasr-de": _tiny("de", *FR_DE),
 }
 
 
@@ -353,8 +386,7 @@ def speech_model(model: SpeechModel, home: Path, fetcher: fetch.Fetcher) -> Path
     if not place.exists():
         unfinished = place.with_name("unfinished-" + model.folder)
         for name, about in model.files.items():
-            url = fetch.on_hub(model.repository, model.commit, name)
-            fetcher.get(fetch.File(url, *about, name), unfinished / name)
+            fetcher.get(fetch.File(model.url(name), *about, name), unfinished / name)
         unfinished.rename(place)
     return place
 
@@ -805,15 +837,20 @@ def _ears(name: str, home: Path, fetcher: fetch.Fetcher, after: threading.Event)
     """What writes speech down. It is downloaded if it isn't here, once `after` is set: the model goes first."""
     if name == "none":
         return None
-    if not importlib.util.find_spec("sherpa_onnx"):
+    model = EARS[name]
+    if model.language and not importlib.util.find_spec("wasmtime"):
+        raise Problem(f'{name} needs more: uv tool install "openpersist[tinyasr]"')
+    if not model.language and not importlib.util.find_spec("sherpa_onnx"):
         print("Nothing can write speech down on this computer, so the model has to hear by itself.")
         return None
 
     def get() -> Path:
-        if not (home / "speech" / EARS[name].folder).exists():
+        if not (home / "speech" / model.folder).exists():
             after.wait()
-        return speech_model(EARS[name], home, fetcher)
+        return speech_model(model, home, fetcher)
 
+    if model.language:
+        return TinyWords("", name, get=get, language=model.language)
     return Words("", name, get=get)
 
 
@@ -1029,7 +1066,7 @@ def main(arguments: list[str]) -> None:
         choices=[*EARS, "none"],
         default=next(iter(EARS)),
         help="what writes down speech for the model: nemotron-3.5 knows 28 languages, fastconformer is lighter and"
-        " knows English only. With none, the model hears by itself, if it can",
+        " knows English only, and tinyasr is the smallest, for the language in its name. With none, the model hears by itself, if it can",
     )
     p.add_argument(
         "--ahead",

@@ -128,7 +128,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 | `conversation.item.added` and `.done` | An item is saved: yours, what was said out loud, or the model's. `previous_item_id` is the one before it |
 | `conversation.item.deleted`, `.retrieved` | The answers to those two requests |
 | `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. `item_id` is the item that it will be. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
-| `conversation.item.input_audio_transcription.delta` | The next words, while someone is still speaking. Only from a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) |
+| `conversation.item.input_audio_transcription.delta` | The next words, while someone is still speaking. With TinyASR they come a sentence at a time. Only from a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) |
 | `conversation.item.input_audio_transcription.completed` | Everything that was said, in words. It comes before the answer, and most models get only these words. With a [speech model of its own](models.md#write-speech-down-while-it-is-spoken) the server has them at once, otherwise this takes about 0.3 s. A model that hears by itself gets the recording too, and types more names right with both; set `transcription` to null for sooner answers from its sound alone. If a recording can't be written down, `.failed` comes instead |
 | `response.created` | An answer has begun |
 | `response.output_text.delta` and `.done` | The answer, as it is written and complete |

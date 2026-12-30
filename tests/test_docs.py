@@ -93,7 +93,7 @@ async def test_the_session_in_the_guide_goes_as_written(store, entry):
 
 
 def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
-    listed, with_ears, with_words = re.findall(
+    listed, with_ears, with_words, with_tiny = re.findall(
         r"```toml\n(.*?)```", (DOCS / "server.md").read_text(encoding="utf-8"), re.DOTALL
     )
     for text in (listed, listed.split('["qwen')[0] + with_ears):
@@ -105,6 +105,9 @@ def test_the_list_of_several_models_loads(tmp_path, monkeypatch):
     [only] = load({"MODELS": with_words})
     assert only.model == "gemma-4-12b"
     assert only.ears.follow
+    monkeypatch.setattr("openpersist.server.tiny.Recognizer", lambda *about: about)
+    [only] = load({"MODELS": with_tiny + '["gemma-4-12b"]\nurl = "http://a"\nears = "speech"'})
+    assert only.ears._recognizer.result()[1] == "de"
 
 
 def test_the_docs_name_the_same_options_for_vllm_as_the_program():
