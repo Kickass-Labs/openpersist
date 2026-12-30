@@ -30,7 +30,7 @@ def bearer(key: str) -> dict:
 
 
 async def test_only_those_with_the_key_get_in(store):
-    async with serving(Talker(["Hello."]), store=store, app="", door=OneKey(KEY)) as url:
+    async with serving(Talker(["Hello."]), store=store, door=OneKey(KEY)) as url:
         server = url.split("/v1/")[0]
         for wrong in (
             "",
@@ -51,7 +51,7 @@ async def test_only_those_with_the_key_get_in(store):
 
 
 async def test_a_web_page_gets_a_key_that_ends_and_only_opens_sessions(store, monkeypatch):
-    async with serving(Talker(), store=store, app="", door=OneKey(KEY)) as url, httpx.AsyncClient() as client:
+    async with serving(Talker(), store=store, door=OneKey(KEY)) as url, httpx.AsyncClient() as client:
         secrets = f"{http(url)}/realtime/client_secrets"
         assert (await client.post(secrets)).status_code == 401
         assert (await client.post(f"{secrets}?seconds=5", headers=bearer(KEY))).status_code == 400
@@ -106,7 +106,7 @@ async def test_a_websockets_package_that_does_not_say_the_method(store, monkeypa
         return await check(self, connection, SimpleNamespace(path=request.path, headers=request.headers))
 
     monkeypatch.setattr(Service, "_check", older)
-    async with serving(Talker(["Hello."]), store=store, app="") as url:
+    async with serving(Talker(["Hello."]), store=store) as url:
         async with httpx.AsyncClient(trust_env=False) as client:
             assert (await client.get(f"{http(url)}/models")).status_code == 200
         async with openpersist.connect("test", server=url.split("/v1/")[0]) as live:

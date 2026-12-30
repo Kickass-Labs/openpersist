@@ -29,7 +29,7 @@ def said(role, content):
 async def ask(store):
     """Asks like an agent does, with the whole conversation every time."""
     chat._chats.clear()
-    async with serving(engine := Talker(), store=store, app="") as url:
+    async with serving(engine := Talker(), store=store) as url:
         address = url.replace("ws", "http", 1).split("/realtime")[0]
 
         async def ask(*messages, most=100):
@@ -123,7 +123,7 @@ async def from_javascript(store, tmp_path):
     if not node:
         pytest.skip("needs Node")
     ours = Path(chat.__file__).with_name("chat.mjs").read_text()
-    async with serving(engine := Talker(), store=store, app="") as url:
+    async with serving(engine := Talker(), store=store) as url:
         address = url.split("/v1/realtime")[0]
         (tmp_path / "chat.mjs").write_text(ours.replace("<WS>", address).replace("<MODEL>", "test"))
 
@@ -172,7 +172,7 @@ PRESS = {"type": "function", "function": {"name": "press", "parameters": {"type"
 @pytest.fixture
 async def client(store):
     """What takes the place of OpenAI's client in Python."""
-    async with serving(engine := Talker(), store=store, app="") as url:
+    async with serving(engine := Talker(), store=store) as url:
         client = calls.Client(url.replace("ws", "http", 1).split("/realtime")[0], "test")
         client.engine = engine
 
@@ -261,7 +261,7 @@ async def test_an_answer_can_be_stopped_while_the_model_is_silent(ask, written):
 @pytest.fixture
 async def server(store, monkeypatch):
     calls._sessions.clear()
-    async with serving(engine := Talker(), store=store, app="") as url:
+    async with serving(engine := Talker(), store=store) as url:
         address = url.replace("ws", "http", 1).split("/v1/")[0]
         monkeypatch.setattr(transport, "SERVER", address)
         yield engine, address

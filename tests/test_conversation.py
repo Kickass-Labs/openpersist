@@ -3,13 +3,14 @@ import base64
 import io
 import json
 import math
+import time
 import wave
 from array import array
 
 import httpx
 import pytest
 from PIL import Image, ImageDraw
-from service import IMAGE, answer, receive, send, serving, show
+from service import IMAGE, answer, look, receive, send, serving, show
 from websockets.asyncio.client import connect
 
 from openpersist.server.audio import Ear
@@ -55,13 +56,22 @@ class Talker(ModelServer):
         self.answers, self.prompts, self.tools, self.asked = list(answers), [], [], []
         self.recordings = 0
 
-    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
+    async def complete(self, messages, max_tokens, customer="", session=""):
         """Writes down what was said."""
         self.recordings += 1
         return Reply(f"Words {self.recordings}")
 
     async def stream(
-        self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None, one_call=False
+        self,
+        messages,
+        tools,
+        customer="",
+        session="",
+        *,
+        must_call=False,
+        max_tokens=None,
+        one_call=False,
+        **_,
     ):
         self.asked.append((must_call, max_tokens))
         self.prompts.append(json.loads(json.dumps(messages)))
@@ -117,7 +127,7 @@ def kinds(message):
 
 async def test_frames_speech_and_text_reach_the_model_together_and_text_and_a_call_come_back(store):
     engine = Talker(["On ", "it.", press("Export")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "The left one.")
@@ -185,7 +195,7 @@ async def test_frames_speech_and_text_reach_the_model_together_and_text_and_a_ca
 
 async def test_it_keeps_watching_until_there_is_something_to_do(store):
     engine = Talker([WAIT], [WAIT], [press("Download")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Download it once it is ready.")
         for frame in ("busy", "still busy", "ready"):
@@ -208,7 +218,7 @@ async def test_it_keeps_watching_until_there_is_something_to_do(store):
 async def test_a_model_that_waits_can_also_see_the_screen_before(store, monkeypatch):
     monkeypatch.setattr(Conversation, "shows_before", True)
     engine = Talker([WAIT], [WAIT], ["It is ready."], ["You are welcome."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Tell me once it is ready.")
         for frame in ("one", "two", "three"):
@@ -229,7 +239,7 @@ async def test_a_model_that_waits_can_also_see_the_screen_before(store, monkeypa
 
 async def test_it_goes_on_watching_after_an_answer_that_was_cut_off_with_nothing_in_it(store):
     engine = Talker([WAIT], [TooLong("the answer was too long")], [press("Download")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Download it once it is ready.")
         await show(socket, "busy")
@@ -244,7 +254,7 @@ async def test_it_goes_on_watching_after_an_answer_that_was_cut_off_with_nothing
 
 async def test_something_new_that_is_asked_is_not_taken_for_another_look(store):
     engine = Talker([WAIT], ["Blue."], [WAIT], ["It opened."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "Tell me when it opens.")
@@ -267,7 +277,7 @@ async def test_something_new_that_is_asked_is_not_taken_for_another_look(store):
 
 async def test_a_prompt_never_ends_with_the_models_own_words(store):
     engine = Talker(["Hello."], ["Still here."], ["Yes."], ["And I see it."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "hi")
         for _ in range(3):
@@ -284,7 +294,7 @@ async def test_a_prompt_never_ends_with_the_models_own_words(store):
 async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
     engine = Talker([WAIT], ["There it is."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "still")
         await send(socket, "response.create")
@@ -306,7 +316,7 @@ async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
 async def test_a_bad_answer_never_becomes_an_action_and_can_be_tried_again(store, bad):
     tries = 1 if isinstance(bad, Exception) else 2  # a wrong call is asked for once more
     engine = Talker(*[[bad]] * tries, ["Hello."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "hi")
@@ -326,7 +336,7 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
         monkeypatch.setattr("openpersist.server.conversation.TELL_AFTER", 0)
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
     engine = Talker([Unavailable("away")], [Unavailable("away")], ["Hello."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "hi")
         await send(socket, "response.create")
@@ -338,7 +348,7 @@ async def test_an_answer_waits_for_a_model_server_that_is_away(store, monkeypatc
 async def test_what_was_asked_while_the_server_was_away_is_answered_once(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.05)
     engine = Talker(*[[Unavailable("away")]] * 4, ["One, two."], ["Three."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for text in ("one?", "two?"):
             await type_text(socket, text)
@@ -360,7 +370,7 @@ async def test_a_model_that_wakes_up_in_time_is_no_error(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.TRY_AGAIN", 0.01)
     engine = Talker(*[[Unavailable("starting")]] * 4, ["Hello."])
     engine.sleeps, engine.wake = True, lambda: None
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "hi")
         await send(socket, "response.create")
@@ -373,7 +383,7 @@ async def test_what_was_confirmed_is_kept_and_not_added_twice(store):
     engine = Talker(["Hello."])
     content = [{"type": "input_text", "text": "My name is Ada."}]
     item = {"id": "one", "type": "message", "role": "user", "content": content}
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await send(socket, "conversation.item.create", item=item)
@@ -389,7 +399,7 @@ async def test_what_was_confirmed_is_kept_and_not_added_twice(store):
 async def test_what_was_said_out_loud_is_kept_in_words(store):
     engine = Talker(*[["ok"]] * 8)
     listening = {"turn_detection": None}
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket, audio={"input": listening})
             for i in range(7):
@@ -412,7 +422,7 @@ async def test_what_was_said_out_loud_is_kept_in_words(store):
 async def test_nothing_is_written_down_if_the_client_says_so(store):
     engine = Talker(["ok"], ["ok"])
     listening = {"turn_detection": None, "transcription": None}
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": listening})
         for _ in range(2):
             await speak(socket, sound(0.2))
@@ -423,7 +433,7 @@ async def test_nothing_is_written_down_if_the_client_says_so(store):
 
 
 async def test_a_cancel_that_comes_too_late_has_the_code_that_apps_look_for(store):
-    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(), store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "response.cancel")
         assert (await receive(socket))["error"]["code"] == "response_cancel_not_active"
@@ -431,7 +441,7 @@ async def test_a_cancel_that_comes_too_late_has_the_code_that_apps_look_for(stor
 
 async def test_an_answer_can_be_stopped_right_after_it_was_asked_for(store):
     engine = Talker(["Yes?"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Tell me a story.")
         for _ in range(20):
@@ -449,7 +459,7 @@ async def test_an_answer_can_be_stopped_right_after_it_was_asked_for(store):
 
 
 async def test_speech_has_the_id_of_its_item_from_the_start(store):
-    async with serving(Talker(["One."], ["Two."]), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(["One."], ["Two."]), store=store) as url, connect(url) as socket:
         await begin(socket)
         spoken = []
         for _ in range(2):
@@ -462,7 +472,7 @@ async def test_speech_has_the_id_of_its_item_from_the_start(store):
 
 
 async def test_an_app_that_clears_the_sound_whenever_speech_starts_is_told_once_and_answered(store):
-    async with serving(Talker(["Yes."]), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(["Yes."]), store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await until(socket, "input_audio_buffer.speech_started")
@@ -475,7 +485,7 @@ async def test_an_app_that_clears_the_sound_whenever_speech_starts_is_told_once_
 async def test_audio_without_turn_detection_waits_for_commit_and_response_create(store):
     engine = Talker(["Heard."])
     listening = {"format": {"type": "audio/pcm", "rate": RATE}, "turn_detection": None}
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": listening})
         await speak(socket, sound(35))
         await send(socket, "input_audio_buffer.commit")
@@ -488,7 +498,7 @@ async def test_audio_without_turn_detection_waits_for_commit_and_response_create
 @pytest.mark.parametrize("why", ["client_cancelled", "turn_detected"])
 async def test_an_answer_can_be_stopped_and_what_was_written_is_remembered(store, why):
     engine = Talker(["Once upon a", FOREVER], ["Yes?"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Tell me a story.")
         await send(socket, "response.create")
@@ -513,7 +523,7 @@ async def test_an_answer_can_be_stopped_and_what_was_written_is_remembered(store
 async def test_speech_leaves_an_answer_alone_if_the_client_says_so(store):
     engine = Talker(["Once ", "upon a time."])
     turns = {"type": "server_vad", "interrupt_response": False, "create_response": False}
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": {"turn_detection": turns}})
         await speak(socket, sound(0.4) + sound(0.6, loud=False))
         await until(socket, "conversation.item.done")
@@ -526,7 +536,7 @@ async def test_speech_leaves_an_answer_alone_if_the_client_says_so(store):
 
 async def test_instructions_for_one_answer_and_a_picture_in_a_message(store):
     engine = Talker(["Hi.", Usage(900, 700, 3)], ["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         content = [{"type": "input_text", "text": "Look"}, {"type": "input_image", "image_url": IMAGE + "a"}]
         item = {"id": "mine", "type": "message", "role": "user", "content": content}
@@ -545,7 +555,7 @@ async def test_instructions_for_one_answer_and_a_picture_in_a_message(store):
 async def test_a_model_is_not_given_what_it_cannot_take(store):
     engine = Talker()
     engine.hears = engine.calls_tools = False
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         await speak(socket, sound(0.2))
         assert "no audio" in (await receive(socket))["error"]["message"]
@@ -555,7 +565,7 @@ async def test_a_model_is_not_given_what_it_cannot_take(store):
 
 async def test_a_long_session_keeps_only_the_newest_frame_and_the_latest_recordings(store):
     engine = Talker(*[["ok"]] * 20)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": {"turn_detection": None}})
         for i in range(20):
             await show(socket, f"frame{i}.")
@@ -571,7 +581,7 @@ async def test_a_long_session_keeps_only_the_newest_frame_and_the_latest_recordi
 
 async def test_the_users_pictures_and_the_frame_together_stay_within_the_limit(store):
     engine = Talker(["ok"], ["ok"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for i in range(6):
             picture = {"type": "input_image", "image_url": IMAGE + f"picture{i}"}
@@ -589,7 +599,7 @@ async def test_the_users_pictures_and_the_frame_together_stay_within_the_limit(s
 
 async def test_the_newest_frame_and_the_users_pictures_stay_until_they_are_replaced(store):
     engine = Talker(*[["ok"]] * 3)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         picture = {"type": "input_image", "image_url": IMAGE + "picture"}
         item = {"type": "message", "role": "user", "content": [picture]}
@@ -608,7 +618,7 @@ async def test_the_newest_frame_and_the_users_pictures_stay_until_they_are_repla
 
 async def test_a_long_run_of_calls_does_not_forget_what_was_asked(store):
     engine = Talker(*[[press("Next")]] * 100)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Stop at the red page.")
         for _ in range(100):
@@ -624,7 +634,7 @@ async def test_a_long_run_of_calls_does_not_forget_what_was_asked(store):
 async def test_a_long_run_of_calls_does_not_forget_what_was_said_aloud(store):
     """Some chat templates, such as Qwen's, also refuse a conversation in which the user says nothing."""
     engine = Talker(*[[press("Next")]] * 101)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(1) + sound(0.6, loud=False))
         for _ in range(100):
@@ -637,7 +647,7 @@ async def test_a_model_that_repeats_its_call_is_heard_once(store):
     """The client saw the second one begin, so it is told that nothing comes of it."""
     written = [Piece(i, "press", press("Export")[0]["arguments"]) for i in range(2)]
     engine = Talker(["I press it.", *written, press("Export")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Export it.")
         await send(socket, "response.create")
@@ -672,7 +682,7 @@ class Small(Talker):
 async def test_a_session_goes_on_when_it_grows_too_long_for_the_model(store, known):
     engine = Small(*[["Yes."], [press("Next")]] * 20, most=12_000)
     engine.context = engine.most if known else None
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for i in range(40):
             await type_text(socket, f"Page {i}. " + "word " * 200)
@@ -699,7 +709,7 @@ async def test_a_session_goes_on_when_it_grows_too_long_for_the_model(store, kno
 
 async def test_an_answer_that_ran_out_of_room_makes_room_for_the_next(store):
     engine = Talker(["One."], ["Two."], ["Thr", Usage(990, 0, 10), TooLong("too long")], ["Four."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for name in ("a", "b", "c", "d"):
             await type_text(socket, name)
@@ -712,7 +722,7 @@ async def test_an_answer_that_ran_out_of_room_makes_room_for_the_next(store):
 
 async def test_picks_up_with_tools_words_and_an_unconfirmed_call(store):
     engine = Talker([press("Export")], ["Welcome back."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             listening = {"format": {"type": "audio/pcm", "rate": 16_000}}
             session = await begin(socket, audio={"input": listening})
@@ -759,7 +769,7 @@ async def test_picks_up_with_tools_words_and_an_unconfirmed_call(store):
     ],
 )
 async def test_bad_events_get_an_error_and_keep_the_session(store, event):
-    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(), store=store) as url, connect(url) as socket:
         await receive(socket)
         await socket.send(json.dumps(event))
         assert (await receive(socket))["error"]["type"] == "invalid_request_error"
@@ -804,7 +814,7 @@ async def test_what_the_model_server_streams_becomes_text_and_whole_calls():
 
 async def test_a_silent_answer_is_followed_by_another_look(store):
     engine = Talker([Usage(10, 0, 3)], ["The title is REPORT."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await send(socket, "response.create")
@@ -816,7 +826,7 @@ async def test_a_silent_answer_is_followed_by_another_look(store):
 async def test_the_model_sees_what_its_own_steps_changed_but_no_screen_from_before_the_request(store):
     """With only the newest screen, Gemma 4 12B went on pressing after its job was done."""
     engine = Talker(["Hello."], *[[press(x)] for x in "abcdefg"], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "before.")
         await send(socket, "response.create")
@@ -840,7 +850,7 @@ async def test_the_model_sees_what_its_own_steps_changed_but_no_screen_from_befo
 
 async def test_an_app_can_have_the_model_see_only_the_newest_screen(store):
     engine = Talker(*[[press("a")]] * 4, ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         for wrong in (0, True, "1"):
             await send(socket, "session.update", session={"screens": wrong})
@@ -861,7 +871,7 @@ async def test_an_app_can_have_the_model_see_only_the_newest_screen(store):
 
 async def test_an_app_can_have_one_call_at_a_time(store):
     engine = Talker([[press("a")[0], press("b")[0]]], [press("c")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "session.update", session={"parallel_tool_calls": False})
         session = (await until(socket, "session.updated"))[-1]["session"]
@@ -878,7 +888,7 @@ async def test_an_app_can_have_one_call_at_a_time(store):
 
 async def test_steps_make_room_for_the_users_pictures(store):
     engine = Talker(*[[press("a")]] * 3, ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         content = [{"type": "input_image", "image_url": IMAGE + f"picture{i}."} for i in range(5)]
         item = {"type": "message", "role": "user", "content": content}
@@ -913,7 +923,7 @@ SPOKEN = sound(0.5) + sound(0.6, loud=False)
 
 async def test_an_answer_sees_the_recording_and_what_was_written_down(store):
     engine = Writer(["Hi."], ["Bye."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, SPOKEN)
         await engine.asked_to_write.wait()
@@ -937,7 +947,7 @@ async def test_an_answer_does_without_the_words_if_they_fail_or_take_too_long(st
     engine = Writer(["Hi."], fails=fails)
     if fails:
         engine.go.set()
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, SPOKEN)
         assert (await until(socket, "response.done"))[-1]["response"]["status"] == "completed"
@@ -949,7 +959,7 @@ async def test_an_answer_does_without_the_words_if_they_fail_or_take_too_long(st
 
 async def test_without_transcripts_nothing_is_waited_for(store):
     engine = Writer(["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": {"transcription": None}})
         await speak(socket, SPOKEN)
         await until(socket, "response.done")
@@ -958,7 +968,7 @@ async def test_without_transcripts_nothing_is_waited_for(store):
 
 async def test_speaking_on_while_it_is_written_down_leads_to_one_answer_to_both(store):
     engine = Writer(["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, SPOKEN)
         await engine.asked_to_write.wait()
@@ -972,7 +982,7 @@ async def test_speaking_on_while_it_is_written_down_leads_to_one_answer_to_both(
 
 async def test_a_break_between_the_words_and_the_answer_loses_and_repeats_nothing(store):
     engine = Talker([FOREVER], ["Hi."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await speak(socket, SPOKEN)
@@ -985,7 +995,7 @@ async def test_a_break_between_the_words_and_the_answer_loses_and_repeats_nothin
 
 
 async def test_a_frame_with_an_event_id_is_confirmed(store):
-    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(), store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "input_image_buffer.append", image=IMAGE + "a", event_id="mine")
         assert (await receive(socket))["type"] == "input_image_buffer.appended"
@@ -1001,7 +1011,7 @@ async def test_words_are_written_down_once_the_model_server_is_back(store, monke
             return await super().complete(*args, **options)
 
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_WORDS", 0.2)
-    async with serving(Away(["Hi."]), store=store, app="") as url, connect(url) as socket:
+    async with serving(Away(["Hi."]), store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, SPOKEN)
         events = await until(socket, "conversation.item.input_audio_transcription.completed")
@@ -1031,7 +1041,7 @@ def deaf(*answers, ears):
 
 async def test_a_model_that_does_not_hear_gets_the_words_and_never_the_sound(store):
     engine = deaf(["Done."], ["Yes."], ears=Scribe("Open the file.", "Is it open?"))
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             listening = {"input": {"transcription": None}}
             session = await begin(socket, audio=listening)
@@ -1054,7 +1064,7 @@ async def test_a_model_that_does_not_hear_waits_until_the_words_are_there(store,
     engine = deaf(
         ["Done."], ["Pardon?"], ears=Scribe(Unavailable("away"), "Go on.", EngineError("too short"))
     )
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(1) + sound(0.6, loud=False))
         events = await until(socket, "response.done")
@@ -1077,7 +1087,7 @@ def written(name, *pieces, call=0):
 async def test_a_call_is_seen_while_the_model_writes_it(store):
     pieces = [Piece(0, "press", part) for part in ('{"button": ', '"Exp', 'ort"')]
     engine = Talker(["On it.", *pieces, FOREVER], written("press", '{"button": ', '"Export"}'))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "response.create")
         events = [await receive(socket) for _ in range(8)]
@@ -1112,7 +1122,7 @@ async def test_a_call_that_is_begun_again_is_dropped_first(store, trouble):
         else [Piece(0, "press", "{"), Unavailable("x")]
     )
     engine = Talker(first, written("press", '{"button": "Export"}'))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "response.create")
         events = await until(socket, "response.done")
@@ -1124,7 +1134,7 @@ async def test_a_call_that_is_begun_again_is_dropped_first(store, trouble):
 
 async def test_a_choice_to_wait_is_not_shown_while_it_is_written(store):
     engine = Talker(written("keep_watching", "{", "}"), ["Now."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await send(socket, "response.create")
@@ -1136,7 +1146,7 @@ async def test_a_call_that_swallowed_the_next_one_is_asked_for_once_more(store):
     """Ministral 3 8B did this after a click in Freefall, which then typed it into the app."""
     wrong = [{"name": "press", "arguments": json.dumps({"button": 'OK"]}[TOOL_CALLS]find[ARGS]{'})}]
     engine = Talker([wrong], [press("OK")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Press OK.")
         await send(socket, "response.create")
@@ -1147,7 +1157,7 @@ async def test_a_call_that_swallowed_the_next_one_is_asked_for_once_more(store):
 async def test_a_wrong_call_is_asked_for_once_more_and_never_passed_on(store):
     wrong = [{"name": "press", "arguments": '{"knob": 1}'}]
     engine = Talker([wrong, Usage(5, 0, 1)], [press("Export"), Usage(6, 0, 1)], [wrong], [wrong])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Export it.")
         await send(socket, "response.create")
@@ -1170,7 +1180,7 @@ async def test_a_function_that_takes_nothing_is_called_whatever_the_model_gives_
     close = {"type": "function", "name": "close", "description": "Closes the garage."}
     close["parameters"] = {"type": "object", "properties": {}, "additionalProperties": False}
     engine = Talker(written("close", extra))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=[PRESS, close])
         await type_text(socket, "Close it.")
         await send(socket, "response.create")
@@ -1183,7 +1193,7 @@ async def test_a_function_that_takes_nothing_is_called_whatever_the_model_gives_
 async def test_a_model_that_is_done_and_says_nothing_is_not_asked_over_and_over(store):
     """After a press there is no new frame, and that must not count as a change of the screen."""
     engine = Talker([press("Export")], *[[] for _ in range(50)])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await type_text(socket, "Press Export.")
@@ -1201,7 +1211,7 @@ async def test_a_model_that_is_done_and_says_nothing_is_not_asked_over_and_over(
 
 async def test_it_is_not_asked_again_at_once_when_the_screen_was_already_answered(store):
     engine = Talker(["Hello."], *[[WAIT]] * 50)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "still")
         for _ in range(2):
@@ -1227,7 +1237,7 @@ async def test_an_answer_after_a_result_waits_for_the_screen_that_the_call_led_t
     """Freefall and LiveKit send the result and `response.create` at once, and the new screen a moment later."""
     engine = Talker([press("Cat")], ["Done."])
     before, after = IMAGE + "before", IMAGE + "after"
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         if as_message:
             await show_in_message(socket, before)
@@ -1253,7 +1263,7 @@ async def test_a_picture_from_during_a_call_is_shown_as_older_than_its_result(st
     """Freefall sent the open menu while it was still clicking in it, and Gemma 4 12B then clicked there again."""
     engine = Talker([press("Archive")], [press("Next")], ["Done."])
     before, during, after = (IMAGE + name for name in ("before", "during", "after"))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, before)
         await type_text(socket, "Choose Archive in the menu.")
@@ -1277,7 +1287,7 @@ async def test_a_picture_from_during_a_call_is_shown_as_older_than_its_result(st
 async def test_a_screen_that_the_app_deletes_leaves_a_word_in_its_place(store):
     """Freefall deletes the older ones right after each new one. With no trace of them, a finished search began again."""
     engine = Talker([press("Search")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(
             socket, "conversation.item.create", item=picture_message(IMAGE + "old", text="Now:") | {"id": "a"}
@@ -1311,7 +1321,7 @@ async def test_a_model_decides_on_the_picture_that_came_while_it_was_thinking(st
                 yield part
 
     engine.stream = stream
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "light")
         await type_text(socket, "Choose the dark theme.")
@@ -1336,7 +1346,7 @@ async def test_a_model_decides_on_the_picture_that_came_while_it_was_thinking(st
 async def test_the_only_picture_after_a_step_is_soon_taken_for_the_last_one(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
     engine = Talker([press("Cat")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "before")
         await type_text(socket, "Press the cat.")
@@ -1353,7 +1363,7 @@ async def test_the_only_picture_after_a_step_is_soon_taken_for_the_last_one(stor
 async def test_a_result_that_changed_nothing_holds_an_answer_up_only_briefly(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.2)
     engine = Talker([press("Cat")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "a")
         await type_text(socket, "Press the cat.")
@@ -1371,7 +1381,7 @@ async def test_nothing_is_waited_for_without_a_live_view_or_once_the_picture_is_
 ):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
     engine = Talker([press("Cat")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         if shows == "a photo":
             await show_in_message(socket, IMAGE, text="This is my cat.")
@@ -1392,7 +1402,7 @@ async def test_nothing_is_waited_for_without_a_live_view_or_once_the_picture_is_
 async def test_an_answer_that_waits_for_a_picture_can_be_stopped(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
     engine = Talker([press("Cat")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "a")
         await type_text(socket, "Press the cat.")
@@ -1413,7 +1423,7 @@ async def test_a_model_can_wait_for_a_screen_that_is_sent_as_messages(store, mon
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.1)
     engine = Talker([press("Find")], [WAIT], [WAIT], [WAIT], [press("Go")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "0")
         await type_text(socket, "Press Go when it says Ready.")
@@ -1435,7 +1445,7 @@ async def test_a_model_still_waits_when_the_app_deletes_older_pictures(store, mo
     waiting, and never pressed the button. With Python 3.11 that was each time, in "wait on" of evals/versus."""
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     engine = Talker([WAIT], [WAIT], [press("Go")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "0")
         await type_text(socket, "Press Go when it says Ready.")
@@ -1455,7 +1465,7 @@ async def test_an_answer_sees_the_pictures_that_are_deleted_right_after_it_is_as
     """Freefall sends the result, the new screen and the deletes at once. Without the screens before its call, Gemma 4 12B
     made the same call six times."""
     engine = Talker([press("Archive")], ["Done."], ["Yes."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "0")
         item = picture_message(IMAGE + "old", text="Screen update:") | {"id": "old"}
@@ -1484,7 +1494,7 @@ async def test_a_model_that_waits_is_asked_again_even_if_no_picture_comes(store,
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
     engine = Talker([press("File")], [WAIT], [WAIT], [press("File")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE)
         await type_text(socket, "Open the file.")
@@ -1499,12 +1509,15 @@ async def test_a_model_that_waits_is_asked_again_even_if_no_picture_comes(store,
         assert the_call(events)["name"] == "press"
     assert all("nothing has changed on the screen" in json.dumps(p[-1]) for p in engine.prompts[2:])
     assert "nothing has changed on the screen" not in json.dumps(engine.prompts[1])
+    assert not any(
+        "different" in json.dumps(p[-1]) for p in engine.prompts
+    )  # what to try next is up to the agent
 
 
 async def test_only_the_newest_pictures_stay_while_a_model_waits(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     engine = Talker(*[[WAIT]] * 20)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE + "0")
         await type_text(socket, "Press Go when it says Ready.")
@@ -1530,43 +1543,32 @@ def page(number, filled=0):
     return "data:image/png;base64," + base64.b64encode(file.getvalue()).decode()
 
 
-class Reader(Talker):
-    """Writes down what it is asked to about earlier screens."""
-
-    def __init__(self, *answers):
-        super().__init__(*answers)
-        self.noted = []
-
-    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
-        self.noted.append(messages[0]["content"])
-        return Reply(f"Phone: 555-010{len(self.noted)}")
-
-
 async def fill_in(url, pictures, asked="Fill in the form."):
+    """Whether each answer said that the screen had not changed."""
+    told = []
     async with connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, pictures[0])
         await type_text(socket, asked)
         await send(socket, "response.create")
         for picture in pictures[1:]:
-            await answer(socket, the_call(await until(socket, "response.done")), "pressed")
+            events = await until(socket, "response.done")
+            told.append(events[-1]["response"]["screen_unchanged"])
+            await answer(socket, the_call(events), "pressed")
             await show_in_message(socket, picture)
             await send(socket, "response.create")
-        await until(socket, "response.done")
+        told.append((await until(socket, "response.done"))[-1]["response"]["screen_unchanged"])
+    return told
 
 
-async def test_a_step_that_changed_nothing_on_the_screen_is_told(store):
-    engine = Reader(*[[press("Next")]] * 9)
-    async with serving(engine, store=store, app="") as url:
-        await fill_in(url, [page(0), page(0), page(1), page(1), page(2)])
-    told = ["looks the same" in json.dumps(prompt[-1]) for prompt in engine.prompts]
-    assert told == [
-        False,
-        False,
-        False,
-        True,
-        False,
-    ]  # at first it isn't known whether "press" shows anything
+async def test_the_app_hears_that_a_step_changed_nothing_and_the_model_gets_only_what_was_sent(store):
+    engine = Talker(*[[press("Next")]] * 9)
+    async with serving(engine, store=store) as url:
+        told = await fill_in(url, [page(0), page(0), page(1), page(1), page(1)])
+    assert told == [False, True, False, True, True]
+    for prompt in engine.prompts:
+        assert kinds(prompt[-1]) in (["image_url"], ["image_url", "text"])  # the second is the user's request
+    assert engine.tools == [["press", "keep_watching"]] * 5 or engine.tools == [["press"]] * 5
 
 
 def test_only_a_blinking_cursor_is_the_same_screen():
@@ -1583,74 +1585,71 @@ def test_only_a_blinking_cursor_is_the_same_screen():
     assert not _same(screen(), screen(400, 300, 700, 301))  # a line around a field
 
 
-async def test_a_command_written_as_text_that_changed_nothing_is_told(store):
-    engine = Talker(["scroll up"], ["scroll up"], ["scroll down"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+async def test_the_app_hears_that_a_command_written_as_text_changed_nothing(store):
+    engine, told = Talker(["scroll up"], ["scroll up"], ["scroll down"]), []
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await send(socket, "session.update", session={"type": "realtime", "instructions": "Write commands."})
         for picture in (page(0), page(0), page(1)):
             await show_in_message(socket, picture)
             await type_text(socket, "Next step?")
             await send(socket, "response.create")
-            await until(socket, "response.done")
-    told = ["looks the same as before your last step" in json.dumps(prompt[-1]) for prompt in engine.prompts]
+            told.append((await until(socket, "response.done"))[-1]["response"]["screen_unchanged"])
     assert told == [False, True, False]
 
 
-async def test_what_a_page_said_is_noted_before_its_picture_goes(store):
-    engine = Reader(*[[press("Next")]] * 80)
-    pictures = [page(0), page(1), *(page(2, n) for n in range(60))]
-    async with serving(engine, store=store, app="") as url:
-        await fill_in(url, pictures)
-    assert len(engine.noted) == 1  # the form is still in view, and only changes a little
-    *shown, words = engine.noted[0]
-    assert [part["image_url"]["url"] for part in shown] == pictures[:2]
-    assert "Fill in the form." in words["text"]
-    first = next(i for i, prompt in enumerate(engine.prompts) if "555-0101" in json.dumps(prompt))
-    assert first == 6
-    for prompt in engine.prompts[first:]:
-        assert json.dumps(prompt).count("555-0101") == 1
+async def remarks(url, asked: list[str], steps: int):
+    """An app like OpenDive, which writes something long beside every result."""
+    async with connect(url) as socket:
+        await begin(socket)
+        for text in asked:
+            await type_text(socket, text)
+            await send(socket, "response.create")
+            done = await until(socket, "response.done")
+            for step in range(steps):
+                await answer(socket, the_call(done), "pressed")
+                await type_text(
+                    socket, f"Check the outcome before continuing. Step {step}. {'Never guess. ' * 60}"
+                )
+                await show_in_message(socket, page(2, step))
+                await send(socket, "response.create")
+                done = await until(socket, "response.done")
+            await answer(socket, the_call(done), "pressed")
+
+
+async def test_what_was_asked_stays_when_the_app_writes_beside_every_result(store):
+    engine = Talker(*[[press("Next")]] * 45)
+    async with serving(engine, store=store) as url:
+        await remarks(url, ["Fill in the form."], 44)
+    assert "It is no longer kept" in json.dumps(engine.prompts[-1])
+    assert all("Fill in the form." in json.dumps(prompt) for prompt in engine.prompts)
+
+
+async def test_the_first_thing_asked_stays_in_a_long_session(store):
+    engine = Talker(*[[press("Next")]] * 80)
+    asked = ["Never touch the red files.", *(f"Now folder {n}." for n in range(39))]
+    async with serving(engine, store=store) as url:
+        await remarks(url, asked, 1)
     said = json.dumps(engine.prompts[-1])
-    assert "Earlier in this session the user said:\\n- Fill in the form." in said
+    assert "Never touch the red files." in said and "Now folder 38." in said and "Now folder 30." in said
+    assert "Now folder 3." not in said
 
 
-async def test_nothing_is_noted_of_a_screen_that_only_changes_a_little(store):
-    engine = Reader(*[[press("Next")]] * 20)
-    async with serving(engine, store=store, app="") as url:
-        await fill_in(url, [page(2, n) for n in range(20)])
-    assert engine.noted == []
-
-
-async def test_an_answer_comes_even_if_nothing_could_be_noted(store):
+async def test_the_model_is_asked_once_for_each_step_also_when_old_pictures_go(store):
     class Broken(Talker):
         async def complete(self, *_, **__):
-            raise EngineError("no")
+            raise AssertionError("asked for something that the app did not ask for")
 
     engine = Broken(*[[press("Next")]] * 9)
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         await fill_in(url, [page(0), *(page(2, n) for n in range(8))])
     assert len(engine.prompts) == 9
     assert "It is no longer kept" in json.dumps(engine.prompts[-1])
 
 
-async def test_an_answer_comes_even_if_a_note_gets_lost_on_the_way(store):
-    """Opensky showed "Thinking" until its session ended, because nothing said how long a note may take."""
-
-    class Lost(Talker):
-        silence = 0.2
-
-        async def complete(self, *_, **__):
-            await asyncio.sleep(60)
-
-    engine = Lost(*[[press("Next")]] * 9)
-    async with asyncio.timeout(20), serving(engine, store=store, app="") as url:
-        await fill_in(url, [page(0), *(page(2, n) for n in range(8))])
-    assert len(engine.prompts) == 9
-
-
 async def test_a_question_while_a_model_waits_is_answered_as_one(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     engine = Talker([WAIT], ["A cat."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE)
         await type_text(socket, "Press Go when it says Ready.")
@@ -1664,7 +1663,7 @@ async def test_a_question_while_a_model_waits_is_answered_as_one(store, monkeypa
 
 async def test_an_app_without_functions_that_shows_a_photo_always_gets_an_answer(store):
     engine = Talker(["A cat."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=[])
         await show_in_message(socket, IMAGE)
         await send(socket, "response.create")
@@ -1675,7 +1674,7 @@ async def test_an_app_without_functions_that_shows_a_photo_always_gets_an_answer
 async def test_an_app_that_only_sends_its_screen_with_a_request_is_never_kept_waiting(store):
     """Opensky and those built on it. When an answer has nothing in it, they are done, and show nothing new."""
     engine = Talker([press("Cat")], ["Done."], ["Still done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(
             socket, "conversation.item.create", item=picture_message(IMAGE + "0", text="Press the cat.")
@@ -1690,33 +1689,26 @@ async def test_an_app_that_only_sends_its_screen_with_a_request_is_never_kept_wa
     assert engine.tools == [["press"]] * 3
 
 
-async def test_a_model_is_told_that_its_step_changed_nothing_and_stopped_if_it_goes_on(store, monkeypatch):
-    """Ministral 3 8B told the user that a folder was made. Gemma 4 12B did the same two steps for a minute."""
+async def test_a_model_keeps_its_functions_however_often_a_step_changes_nothing(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.05)
-    steps = ["File", "New", "File", "Cat", "File", "File", "New", "File"]
-    engine = Talker(*([press(step)] for step in steps), ["I can't open it."], [press("File")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    engine, told = Talker(*[[press("File")]] * 8, ["I can't open it."]), []
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE)
         await type_text(socket, "Open the file.")
         await send(socket, "response.create")
-        for step in steps:
-            await answer(socket, the_call(await until(socket, "response.done")))
-            if step == "Cat":
+        for step in range(8):
+            events = await until(socket, "response.done")
+            told.append(events[-1]["response"]["screen_unchanged"])
+            await answer(socket, the_call(events))
+            if step == 3:
                 await show_in_message(socket, IMAGE + "new")
             await send(socket, "response.create")
-        assert "I can't open it." in json.dumps(await until(socket, "response.done"))
-        await type_text(socket, "Once more.")
-        await send(socket, "response.create")
-        await answer(socket, the_call(await until(socket, "response.done")))
-        await send(socket, "response.create")
         await until(socket, "response.done")
-    last = [json.dumps(prompt[-1]) for prompt in engine.prompts]
-    told = [False, True, True, True, False, True, True, True, False, False, True]
-    assert ["last call. If" in words for words in last] == told
-    assert ["the same thing 5 times" in words for words in last] == [n == 8 for n in range(11)]
-    assert [n for n, tools in enumerate(engine.tools) if not tools] == [8]
+    assert told == [False, True, True, True, False, True, True, True]
+    assert all("press" in tools for tools in engine.tools)
+    assert all(prompt[-1]["role"] == "tool" for prompt in (engine.prompts[2], engine.prompts[8]))
 
 
 async def test_a_picture_that_comes_late_after_a_step_is_an_effect(store, monkeypatch):
@@ -1733,7 +1725,7 @@ async def test_a_picture_that_comes_late_after_a_step_is_an_effect(store, monkey
                 await go.wait()
 
     engine.stream = stream
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show_in_message(socket, IMAGE)
         await type_text(socket, "Press the cat.")
@@ -1744,35 +1736,8 @@ async def test_a_picture_that_comes_late_after_a_step_is_an_effect(store, monkey
         await begun.wait()
         await show_in_message(socket, IMAGE + "late")
         go.set()
-        await until(socket, "response.done")
-    assert "had no effect" in json.dumps(engine.prompts[1][-1])
-    assert "late" in json.dumps(engine.prompts[2][-1]) and "had no effect" not in json.dumps(
-        engine.prompts[2][-1]
-    )
-
-
-async def test_a_function_that_never_changes_the_screen_is_not_said_to_have_no_effect(store, monkeypatch):
-    """Freefall's `say` shows the user a message. Told that it had no effect, Gemma 4 12B said it again and again."""
-    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
-    monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 0.05)
-    say = {"name": "say", "arguments": '{"text": "Done."}'}
-    tools = [PRESS, PRESS | {"name": "say", "parameters": {"type": "object", "properties": {"text": {}}}}]
-    engine = Talker([press("New")], *([[say]] for _ in range(6)), [press("New")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
-        await begin(socket, tools=tools)
-        await show_in_message(socket, IMAGE)
-        await type_text(socket, "Make a folder.")
-        await send(socket, "response.create")
-        for n in range(8):
-            await answer(socket, the_call(await until(socket, "response.done")))
-            if n == 0:
-                await until(socket, "conversation.item.done")
-                await show_in_message(socket, IMAGE + "new")
-            await send(socket, "response.create")
-        await until(socket, "response.done")
-    last = [json.dumps(prompt[-1]) for prompt in engine.prompts]
-    assert ["no effect" in words for words in last] == [False] * 8 + [True]
-    assert all(engine.tools)
+        done = (await until(socket, "response.done"))[-1]
+    assert "late" in json.dumps(engine.prompts[2][-1]) and not done["response"]["screen_unchanged"]
 
 
 async def test_a_model_is_told_which_rule_its_call_broke_however_long_the_call_was(store):
@@ -1787,7 +1752,7 @@ async def test_a_model_is_told_which_rule_its_call_broke_however_long_the_call_w
         return [{"name": "desktop", "arguments": json.dumps({"steps": many})}]
 
     engine = Talker([click(4)], [click(1)])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=[tool])
         await type_text(socket, "Press them all.")
         await send(socket, "response.create")
@@ -1799,7 +1764,7 @@ async def test_a_model_is_told_which_rule_its_call_broke_however_long_the_call_w
 async def test_an_agent_that_is_talked_to_during_a_call_gets_an_answer_without_its_result(store, later):
     """Opensky drops the call and never says how it went. It then showed "Thinking" for good."""
     engine = Talker([press("Paris")], [press("London")], ["Done."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await type_text(socket, "Press Paris.")
@@ -1832,7 +1797,7 @@ async def test_an_agent_that_is_talked_to_during_a_call_gets_an_answer_without_i
 
 async def test_a_picture_alone_doesnt_drop_a_call_that_has_no_result_yet(store):
     engine = Talker([press("Paris")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Press Paris.")
         await send(socket, "response.create")
@@ -1844,3 +1809,62 @@ async def test_a_picture_alone_doesnt_drop_a_call_that_has_no_result_yet(store):
         await answer(socket, call)
         await until(socket, "response.done")
         assert not any("Unknown" in str(m["content"]) for m in engine.prompts[-1])
+
+
+async def test_temperature_and_thinking_reach_the_model_as_the_app_asks(store):
+    more = []
+
+    class Asked(Talker):
+        async def stream(self, *args, temperature=None, effort=None, **options):
+            more.append((temperature, effort))
+            async for part in super().stream(*args, **options):
+                yield part
+
+    engine = Asked(*[["Hi."]] * 4)
+    async with serving(engine, store=store) as url:
+        async with connect(url) as socket:
+            id = (await receive(socket))["session"]["id"]
+            await type_text(socket, "Hello.")
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+            await send(socket, "session.update", session={"temperature": 0.8, "reasoning": {"effort": "low"}})
+            session = (await until(socket, "session.updated"))[-1]["session"]
+            assert (session["temperature"], session["reasoning"]) == (0.8, {"effort": "low"})
+            assert session["not_supported"] == []
+            await send(socket, "response.create", response={"temperature": 0})
+            await until(socket, "response.done")
+            for wrong in ({"temperature": 3}, {"reasoning": {"effort": "huge"}}):
+                await send(socket, "session.update", session=wrong)
+                assert (await receive(socket))["type"] == "error"
+        async with connect(f"{url}&session={id}") as socket:
+            await receive(socket)
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+            await send(socket, "session.update", session={"temperature": None, "reasoning": None})
+            await send(socket, "response.create")
+            await until(socket, "response.done")
+    assert more == [(None, None), (0, "low"), (0.8, "low"), (None, None)]
+
+
+async def test_an_old_session_comes_back_as_fast_as_a_young_one(store, monkeypatch):
+    """It once took 5 seconds after an hour of clicking, and then a client gave up each time it tried."""
+    saved = await store.create("test")
+    rows = []
+    for i in range(8000):
+        said, id = i % 8 == 0, f"item_{i}"
+        if said:
+            rows.append(("said", {"id": id, "texts": [f"Go on with {i}."]}))
+        call = {"call_id": f"call_{i}", "name": "press", "arguments": "{}"}
+        rows.append(("reply", {"id": f"reply_{i}", "said": int(said), "text": "", "calls": [call]}))
+        rows.append(("result", {"id": f"result_{i}", "call_id": f"call_{i}", "output": "ok"}))
+
+    async def events(session_id):
+        return rows
+
+    monkeypatch.setattr(store, "events", events)
+    async with serving(Talker(["Still here."]), store=store) as url:
+        began = time.monotonic()
+        async with connect(f"{url}&session={saved.id}") as socket:
+            await receive(socket)
+            assert (await look(socket, "now"))["response"]["output"][0]["content"][0]["text"] == "Still here."
+        assert time.monotonic() - began < 2

@@ -127,7 +127,7 @@ async def test_what_comes_back_is_reported_without_asking_the_model(store, monke
     monkeypatch.setattr("openpersist.server.conversation.GONE", 0)
     engine, tools = watched(look(False), look(True), tools=["ready"])
     engine.reflexes = True
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await watching(socket, tools)
         for picture, calls in ((200, ["ready"]), (0, []), (200, ["ready"]), (0, []), (200, ["ready"])):
             await see(socket, screen(picture))
@@ -139,7 +139,7 @@ async def test_it_does_not_wait_for_an_answer_about_an_older_picture(store, monk
     monkeypatch.setattr("openpersist.server.conversation.GONE", 0)
     engine, tools = watched(look(False), look(True), [FOREVER], tools=["ready"])
     engine.reflexes = True
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await watching(socket, tools)
         await see(socket, screen(200))
         assert await called(socket) == ["ready"]
@@ -157,7 +157,7 @@ async def test_the_model_checks_what_was_only_likely_and_is_believed(store, monk
     looks = [look(False), look(True), look(False), look(True), look(False), look(False), look(True)]
     engine, tools = watched(*looks, tools=["ready"])
     engine.reflexes = True
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await watching(socket, tools)
         for status, clock, calls in ((200, 50, ["ready"]), (0, 100, []), (200, 150, ["ready"]), (0, 200, [])):
             await see(socket, screen(status, clock))
@@ -175,7 +175,7 @@ async def test_the_model_checks_what_was_only_likely_and_is_believed(store, monk
 async def test_new_words_make_the_model_look_again(store, monkeypatch):
     engine, tools = watched(look(False), look(False), look(False), tools=["ready"])
     engine.reflexes = True
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await watching(socket, tools)
         await see(socket, screen(50))
         assert await called(socket) == []
@@ -188,7 +188,7 @@ async def test_new_words_make_the_model_look_again(store, monkeypatch):
 async def test_a_picture_that_can_not_be_compared_goes_to_the_model(store):
     engine, tools = watched(look(False), look(True), tools=["ready"])
     engine.reflexes = True
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await watching(socket, tools)
         await see(socket, b"not a picture")
         assert await called(socket) == ["ready"]

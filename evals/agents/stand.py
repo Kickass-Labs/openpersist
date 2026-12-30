@@ -31,11 +31,20 @@ class Scripted(ModelServer):
     def __init__(self, answers, frame: Path):
         self.answers, self.frame, self.asked = answers, frame, 0
 
-    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
+    async def complete(self, messages, max_tokens, customer="", session=""):
         return Reply(SAID)  # what the recording says, written down
 
     async def stream(
-        self, messages, tools, customer="", session="", *, must_call=False, max_tokens=None, one_call=False
+        self,
+        messages,
+        tools,
+        customer="",
+        session="",
+        *,
+        must_call=False,
+        max_tokens=None,
+        one_call=False,
+        **_,
     ):
         answer = self.answers[self.asked] if self.asked < len(self.answers) else ["Done."]
         self.asked += 1

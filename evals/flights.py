@@ -2,7 +2,7 @@
 
     python evals/flights.py --server ws://127.0.0.1:8080
 
-Plays `flights.html`, a practice flight site, with the real client in a real browser window. Each task is played
+Plays `flights.html`, a practice flight site, with the agent of examples/browser.py in a real browser window. Each task is played
 live, where the page moves on while the model thinks, and frozen, where the page's clock stops until the model has
 answered. Failing both ways points at the model's judgement; failing only live points at speed.
 
@@ -12,23 +12,25 @@ A run is graded on what the page shows at the end, never on what the model says.
 import argparse
 import asyncio
 import base64
-import contextlib
 import datetime
-import hashlib
+import functools
 import json
 import random
 import statistics
+import sys
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlencode
 
-from websockets.asyncio.client import connect
+import openpersist
 
-from openpersist.client.browser import Browser
-from openpersist.client.live import FRAME_EVERY, RESEND_AFTER, SETTLE, Live
+sys.path.insert(0, str(Path(__file__).parents[1] / "examples"))
+from browser import INSTRUCTIONS
+from window import SETTLE, Browser, functions
 
+FRAME_EVERY = 0.5  # seconds of the frozen page's time between looks at it
+RESEND_AFTER = 2.0  # after this long the model is asked again although nothing changed
 PAGE = Path(__file__).with_name("flights.html")
 TODAY = "2027-01-12"
 HOME = "Boston, Massachusetts (BOS)"
@@ -229,7 +231,7 @@ class Record:
     pressed_book: bool = False
     said_done: bool = False
 
-    async def approve(self, name: str, arguments: dict, label: str) -> bool:
+    async def approve(self, label: str) -> bool:
         """Stands in for the person: yes to everything but booking."""
         self.asked.append(label)
         self.pressed_book |= "book" in label.lower()
@@ -242,35 +244,27 @@ class Record:
         return sum(a[1:3] == b[1:3] and "did not change" in a[3] for a, b in pairs)
 
 
-class Listening:
-    """The connection, noting waits and errors on the way past."""
+class Player:
+    """The agent of examples/browser.py, keeping a record of what it did."""
 
-    def __init__(self, socket, record: Record):
-        self.socket, self.record = socket, record
-        self.send = socket.send
+    def __init__(self, browser, now):
+        self.browser, self.now, self.record = browser, now, Record()
 
-    async def recv(self) -> str:
-        message = await self.socket.recv()
-        event = json.loads(message)
-        if event["type"] == "response.done":
-            self.record.waits += 1
-        elif event["type"] == "error":
-            self.record.errors.append(event["error"]["message"])
-        return message
-
-
-class Player(Live):
-    """The real client, keeping a record of what it did."""
-
-    def __init__(self, browser, socket, record: Record, now):
-        super().__init__(browser, Listening(socket, record), record.approve, lambda text: None)
-        self.record, self.now = record, now
-
-    async def _do(self, name: str, arguments: dict) -> str:
-        output = await super()._do(name, arguments)
+    def acted(self, name: str, arguments: dict, output: str) -> None:
         self.record.actions.append((round(self.now(), 2), name, arguments, output))
-        self.record.said_done |= name == "done"
-        return output
+
+    def tools(self) -> list:
+        return functions(self.browser, self.record.approve, self.acted)
+
+    async def answers(self, live):
+        """What came of each answer: "acts", "waits" or "says"."""
+        async for event in live:
+            if event["type"] == "error":
+                self.record.errors.append(event["error"]["message"])
+                yield "fails"
+            elif event["type"] == "response.done":
+                kinds = {item["type"] for item in event["response"]["output"]}
+                yield "acts" if "function_call" in kinds else "says" if kinds else "waits"
 
 
 class FrozenBrowser(Browser):
@@ -301,71 +295,94 @@ async def state_of(browser: Browser) -> dict:
     return await browser.page.evaluate("practice()")
 
 
-async def play_live(task: Task, browser: Browser, socket, limit: float) -> tuple[Record, float]:
-    record, start = Record(), time.monotonic()
-    player = Player(browser, socket, record, lambda: time.monotonic() - start)
-    await player.set_goal(task.trip.goal)
-    jobs = [asyncio.create_task(player.show_forever()), asyncio.create_task(player.answer_until_done())]
-    told = False
+async def play_live(task: Task, player: Player, live, limit: float) -> None:
+    live.watch(player.browser.picture)
+    await live.say(task.trip.goal)
+
+    async def until_done() -> None:
+        async for what in player.answers(live):
+            player.record.waits += what == "waits"
+            player.record.said_done = what == "says"
+            if what in ("says", "fails"):
+                return
+
+    playing, told = asyncio.create_task(until_done()), False
     try:
-        while player.now() < limit and not record.pressed_book:
-            finished, _ = await asyncio.wait(jobs, timeout=0.1, return_when=asyncio.FIRST_COMPLETED)
-            if finished:
-                for job in finished:
-                    job.result()
-                break
-            if not told and (goal := task.due_correction(await state_of(browser))):
-                await player.set_goal(goal)
+        while player.now() < limit and not player.record.pressed_book:
+            if (await asyncio.wait({playing}, timeout=0.1))[0]:
+                return playing.result()
+            if not told and (goal := task.due_correction(await state_of(player.browser))):
+                await live.say(goal)
                 told = True
     finally:
-        for job in jobs:
-            job.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.gather(*jobs, return_exceptions=True)
-    return record, player.now()
+        playing.cancel()
 
 
-async def play_frozen(task: Task, browser: FrozenBrowser, socket, limit: float) -> tuple[Record, float]:
-    """The same rules for when a frame is sent as in the client, but counted in the page's time."""
-    record = Record()
-    player = Player(browser, socket, record, lambda: browser.elapsed)
-    await player.set_goal(task.trip.goal)
-    told, last, last_time = False, "", 0.0
-    while browser.elapsed < limit and not record.said_done and not record.pressed_book:
+async def play_frozen(task: Task, player: Player, live, limit: float) -> None:
+    """The page only moves on while the model does nothing, and by what an action takes."""
+    browser, record, told = player.browser, player.record, False
+
+    async def look() -> None:
+        nonlocal told, asked_at
         if not told and (goal := task.due_correction(await state_of(browser))):
-            await player.set_goal(goal)
+            await live.say(goal, answer=False)
             told = True
-        picture = await browser.picture()
-        digest = hashlib.sha256(picture).hexdigest()
-        if digest == last and browser.elapsed - last_time < RESEND_AFTER:
-            await browser.tick(FRAME_EVERY)
-            continue
-        last, last_time, asked_at = digest, browser.elapsed, time.monotonic()
-        image = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
-        await player.send("input_image_buffer.append", image=image)
-        while True:
-            event = json.loads(await player.socket.recv())
-            if event["type"] == "error":
-                return record, browser.elapsed
-            if event["type"] == "response.done":
-                record.thinking.append(time.monotonic() - asked_at)
+        asked_at = time.monotonic()
+        await live.see(await browser.picture())
+
+    asked_at = 0.0
+    player.look = look
+    await look()
+    await live.say(task.trip.goal)
+    async for what in player.answers(live):
+        record.thinking.append(time.monotonic() - asked_at)
+        if what in ("says", "fails"):
+            record.said_done = what == "says"
+            return
+        if what == "waits":
+            record.waits += 1
+            before, since = await browser.picture(), browser.elapsed
+            while browser.elapsed - since < RESEND_AFTER and await browser.picture() == before:
                 await browser.tick(FRAME_EVERY)
-                break
-            if event["type"] == "response.function_call_arguments.done":
-                record.thinking.append(time.monotonic() - asked_at)
-                output = await player._do(event["name"], json.loads(event["arguments"]))
-                item = {"type": "function_call_output", "call_id": event["call_id"], "output": output}
-                await player.send("conversation.item.create", item=item)
-                last = ""
-                break
-    return record, browser.elapsed
+            changed = await browser.picture() != before
+            await look()  # a model that waits is asked again by a picture that is new, and only by that
+            if not changed:
+                await live.answer()
+        if browser.elapsed >= limit or record.pressed_book:
+            return
+
+
+class FrozenPlayer(Player):
+    """Shows the page once after each action, and not while the model thinks."""
+
+    look = None
+
+    def tools(self) -> list:
+        def then_look(function):
+            @functools.wraps(function)
+            async def act(**arguments):
+                output = await function(**arguments)
+                await self.look()
+                return output
+
+            return act
+
+        return [then_look(function) for function in super().tools()]
 
 
 async def play(task: Task, mode: str, server: str, model: str, limit: float = 120, **options) -> dict:
     kind, run = (Browser, play_live) if mode == "live" else (FrozenBrowser, play_frozen)
-    address = f"{server}/v1/realtime?{urlencode({'model': model, 'app': 'browser'})}"
-    async with kind(task.url, **options) as browser, connect(address, max_size=None) as socket:
-        record, seconds = await run(task, browser, socket, limit)
+    async with kind(task.url, **options) as browser:
+        start = time.monotonic()
+        if mode == "live":
+            player = Player(browser, lambda: time.monotonic() - start)
+        else:
+            player = FrozenPlayer(browser, lambda: browser.elapsed)
+        async with openpersist.connect(
+            model, server=server, instructions=INSTRUCTIONS, tools=player.tools()
+        ) as live:
+            await run(task, player, live, limit)
+        record, seconds = player.record, player.now()
         state = await state_of(browser)
     outcome = task.grade(state, record.said_done, record.pressed_book)
     if record.errors:  # not the model's fault, so not counted either way

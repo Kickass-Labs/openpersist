@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.14.0"
+version = "0.15.0"
 dynamic = ["readme"]
 description = "Open source infrastructure for real-time agents. Stream video, voice and text to any open model, and get text and function calls back."
 license = "Apache-2.0"
@@ -45,9 +45,9 @@ Issues = "https://github.com/Kickass-Labs/openpersist/issues"
 Changelog = "https://github.com/Kickass-Labs/openpersist/releases"
 
 [project.optional-dependencies]
-browser = ["playwright>=1.50"]
 webrtc = ["aiortc>=1.18"]
-dev = ["openpersist[browser,webrtc]", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
+camera = ["opencv-python-headless>=4.10"]
+dev = ["openpersist[camera,webrtc]", "playwright>=1.50", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
 
 [project.scripts]
 openpersist = "openpersist.main:main"
@@ -82,7 +82,7 @@ replacement = '](https://github.com/Kickass-Labs/openpersist/blob/main/\1)'
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["evals"]
+pythonpath = ["evals", "examples"]
 
 [tool.ruff]
 line-length = 110

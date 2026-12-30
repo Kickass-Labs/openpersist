@@ -55,25 +55,20 @@ def test_connecting_again_takes_another_server(opensky):
     assert '"wss://live.example.com/v1/realtime?model=" + encodeURIComponent("qwen3.5-9b")' in text
 
 
-def test_opensky_is_told_to_click_a_field_before_it_types(opensky):
+def test_an_agents_instructions_stay_as_they_are(opensky, tmp_path):
     file = opensky / "app/realtime.js"
     file.write_text(REALTIME + INSTRUCTIONS)
-    for server in (HERE, AWAY):
-        connect(find("opensky", opensky), server, opensky)
-    text = file.read_text()
-    assert text.count("click it first") == text.count("positive dy") == 1
-    assert 'instructions + "\\nTo type into a field, ' in text
-    assert '" + "\\nUser preferences: " + this.preferences,' in text
+    connect(find("opensky", opensky), HERE, opensky)
+    assert file.read_text().endswith(INSTRUCTIONS)
+    folder = tmp_path / "freefall/src/freefall/live"
+    folder.mkdir(parents=True)
+    (folder / "openai.py").write_text(FREEFALL)
+    connect(find("freefall", tmp_path / "freefall"), HERE, tmp_path / "freefall")
+    text = (folder / "openai.py").read_text()
+    assert text[text.index("session") :] == FREEFALL[FREEFALL.index("session") :]
 
 
-def test_miniskydive_is_told_which_way_it_scrolls(tmp_path):
-    file = tmp_path / "src/skydive_agent/llm/realtime_bridge.py"
-    file.parent.mkdir(parents=True)
-    file.write_text('        "  scroll X Y DX DY\\n"\n')
-    for server in (HERE, AWAY):
-        connect(find("miniskydive", tmp_path), server, tmp_path)
-    assert file.read_text() == '        "  scroll X Y DX DY   (DY>0 scrolls down, DY<0 scrolls up)\\n"\n'
-    file.unlink()  # someone with the ready-made app has no code
+def test_miniskydive_takes_the_address_in_its_settings(tmp_path):
     said = connect(find("miniskydive", tmp_path), HERE, tmp_path)
     assert said.startswith("In MiniSkydive's settings")
 
@@ -104,17 +99,32 @@ def test_settings_keep_what_is_there(home):
     file.parent.mkdir(parents=True)
     old = '# mine\ndecider = "openai"\n\n[base_urls]\ngoogle = "https://a.example"\n\n[voice]\non = true\n'
     file.write_text(old)
+    said = connect(find("freefall", home), AWAY, home)
     connect(find("freefall", home), AWAY, home)
-    connect(find("freefall", home), AWAY, home)
+    assert "left its safety check as it is" in said and "--offline-check" in said
     assert tomllib.loads(file.read_text()) == {
         "provider": "openai-realtime:qwen3.5-9b",
-        "decider": "local",
+        "decider": "openai",
         "live_provider": "openai-realtime:qwen3.5-9b",
         "base_urls": {"google": "https://a.example", "openai": "https://live.example.com/v1"},
         "voice": {"on": True},
     }
     assert file.read_text().startswith("# mine\n")
     assert file.with_name("config.toml.before-openpersist").read_text() == old
+
+
+@pytest.mark.parametrize("name", ["freefall", "stardive", "anil-open-skydive", "echo"])
+def test_a_safety_check_changes_only_when_its_owner_says_so(name, monkeypatch, capsys):
+    agent = next(a for a in agents.AGENTS if a.name == name)
+    assert not any("decider" in value for value in agent.values)
+    assert (agents.wants_offline(agent, True), agents.wants_offline(agent, False)) == (True, False)
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
+    assert not agents.wants_offline(agent, None)  # nobody is there to ask
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    for answer, wanted in (("y", True), ("", False)):
+        monkeypatch.setattr("builtins.input", lambda _, answer=answer: answer)
+        assert agents.wants_offline(agent, None) is wanted
+    assert "safety check" in capsys.readouterr().out
 
 
 def test_settings_written_in_another_way_are_left_alone(home):
@@ -234,18 +244,18 @@ def test_an_agent_that_takes_an_address_here_by_itself_keeps_its_own_way(tmp_pat
     for _ in range(2):
         connect(find("stardive", tmp_path), HERE, tmp_path)
         text = file.read_text()
-        assert text[: text.index("session")] == own[: own.index("session")]
-        assert 'if t.name != "check"' in text
+        assert text == own
 
 
 @pytest.mark.parametrize("end", ["\n", "\r\n"])  # git on Windows makes the second of the first
-def test_freefall_does_without_a_check_that_always_says_yes(tmp_path, home, end):
+def test_with_the_offline_check_freefall_goes_without_one_that_always_says_yes(tmp_path, home, end):
     """With its offline decider, `check` answers every question about the screen with yes."""
     file = tmp_path / "src/freefall/live/openai.py"
     file.parent.mkdir(parents=True)
     file.write_bytes(FREEFALL.replace("\n", end).encode())
     for _ in range(2):
-        connect(find("freefall", tmp_path), HERE, tmp_path)
+        said = connect(find("freefall", tmp_path), HERE, tmp_path, offline=True)
+        assert "turned on its offline safety check" in said and "took out its `check` tool" in said
         assert file.read_bytes().count(end.encode()) == FREEFALL.count("\n")
         text = file.read_text()
         tools = [SimpleNamespace(name="act"), SimpleNamespace(name="check")]

@@ -1,5 +1,7 @@
 """`openpersist up`, with a made-up llama.cpp in place of the real one."""
 
+import asyncio
+import contextlib
 import functools
 import hashlib
 import io
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import textwrap
+import threading
 import time
 import zipfile
 from types import SimpleNamespace
@@ -21,6 +24,7 @@ from test_words import Recognizer
 import openpersist
 from openpersist import main
 from openpersist.server import local
+from openpersist.server.fetch import PART, Failed, Fetcher
 from openpersist.server.local import Computer, Problem
 from openpersist.server.words import Words
 
@@ -51,8 +55,10 @@ def release(monkeypatch):
 
     def answer(request):
         assert str(request.url).startswith("https://github.com/")  # its API answers only 60 times an hour
-        taken.append(request.url.path.rpartition("/")[2])
-        return httpx.Response(200, content=files[taken[-1]])
+        name = request.url.path.rpartition("/")[2]
+        if request.headers["range"] != "bytes=0-0":  # that only asks where the file is
+            taken.append(name)
+        return httpx.Response(200, content=files[name])
 
     client = httpx.Client
     monkeypatch.setattr(
@@ -74,22 +80,83 @@ def release(monkeypatch):
 )
 def test_each_computer_gets_its_own_program_once(release, tmp_path, computer, names):
     _, taken = release
-    program = local.llama_server(computer, tmp_path)
+    program = local.llama_server(computer, tmp_path, Fetcher())
     assert program.is_file()
     assert len(taken) == len(names)
     assert all(name in file for name, file in zip(names, taken, strict=True))
-    assert local.llama_server(computer, tmp_path) == program
+    assert local.llama_server(computer, tmp_path, Fetcher()) == program
     assert len(taken) == len(names)
 
 
 def test_a_damaged_download_is_refused_and_not_kept(release, tmp_path):
     files, _ = release
     [name] = Computer("Windows", False).files()
-    whole, files[name] = files[name], b"half of it"
-    with pytest.raises(Problem, match="did not arrive"):
-        local.llama_server(Computer("Windows", False), tmp_path)
+    whole, files[name] = files[name], bytes(len(files[name]))
+    with pytest.raises(Failed, match="did not arrive"):
+        local.llama_server(Computer("Windows", False), tmp_path, Fetcher())
     files[name] = whole
-    assert local.llama_server(Computer("Windows", False), tmp_path).is_file()
+    assert local.llama_server(Computer("Windows", False), tmp_path, Fetcher()).is_file()
+
+
+def test_a_stopped_download_of_llama_cpp_goes_on(release, tmp_path):
+    """There are two archives for NVIDIA cards, of 800 MB together."""
+    files, taken = release
+    computer = Computer("Windows", False, "RTX 4080", 16, (13, 5))
+    _, second = computer.files()
+    whole, files[second] = files[second], bytes(len(files[second]))
+    with pytest.raises(Failed):
+        local.llama_server(computer, tmp_path, Fetcher())
+    files[second] = whole
+    taken.clear()
+    assert local.llama_server(computer, tmp_path, Fetcher()).is_file()
+    assert taken == [second]
+    assert [place.name for place in (tmp_path / "llama.cpp").iterdir()] == [
+        f"{local.BUILD}-win-cuda-13-x64-zip"
+    ]
+
+
+def test_only_what_is_left_to_download_is_announced(tmp_path):
+    [(all_of_it, _)] = local._speech_download("nemotron-3.5", tmp_path)
+    unfinished = tmp_path / "speech" / f"unfinished-{local.EARS['nemotron-3.5'].folder}"
+    unfinished.mkdir(parents=True)
+    (unfinished / "encoder.int8.onnx.partly").touch()
+    (unfinished / "encoder.int8.onnx.parts").write_text("0\n5\n7\n")
+    [(left, _)] = local._speech_download("nemotron-3.5", tmp_path)
+    assert round((all_of_it - left) * 1e9) == pytest.approx(3 * PART, abs=100)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="elsewhere, a signal lets the program stop the model itself"
+)
+def test_the_model_does_not_outlive_a_program_that_windows_ends(tmp_path):
+    begin = """
+        import sys, time
+        from pathlib import Path
+        from openpersist.server.local import ModelProcess
+        model = ModelProcess([sys.executable, "-c", "import time; time.sleep(60)"], "", Path(sys.argv[1]))
+        model._start()
+        print(model._process.pid, flush=True)
+        time.sleep(60)
+    """
+    ours = subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent(begin), tmp_path], stdout=subprocess.PIPE, text=True
+    )
+    model = ours.stdout.readline().strip()
+
+    def runs() -> bool:
+        listed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {model}"], check=True, capture_output=True, text=True
+        )
+        return model in listed.stdout
+
+    assert runs()
+    ours.kill()
+    ours.wait()
+    for _ in range(50):
+        if not runs():
+            return
+        time.sleep(0.1)
+    pytest.fail("the model still runs")
 
 
 @pytest.mark.parametrize(
@@ -270,6 +337,9 @@ def test_the_model_does_not_outlive_the_program(how, ignored, tmp_path):
     noted = f"import os\nopen({str(tmp_path / 'pid')!r}, 'w').write(str(os.getpid()))\n"
     fake.write_text(f"#!{sys.executable}\n{noted}{textwrap.dedent(LLAMA)}", encoding="utf-8")
     fake.chmod(0o755)
+    here = tmp_path / "models/models--unsloth--gemma-4-E2B-it-GGUF/snapshots/1a2b"
+    here.mkdir(parents=True)
+    (here / "gemma-4-E2B-it-UD-Q4_K_XL.gguf").touch()  # so that nothing is downloaded
     options = [
         "--model",
         "gemma-4-e2b",
@@ -390,40 +460,47 @@ print(kernel.GetPriorityClass(kernel.GetCurrentProcess()), flush=True)
 
 
 def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
-    out, taken = io.BytesIO(), []
-    with tarfile.open(fileobj=out, mode="w:bz2") as t:
-        t.addfile(tarfile.TarInfo("small/tokens.txt"))
-    client = httpx.Client
+    taken, client = [], httpx.Client
 
     def answer(request):
-        taken.append(request.url.path)
-        return httpx.Response(200, content=out.getvalue())
+        if request.headers["range"] != "bytes=0-0":
+            taken.append(str(request.url))
+        return httpx.Response(200, content=b"a b c")
 
     monkeypatch.setattr(
-        local.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
+        httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options)
     )
-    with pytest.raises(Problem, match="did not arrive"):
-        local.speech_model(local.SpeechModel("small", 1, "0"), tmp_path)
-    small = local.SpeechModel("small", 1, hashlib.sha256(out.getvalue()).hexdigest())
+    files = {"tokens.txt": (5, hashlib.sha256(b"a b c").hexdigest())}
+    small = local.SpeechModel("small", "maker/small", "1a2b", files)
     for _ in range(2):
-        assert (local.speech_model(small, tmp_path) / "tokens.txt").is_file()
-    assert len(taken) == 2
+        assert (local.speech_model(small, tmp_path, Fetcher()) / "tokens.txt").read_bytes() == b"a b c"
+    assert taken == ["https://huggingface.co/maker/small/resolve/1a2b/tokens.txt"]
     assert [file.name for file in (tmp_path / "speech").iterdir()] == ["small"]
 
 
 def test_where_nothing_can_write_speech_down_the_model_hears(monkeypatch, tmp_path, capsys):
-    assert local._ears("none", tmp_path) is None and not capsys.readouterr().out
+    assert local._ears("none", tmp_path, None, None) is None and not capsys.readouterr().out
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
-    assert local._ears("nemotron-3.5", tmp_path) is None
+    assert local._ears("nemotron-3.5", tmp_path, None, None) is None
     assert "hear by itself" in capsys.readouterr().out
 
 
-def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, tmp_path, capsys):
+async def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, program, tmp_path, capsys):
     def offline(*_):
         raise httpx.ConnectError("no network")
 
     monkeypatch.setattr(local, "speech_model", offline)
-    assert local._ears("nemotron-3.5", tmp_path) is None
+    port, here = local._free_port(), threading.Event()
+    ears = local._ears("nemotron-3.5", tmp_path, None, here)
+    async with (
+        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=ears) as listening,
+        httpx.AsyncClient() as http,
+    ):
+        assert not listening.done()  # the model goes first
+        here.set()
+        await listening
+        [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
+        assert "audio" in listed["input_modalities"]  # Gemma hears by itself
     assert "no network" in capsys.readouterr().out
 
 
@@ -431,7 +508,7 @@ async def test_with_ears_the_model_gets_no_sound(program, tmp_path):
     port = local._free_port()
     words = Words("", "words", recognizer=Recognizer())
     async with (
-        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=lambda: words),
+        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=words),
         httpx.AsyncClient() as http,
     ):
         [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
@@ -447,3 +524,44 @@ def test_a_model_that_stays_partly_on_the_disk_is_measured_by_the_rest():
     command = local.command("llama-server", qwen, 1, free=0)
     assert command[command.index("--lazy-mode") + 1] == "on"
     assert "--lazy-mode" not in local.command("llama-server", local.MODELS["gemma-4-12b"], 1, free=0)
+
+
+@pytest.mark.parametrize("later", [True, False])
+async def test_a_speech_model_that_is_still_coming_holds_nobody_up(capsys, later):
+    here, listening = threading.Event(), asyncio.get_running_loop().create_future()
+
+    @contextlib.asynccontextmanager
+    async def service():
+        yield listening
+
+    serving = asyncio.create_task(local._serve(service(), 8080, "gemma", here, later))
+    await asyncio.sleep(0.01)
+    assert here.is_set()  # it may be downloaded now
+    assert ("Ready" in capsys.readouterr().out) == later
+    listening.set_result(None)
+    await asyncio.sleep(0.01)
+    assert ("It takes speech too now." if later else "Ready") in capsys.readouterr().out
+    serving.cancel()
+
+
+NO_LIBRARY = "echo 'error while loading shared libraries: libgomp.so.1: cannot open' >&2; exit 127"
+NONE = "echo 'Available devices:'; echo '  (none)'"
+ONE = "echo 'Available devices:'; echo '  Vulkan0: RTX 4080'"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="only Linux needs it")
+@pytest.mark.parametrize(
+    ("script", "gpu", "says"),
+    [
+        (NO_LIBRARY, "", "sudo apt install libgomp1 libvulkan1"),
+        (NONE, "RTX 4080", "RTX 4080 can't be used yet"),
+        (NONE, "", None),
+        (ONE, "RTX 4080", None),
+    ],
+)
+def test_what_a_bare_linux_lacks_is_said_before_the_model_is_downloaded(tmp_path, script, gpu, says):
+    program = tmp_path / "llama-server"
+    program.write_text(f"#!/bin/sh\n{script}\n")
+    program.chmod(0o755)
+    with pytest.raises(Problem, match=says) if says else contextlib.nullcontext():
+        local._see_that_it_runs(program, Computer("Linux", False, gpu))

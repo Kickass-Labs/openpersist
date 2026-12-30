@@ -1,73 +1,34 @@
 """Shows a live session a browser window, lets it hear you, and carries out the actions it asks for.
 
-    pip install 'openpersist[browser]' && playwright install chromium
+    pip install openpersist playwright && playwright install chromium
     python -m http.server 8000 --bind 127.0.0.1 --directory examples      # in a second terminal
     python examples/talk.py http://127.0.0.1:8000/demo.html --mic --model gemma-4-12b
 
 Type a line at any time to say it in writing. `--say FILE.wav` plays a recording in place of the microphone.
-The functions below belong to this example, not to the server: change them, and the model can do something else.
+The functions in window.py belong to this example, not to the server: change them, and the model can do something else.
 """
 
 import argparse
 import asyncio
 import sys
-import threading
 import time
 import wave
 from contextlib import suppress
-from typing import Annotated, Literal
 
-from playwright.async_api import Error as PlaywrightError
+from window import Browser, functions
 
 import openpersist
-from openpersist.client.browser import Browser
 
 INSTRUCTIONS = """You see the user's browser window live and hear the user. Do what they ask with your tools, one step at a time.
 If something has to finish first, call keep_watching. When everything is done, or if they only asked a question, answer in one short sentence."""
 
-X = Annotated[int, "0 is the left edge and 1000 the right", {"minimum": 0, "maximum": 1000}]
-Y = Annotated[int, "0 is the top and 1000 the bottom", {"minimum": 0, "maximum": 1000}]
 CHUNK_MS = 100
 MIC_RATE = 24_000
 
 
-def actions(browser: Browser, note) -> list:
-    """What the model can do in the window."""
-
-    async def act(name: str, **arguments) -> str:
-        output = await try_to(name, arguments)
-        note(f"{name} {arguments}: {output}")
-        return output
-
-    async def try_to(name: str, arguments: dict) -> str:
-        try:
-            if label := await browser.risk(name, arguments):
-                # One reader of the keyboard is enough for an example, so it refuses where a real app would ask.
-                return f'refused: "{label}" needs the user, who has to press it themselves'
-            before = await browser.picture()
-            await browser.act(name, arguments)
-            await asyncio.sleep(0.3)
-            return "ok" if await browser.picture() != before else "done, but the screen did not change"
-        except PlaywrightError as e:
-            return f"failed: {str(e).splitlines()[0][:200]}"
-
-    async def click(x: X, y: Y) -> str:
-        """Press at a point in the window."""
-        return await act("click", x=x, y=y)
-
-    async def type(text: str) -> str:
-        """Type into the field that has focus."""
-        return await act("type", text=text)
-
-    async def key(key: Literal["Enter", "Tab", "Escape", "Backspace"]) -> str:
-        """Press a key."""
-        return await act("key", key=key)
-
-    async def scroll(direction: Literal["up", "down"]) -> str:
-        """Scroll the page."""
-        return await act("scroll", direction=direction)
-
-    return [click, type, key, scroll]
+async def leave_it(label: str) -> bool:
+    """One reader of the keyboard is enough for an example, so it refuses where a real app would ask."""
+    return False
 
 
 def recording(path: str) -> tuple[int, bytes]:
@@ -86,19 +47,6 @@ async def play(live, rate: int, pcm: bytes) -> None:
         await asyncio.sleep(CHUNK_MS / 1000)
 
 
-async def read_lines(live) -> None:
-    loop, lines = asyncio.get_running_loop(), asyncio.Queue()
-
-    def read() -> None:
-        for line in sys.stdin:
-            loop.call_soon_threadsafe(lines.put_nowait, line.strip())
-
-    threading.Thread(target=read, daemon=True).start()
-    while True:
-        if line := await lines.get():
-            await live.say(line)
-
-
 async def run(a) -> None:
     started = time.monotonic()
 
@@ -109,14 +57,19 @@ async def run(a) -> None:
     async with (
         Browser(a.url, headless=a.headless, record_to=a.record) as browser,
         openpersist.connect(
-            a.model, server=a.server, instructions=INSTRUCTIONS, tools=actions(browser, note), rate=rate
+            a.model,
+            server=a.server,
+            instructions=INSTRUCTIONS,
+            tools=functions(browser, leave_it, lambda *what: note(" ".join(map(str, what)))),
+            rate=rate,
         ) as live,
     ):
         note(f"session {live.id}")
         live.watch(browser.picture)
         if a.mic:
             live.listen()
-        jobs = [read_lines(live)]
+        live.read()
+        jobs = []
         if a.text:
             await live.say(a.text, answer=not a.say)  # with a recording, the pause after it asks
         if a.say:

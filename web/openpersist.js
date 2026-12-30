@@ -11,7 +11,9 @@
  * is called twice for the same call. It does the same as client/session.py, and docs/web.md explains the rest.
  */
 
-const KEEP_TRYING = 120_000; // milliseconds to go on connecting again after the connection breaks
+const KEEP_TRYING = 86_400_000; // milliseconds to go on connecting again after the connection breaks
+const SOON = 120_000; // milliseconds of trying every 2 seconds
+const SELDOM = 10_000; // milliseconds between two tries after that
 const OPEN_TIMEOUT = 10_000;
 const AGAIN_TIMEOUT = 5_000; // once it has worked, because a request sent while the network was away may never arrive
 const FRAME_TIMEOUT = 20_000; // milliseconds for a frame to arrive
@@ -20,11 +22,22 @@ const TO_CALL = 6_000; // milliseconds for a WebRTC connection to come about, be
 const TAIL = 200; // milliseconds
 const SURE = 8; // milliseconds that the time of a frame may be wrong
 const TRIES = 3; // how often WebRTC may fail in a row once it has worked
-const LISTEN = 500; // milliseconds between looks at whether a WebRTC connection is still alive. The server shows it every second
-const LOST = 7; // looks in a row without a sign of life after which it is made again
+const LISTEN = 500; // milliseconds between looks at whether the connection is still alive. The server shows it every second
+const LOST = 8; // looks in a row without a sign of life after which it is made again
+const LATE = 3_000; // milliseconds without a connection after which a call that never got here is out of date
+const LEAD = 10; // seconds of sound kept that nobody has noticed speech in: a dead line takes a while to be noticed
+const MOST_SOUND = 60; // seconds kept while there is no connection. What is older is no longer meant for now
+const MOST_SHOWN = 20; // pictures that are kept to compare a click with
+const MOST_HELD_BACK = 2; // calls in a row that don't run because the screen changed where they aimed
 const MOST = 180_000; // letters of pictures in one event over WebRTC, which takes 256 KB at once
 const MOST_TEXT = 20_000; // letters of a result that a server takes
+const MOST_SAID = 19_000; // letters of what came of a function in the background, which goes out as a message
+const STARTED = "started, and it runs in the background. You are told when it has ended";
+const STILL_RUNNING = "it is already running with these arguments. You are told when it has ended";
 const CALLED_OFF = "not carried out: the app stopped this answer";
+const TALKED_OVER = "not carried out: the user spoke up first";
+const TOO_LATE = "not carried out: the connection broke before this arrived, and the screen may have changed since";
+const CHANGED_THERE = "not done: the screen changed at that place before it could happen. Look at it again";
 const UNKNOWN =
   "unknown: the app was restarted, so this may or may not have happened. Check before doing it again";
 
@@ -36,11 +49,19 @@ export class SessionError extends Error {}
  * `key` is a function that gets a fresh short-lived key from your own server, because each connection needs one.
  * Leave it out for a server without keys. A tool is `{name, description, parameters, run}`, where `parameters` is
  * a JSON Schema and `run` takes the arguments as one object. One with `once: true` reports something that the model
- * sees, and is called once each time that becomes true. With `transport: "webrtc"`, video and sound take less of
+ * sees, and is called once each time that becomes true. One with `aims: true` does something at the place `x`, `y`, from
+ * 0 to 1000: it only runs if the picture still looks the same there as when the model decided. `aims: [1280, 720]` says
+ * what `x` and `y` are at the right and at the lower edge instead. With `transport: "webrtc"`, video and sound take less of
  * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in
  * speech of this many seconds starts an answer; with null, only `answer` does. With `early`, the model can also call
  * your functions while someone is still speaking: it is asked again after this many seconds of new speech, such as 0.3.
  * `language`, such as "de", helps to write speech down; without it, the server finds out which one is spoken.
+ * With `background: true`, the model doesn't wait for a tool, and is told once it has ended. `oneAtATime` lets the model
+ * call one function and see what came of it before the next; `screens: 1` shows it only the newest screen. `rate` is the
+ * sample rate of what you give to `hear`.
+ *
+ * It also runs in Node 22 or newer. There, `watch` and `see` take JPEGs or PNGs as bytes, and
+ * `hear` takes the sound.
  */
 export async function connect(options) {
   const live = new LiveSession(options);
@@ -57,6 +78,7 @@ class LiveSession {
 
   #line = null; // the connection, over WebRTC or a WebSocket; only while the session is ready to be used
   #end = null; // ends the connection there is, or the one being made
+  #hurry = null; // ends the pause before the next try
   #waiting = []; // those who wait for the connection
   #began = false;
   #failure = null;
@@ -70,7 +92,21 @@ class LiveSession {
   #working = Promise.resolve();
   #queued = 0;
   #moreToCome = false; // whether the answer that these are from has not ended yet
-  #calledOff = new Set(); // calls that `stop` came before
+  #calledOff = new Map(); // calls that something came before, and what the model is told
+  #unfinished = new Map(); // the names of those without a result, by id
+  #running = ""; // the call that is being carried out
+  #answering = false; // whether an answer is being written
+  #text = { id: "", soFar: "" }; // what is being written, as far as it came
+  #items = []; // the last that we were told of, by id
+  #stopping = false; // whether the server may not know yet that everything is to stop
+  #talking = false; // whether someone speaks, and gets an answer once they stop
+  #hearing;
+  #wordAt = 0; // when the server last sent something
+  #newest = ""; // the picture that was shown last
+  #decidedOn = ""; // the same when the answer that is being written began
+  #shown = new Map(); // the last few, by what the server calls them
+  #heldBack = 0; // calls in a row that did not run because the screen changed where they aimed
+  #beside = new Set(); // what runs in the background, with its arguments
   #source = null;
   #lastShown = "";
   #shownAt = 0;
@@ -96,6 +132,9 @@ class LiveSession {
     early = null,
     language = "",
     transport = "websocket",
+    rate = RATE,
+    oneAtATime = false,
+    screens,
   }) {
     if (!["websocket", "webrtc"].includes(transport)) throw new SessionError('transport must be "websocket" or "webrtc"');
     if (early !== null && pause === null) throw new SessionError("early needs a pause, because something has to end what is said");
@@ -104,11 +143,12 @@ class LiveSession {
     this.transport = transport; // the one in use: "webrtc" becomes "websocket" where it can't connect
     this.id = session;
     this.model = model;
-    this.#options = { server: server.replace(/\/$/, ""), key, pause };
-    this.#tools = new Map(tools.map((tool) => [tool.name, tool]));
+    this.#options = { server: server.replace(/\/$/, ""), key, pause, early, rate };
+    this.#hearing = new Hearing(rate, pause !== null);
+    this.#tools = new Map(tools.map((tool) => [tool.name, tool.aims ? aiming(tool) : tool]));
     this.#settings = {
       type: "realtime",
-      tools: tools.map(({ name, description = "", parameters = { type: "object", properties: {} }, once }) => ({
+      tools: [...this.#tools.values()].map(({ name, description = "", parameters = { type: "object", properties: {} }, once }) => ({
         type: "function",
         name,
         description,
@@ -117,11 +157,13 @@ class LiveSession {
       })),
       audio: {
         input: {
-          format: { type: "audio/pcm", rate: RATE },
+          format: { type: "audio/pcm", rate },
           turn_detection: turns,
         },
       },
     };
+    if (oneAtATime) this.#settings.parallel_tool_calls = false;
+    if (screens !== undefined) this.#settings.screens = screens;
     if (language) this.#settings.audio.input.transcription = { language };
     if (instructions !== undefined) this.#settings.instructions = instructions;
   }
@@ -149,7 +191,9 @@ class LiveSession {
       // Nothing else says that this was all. Over WebRTC, sound travels separately, and the last of it is on its way.
       if (calling) await new Promise((resolve) => setTimeout(resolve, TAIL));
       this.#heard = false;
-      await this.#send("input_audio_buffer.commit");
+      this.#hearing.add(null);
+      this.#sendSound();
+      if (this.#line?.heard) await this.#send("input_audio_buffer.commit");
     }
     // The first picture may still be on its way too, and the model should see something from its first answer on.
     if (this.#source && !this.#lastShown && !this.#line?.filmed) await this.#show();
@@ -171,11 +215,22 @@ class LiveSession {
     });
   }
 
-  /** Shows one new frame: a video, canvas or image element, or a data URL. The model looks at the newest one. */
+  /** Sends sound: 16-bit mono samples, as an ArrayBuffer, a typed array or a Buffer. `listen` does it for a microphone.
+   * While the connection is broken, the last minute is kept for later. */
+  async hear(pcm) {
+    if (this.#failure) throw this.#failure;
+    if (this.transport === "webrtc") throw new SessionError("over WebRTC, sound comes from `listen`");
+    this.#heard = true;
+    this.#hearing.add(bytesOf(pcm).slice()); // a copy, because the caller may use its own again
+    this.#sendSound();
+  }
+
+  /** Shows one new frame: a video, canvas or image element, a data URL, or the bytes of a JPEG or PNG. The model looks at the newest one. */
   async see(picture) {
     const image = await draw(picture, this.#most);
     if (!image) return;
     this.#seen = image;
+    await this.#remember(image);
     await this.#send("input_image_buffer.append", { image });
   }
 
@@ -218,9 +273,10 @@ class LiveSession {
   }
 
   /** Lets the model hear a MediaStream, or the microphone. Browsers only allow it after the user pressed something.
-   * Returns a function that stops it. What is said while the connection is broken is not heard. */
+   * Returns a function that stops it. While the connection is broken, the last minute is kept for later. */
   async listen(stream) {
     if (this.#failure) throw this.#failure;
+    if (!globalThis.AudioContext) throw new SessionError("there is no microphone here; send the sound with `hear`");
     const own = !stream;
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: true });
     const context = new AudioContext();
@@ -234,18 +290,18 @@ class LiveSession {
       if (own) stream.getTracks().forEach((track) => track.stop());
     });
     try {
-      const module = URL.createObjectURL(new Blob([RECORDER], { type: "text/javascript" }));
+      const module = URL.createObjectURL(new Blob([recorderAt(this.#options.rate)], { type: "text/javascript" }));
       await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module));
       const recorder = new AudioWorkletNode(context, "recorder", { numberOfOutputs: 0 });
       recorder.port.onmessage = ({ data }) => {
-        if (!this.#line || this.#line.hear) return;
         this.#heard = true;
-        this.#sendNow("input_audio_buffer.append", { audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+        this.#hearing.add(new Uint8Array(data));
+        this.#sendSound();
       };
       context.createMediaStreamSource(stream).connect(recorder);
       await context.resume();
       this.#microphone = track; // which WebRTC takes as it is
-      this.#line?.hear?.(track);
+      this.#listenOverCall();
     } catch (error) {
       stop();
       throw error;
@@ -253,8 +309,39 @@ class LiveSession {
     return stop;
   }
 
+  /** Over WebRTC, the microphone is a track of its own. What was kept from before goes ahead of it. */
+  #listenOverCall() {
+    if (!this.#line?.hear) return;
+    this.#sendSound();
+    this.#line.hear(this.#microphone);
+    this.#line.heard = this.#microphone !== null;
+  }
+
+  #sendSound() {
+    if (!this.#line) return;
+    for (let piece; (piece = this.#hearing.next()); ) {
+      if (this.#line.heard) continue; // it goes there by itself, and is only kept here
+      if (piece.pcm === null) this.#sendNow("input_audio_buffer.commit");
+      else this.#sendNow("input_audio_buffer.append", { audio: base64(piece.pcm) });
+    }
+  }
+
   /** Stops the answer that is being written, and what it called that hasn't begun yet. */
   async stop() {
+    const waiting = this.#callOff(CALLED_OFF);
+    if (waiting) {
+      this.#mustGoOn = false;
+      if (!this.#answering) {
+        // Else the end of that answer says so.
+        this.#owed = false;
+        for (const ask of this.#asks) {
+          if (!ask.heard) continue;
+          this.#asks.delete(ask);
+          ask.resolve("");
+        }
+      }
+    }
+    this.#stopping = this.#line !== null;
     await this.#send("response.cancel");
   }
 
@@ -273,35 +360,42 @@ class LiveSession {
 
   async _start() {
     const offline = () => this.#end?.({ code: 1006 }); // the browser itself may notice only much later
-    addEventListener("offline", offline);
-    this.#keep(() => removeEventListener("offline", offline));
+    globalThis.addEventListener?.("offline", offline);
+    this.#keep(() => globalThis.removeEventListener?.("offline", offline));
+    const online = () => this.#hurry?.();
+    globalThis.addEventListener?.("online", online);
+    this.#keep(() => globalThis.removeEventListener?.("online", online));
     this.#stayConnected().catch((error) => this.#fail(error));
     await this.#ready();
   }
 
   async #stayConnected() {
-    let giveUpAt = 0;
+    let brokeAt = 0;
     let wait = 250;
     while (!this.#failure) {
       let error;
       const { code, reason } = await this.#connection().catch((e) => ({ code: 0, reason: String((error = e)?.message ?? e) }));
       const wasReady = this.#line !== null;
       this.#line = null;
+      this.#answering = this.#talking = this.#stopping = false;
       if (wasReady && !this.#failure) this.#tell("disconnected", { type: "disconnected" });
       this.#arrived();
       if (this.#failure) return;
       // Once it has worked, a server that can't be reached is just away.
       if ((error instanceof NoCall || (error instanceof Away && !this.#calledOnce)) && this.#giveUpCalling()) continue;
       if (error instanceof SessionError) throw error;
-      if (wasReady) [giveUpAt, wait] = [Date.now() + KEEP_TRYING, 250];
+      if (wasReady) [brokeAt, wait] = [Date.now(), 250];
       if (code >= 4000) throw new SessionError(reason || `the server ended the session (${code})`);
-      if (!this.#began || Date.now() >= giveUpAt) {
+      if (!this.#began || Date.now() >= brokeAt + KEEP_TRYING) {
         if (error instanceof Refused) throw new SessionError(reason);
         // Browsers don't tell a page why a WebSocket was refused.
         throw new SessionError(reason || `no connection to ${this.#options.server}. Check the address, the model's name, the key, and whether this page may connect`);
       }
-      await new Promise((resolve) => setTimeout(resolve, wait * (0.5 + Math.random() / 2)));
-      wait = Math.min(2 * wait, 2000);
+      await new Promise((resolve) => {
+        this.#hurry = resolve;
+        setTimeout(resolve, wait * (0.5 + Math.random() / 2));
+      });
+      wait = Math.min(2 * wait, Date.now() - brokeAt < SOON ? 2000 : SELDOM);
     }
   }
 
@@ -320,9 +414,14 @@ class LiveSession {
     const { server, key } = this.#options;
     const secret = typeof key === "function" ? await key() : key;
     if (this.#failure) return {};
-    const query = new URLSearchParams({ ...(this.model && { model: this.model }), ...(this.id && { session: this.id }) });
+    const query = new URLSearchParams({
+      ...(this.model && { model: this.model }),
+      ...(this.id && { session: this.id }),
+      ...(this.transport === "websocket" && { alive: 1 }),
+    });
     let line;
-    let calls;
+    let session;
+    let lookUp = null; // what the server says about something that was said
     let timeout;
     try {
       return await new Promise((resolve, reject) => {
@@ -330,30 +429,48 @@ class LiveSession {
         timeout = setTimeout(() => resolve({ code: 1006 }), this.#began ? AGAIN_TIMEOUT : OPEN_TIMEOUT);
         const take = (data) => {
           const event = JSON.parse(data);
+          if (event.type === "session.alive") return void (this.#line && (this.#wordAt = Date.now()));
           try {
             if (this.#line) return this.#take(event);
             if (event.type === "session.created") {
               this.id = event.session.id;
               this.model = event.session.model;
-              calls = event.session.unconfirmed_calls;
               line.send(JSON.stringify({ type: "session.update", session: this.#settings }));
+            } else if (lookUp) {
+              if (["error", "conversation.item.retrieved"].includes(event.type)) lookUp(event.item);
             } else if (event.type === "error") {
               reject(new SessionError(event.error.message));
             } else if (event.type === "session.updated") {
-              clearTimeout(timeout);
-              this.#line = line;
-              this.#connectedAt = Date.now();
-              if (line.show) [this.#calledOnce, this.#failedCalls] = [true, 0];
-              line.show?.(this.#film?.track);
-              line.hear?.(this.#microphone);
-              this.#catchUp(calls);
-              this.#began = true;
-              this.#waiting.splice(0).forEach(({ resolve }) => resolve());
-              this.#tell("connected", { type: "connected" });
+              session = event.session;
+              const ask = (id) =>
+                new Promise((resolve) => {
+                  lookUp = resolve;
+                  line.send(JSON.stringify({ type: "conversation.item.retrieve", item_id: id }));
+                });
+              this.#lookBack(ask, session.last_item_id).then(ready).catch(reject);
             }
           } catch (error) {
             reject(error);
           }
+        };
+        const ready = ({ lost, missed }) => {
+          clearTimeout(timeout);
+          for (const id of lost) line.send(JSON.stringify({ type: "conversation.item.delete", item_id: id }));
+          lookUp = null;
+          // The server answers by itself once it has heard all of it.
+          const speaking = this.#hearing.talks().length > 0 && this.#options.pause !== null;
+          this.#hearing.again();
+          this.#line = line;
+          this.#connectedAt = Date.now();
+          if (line.show) [this.#calledOnce, this.#failedCalls] = [true, 0];
+          line.show?.(this.#film?.track);
+          this.#listenOverCall();
+          this.#reported.clear();
+          if (missed) this.#complete(missed);
+          this.#catchUp(session.unconfirmed_calls, speaking);
+          this.#began = true;
+          this.#waiting.splice(0).forEach(({ resolve }) => resolve());
+          this.#tell("connected", { type: "connected" });
         };
         line = (this.transport === "webrtc" ? call : dial)(server, query, secret, take, resolve, reject);
       });
@@ -364,14 +481,48 @@ class LiveSession {
     }
   }
 
+  /** What the server only had as sound, which it lost with the connection, so that it has to be said again. And an
+   * answer in words that was complete before the line broke, or before anyone had noticed that. */
+  async #lookBack(lookUp, newest) {
+    const last = this.#began && newest && !this.#items.includes(newest) ? await lookUp(newest) : null;
+    const answer = last?.type === "message" && last.role === "assistant";
+    const lost = [];
+    for (const id of this.#hearing.talks()) {
+      const item = await lookUp(id);
+      if (!item) continue; // it was still being said
+      if (item.content.some((part) => part.transcript)) this.#hearing.written(id);
+      else lost.push(id);
+    }
+    if (answer) for (const id of lost.splice(0)) this.#hearing.written(id); // from the sound itself
+    return { lost, missed: answer && this.#owed && last.status === "completed" ? last : null };
+  }
+
+  /** Passes on an answer that the line swallowed, or the rest of it. */
+  #complete(item) {
+    const text = item.content.map((part) => part.text).join("");
+    const soFar = this.#text.id === item.id ? this.#text.soFar : "";
+    for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
+    const about = { item_id: item.id, content_index: 0 };
+    this.#take({ type: "response.output_text.delta", ...about, delta: text.slice(soFar.length) });
+    this.#take({ type: "response.output_text.done", ...about, text });
+    const response = { id: "", status: "completed", status_details: null, output: [item], usage: null };
+    this.#take({ type: "response.done", response });
+    this.#owed = this.#unsaved.size > 0; // what was said since
+  }
+
   /** Tells the server what it missed, and asks again for an answer that never came. */
-  #catchUp(calls) {
+  #catchUp(calls, speaking) {
     this.#moreToCome = false;
     this.#lastShown = "";
-    this.#reported.clear();
     if (this.#seen && !this.#source) this.#sendNow("input_image_buffer.append", { image: this.#seen });
     for (const item of this.#unsaved.values()) this.#sendNow("conversation.item.create", { item, event_id: item.id });
-    const neverSeen = calls.filter((call) => !this.#results.has(call.call_id));
+    this.#sendSound();
+    let neverSeen = calls.filter((call) => !this.#results.has(call.call_id));
+    if (this.#began && Date.now() - this.#wordAt > LATE) {
+      for (const call of neverSeen) if (!this.#tools.get(call.name)?.once) this.#results.set(call.call_id, TOO_LATE);
+      neverSeen = neverSeen.filter((call) => !this.#results.has(call.call_id));
+    }
+    this.#wordAt = Date.now();
     for (const { call_id: id } of calls) {
       if (!this.#began && !this.#results.has(id)) this.#results.set(id, UNKNOWN); // given to a page that is gone
       this.#report(id);
@@ -379,7 +530,8 @@ class LiveSession {
     if (this.#began && neverSeen.length) {
       this.#queue(neverSeen); // they never got here, so they can still be carried out
     } else if (this.#owed || calls.length) {
-      this.#owed = this.#mustGoOn = true;
+      this.#owed = true;
+      this.#mustGoOn = !speaking;
       if (calls.every((call) => this.#results.get(call.call_id) != null)) this.#goOn();
     }
   }
@@ -432,19 +584,49 @@ class LiveSession {
   // What comes in
 
   #take(event) {
-    if (event.type === "conversation.item.done") this.#unsaved.delete(event.item.id);
-    if (event.type === "response.created") for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
-    if (event.type === "input_audio_buffer.committed") this.#owed = true;
+    this.#wordAt = Date.now();
+    if (event.type === "response.output_text.delta") {
+      this.#text = { id: event.item_id, soFar: (this.#text.id === event.item_id ? this.#text.soFar : "") + event.delta };
+    }
+    if (event.type === "conversation.item.done") {
+      this.#items = [...this.#items.slice(-99), event.item.id];
+      this.#unsaved.delete(event.item.id);
+    }
+    if (event.type === "response.created") {
+      this.#answering = true;
+      this.#decidedOn = this.#newest;
+      for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
+    }
+    if (event.type === "input_audio_buffer.speech_started") {
+      this.#hearing.started(event.item_id);
+      if (this.#options.early === null) {
+        // It may be "stop", so what waits for its turn doesn't begin any more.
+        this.#talking = true;
+        this.#callOff(TALKED_OVER);
+      }
+    }
+    if (/transcription\.(completed|failed)$/.test(event.type)) this.#hearing.written(event.item_id);
+    if (event.type === "input_audio_buffer.committed") {
+      this.#hearing.committed(event.item_id);
+      this.#owed = true;
+      if (this.#talking) this.#talking = this.#mustGoOn = false; // the server answers by itself now
+    }
     if (event.type === "input_image_buffer.appended" && event.client_event_id === this.#onItsWay) this.#arrived();
     if (event.type === "response.function_call_arguments.done") {
       this.#moreToCome = true; // the next one may still be on its way
-      this.#queue([event]);
+      // The answer may have begun again with a newer picture, or waited for one.
+      this.#queue([{ ...event, decidedOn: this.#shown.get(event.picture) }]);
     }
     if (event.type === "response.done") {
-      this.#moreToCome = false;
+      this.#moreToCome = this.#answering = false;
+      if (event.response.status_details?.reason === "client_cancelled") this.#stopping = false;
+      if (event.response.status === "completed") this.#hearing.answered();
       this.#answered(event.response);
     }
-    if (event.type === "error") this.#refused(event.error);
+    if (event.type === "error") {
+      if (event.error.code === "response_cancel_not_active") this.#stopping = false;
+      this.#refused(event.error);
+    }
     this.#tell(event.type, event);
   }
 
@@ -479,7 +661,7 @@ class LiveSession {
     const stopped = details?.reason === "client_cancelled";
     if (calls.length && !stopped) return this.#queue(calls);
     if (calls.length) {
-      for (const call of calls) this.#calledOff.add(call.call_id);
+      for (const call of calls) this.#calledOff.set(call.call_id, CALLED_OFF);
       this.#mustGoOn = false;
     }
     if (details?.reason === "turn_detected") return; // someone spoke, and gets an answer once they stop
@@ -498,12 +680,17 @@ class LiveSession {
   // Your functions, one after another
 
   #queue(calls) {
-    this.#owed = this.#mustGoOn = true;
+    this.#owed = this.#mustGoOn = !this.#stopping;
     for (const call of calls.filter((call) => !this.#results.has(call.call_id))) {
       this.#results.set(call.call_id, null);
+      this.#unfinished.set(call.call_id, call.name);
+      if (this.#stopping) this.#calledOff.set(call.call_id, CALLED_OFF);
       this.#queued++;
+      const decidedOn = call.decidedOn ?? this.#decidedOn;
       this.#working = this.#working.then(async () => {
-        this.#results.set(call.call_id, this.#failure ? UNKNOWN : await this.#run(call));
+        this.#results.set(call.call_id, this.#failure ? UNKNOWN : await this.#run(call, decidedOn));
+        this.#unfinished.delete(call.call_id);
+        this.#running = "";
         this.#report(call.call_id);
         this.#queued--;
       });
@@ -513,22 +700,70 @@ class LiveSession {
     });
   }
 
+  /** The calls that have not begun won't. Returns whether there are any, or one that is running. */
+  #callOff(why) {
+    let some = false;
+    for (const [id, name] of this.#unfinished) {
+      if (this.#tools.get(name)?.once) continue; // it only reports something
+      some = true;
+      if (id !== this.#running && !this.#calledOff.has(id)) this.#calledOff.set(id, why);
+    }
+    return some;
+  }
+
+  /** Whether the screen is not the same any more where a call aims. */
+  async #hasChanged([right, bottom], { x, y }, before) {
+    let changed = false;
+    try {
+      const now = this.#source ? await draw(await this.#look(), this.#most) : this.#newest;
+      changed = Boolean(before && now) && (await differs(before, now, x / right, y / bottom));
+    } catch (error) {
+      console.warn("not checked whether the screen changed:", error);
+    }
+    // Something that moves all the time, such as a video, must not keep it from ever being pressed.
+    this.#heldBack = changed && this.#heldBack < MOST_HELD_BACK ? this.#heldBack + 1 : 0;
+    return this.#heldBack > 0;
+  }
+
   /** What the model is told. A failure is told too, so that it can try something else. */
-  async #run({ call_id: id, name, arguments: values }) {
-    if (this.#calledOff.has(id)) return CALLED_OFF;
+  async #run({ call_id: id, name, arguments: values }, decidedOn) {
+    if (this.#calledOff.has(id)) return this.#calledOff.get(id);
     try {
       const tool = this.#tools.get(name);
       if (!tool) return "failed: there is no such function";
-      const result = await tool.run(JSON.parse(values));
-      const text = typeof result === "string" ? result : (JSON.stringify(result) ?? "ok");
-      if (text.length <= MOST_TEXT) return text;
-      console.warn(`${name} returned ${text.length} characters; the model only gets the beginning`);
-      const note = `\n[cut off here: this is the beginning of ${text.length} characters]`;
-      return text.slice(0, MOST_TEXT - note.length).replace(/[\uD800-\uDBFF]$/, "") + note; // no half of an emoji
+      if (tool.aims && (await this.#hasChanged(tool.aims, JSON.parse(values), decidedOn))) return CHANGED_THERE;
+      if (this.#calledOff.has(id)) return this.#calledOff.get(id); // while the screen was looked at
+      if (tool.background) return this.#beginBeside(tool, values);
+      this.#running = id;
+      return await outcome(tool, values);
     } catch (error) {
       console.error(error);
       return `failed: ${String(error).slice(0, 500)}`;
     }
+  }
+
+  /** Starts a function that the model doesn't wait for. Models like to repeat one that they see nothing of. */
+  #beginBeside(tool, values) {
+    const what = `${tool.name} ${values}`;
+    if (this.#beside.has(what)) return STILL_RUNNING;
+    this.#beside.add(what);
+    outcome(tool, values, MOST_SAID)
+      .catch((error) => {
+        console.error(error);
+        return `failed: ${String(error).slice(0, 500)}`;
+      })
+      .then(async (output) => {
+        this.#beside.delete(what);
+        if (this.#failure) return; // there is nobody to tell any more
+        const text = `${tool.name} has ended. It was called with ${values.slice(0, 500)}, and this came of it:\n${output}`;
+        this.#owed = true;
+        await this.#say({ ...(await message(text, [])), role: "system" });
+        if (this.#mustGoOn) return; // an answer is asked for anyway, once the functions before it are done
+        this.#mustGoOn = true;
+        await this.#goOn();
+      })
+      .catch((error) => console.warn("the session ended before it could be told:", error));
+    return STARTED;
   }
 
   #report(id) {
@@ -540,7 +775,7 @@ class LiveSession {
   }
 
   async #goOn() {
-    if (!this.#mustGoOn || !this.#line) return; // without a connection, `#catchUp` does it
+    if (!this.#mustGoOn || !this.#line || this.#talking) return; // without a connection, `#catchUp` does it
     this.#mustGoOn = false;
     const line = this.#line;
     // Once there is video, the server waits for a frame that shows what the functions did, and learns here which do.
@@ -558,11 +793,31 @@ class LiveSession {
     return this.transport === "webrtc" ? MOST : Infinity;
   }
 
+  async #look() {
+    return typeof this.#source === "function" ? await this.#source() : this.#source;
+  }
+
+  get #aims() {
+    return [...this.#tools.values()].some((tool) => tool.aims);
+  }
+
+  /** So that a click can be compared with the picture that the model saw. */
+  async #remember(image) {
+    this.#newest = image;
+    if (!this.#aims) return;
+    const id = await named(image);
+    if (!id) return;
+    this.#shown.delete(id);
+    this.#shown.set(id, image);
+    if (this.#shown.size > MOST_SHOWN) this.#shown.delete(this.#shown.keys().next().value);
+  }
+
   /** The next frame of the video for WebRTC. */
   async #shoot() {
     try {
-      const picture = await paint(typeof this.#source === "function" ? await this.#source() : this.#source, this.#film?.canvas);
+      const picture = await paint(await this.#look(), this.#film?.canvas);
       if (!picture || !this.#source) return;
+      if (this.#aims) this.#newest = picture.toDataURL("image/jpeg", 0.8);
       if (!this.#film) {
         const [track] = picture.captureStream(0).getVideoTracks();
         track.contentHint = "detail"; // words must stay readable, even if there are fewer frames then
@@ -578,8 +833,9 @@ class LiveSession {
   async #show() {
     if (!this.#source) return;
     try {
-      const image = await draw(typeof this.#source === "function" ? await this.#source() : this.#source, this.#most);
+      const image = await draw(await this.#look(), this.#most);
       if (!image || image === this.#lastShown || !this.#line) return;
+      await this.#remember(image);
       this.#lastShown = image;
       this.#shownAt = Date.now();
       this.#onItsWay = `frame_${++this.#frames}`;
@@ -591,6 +847,16 @@ class LiveSession {
       console.warn("no picture this time:", error);
     }
   }
+}
+
+/** What the model is told that a function returned. */
+async function outcome(tool, values, most = MOST_TEXT) {
+  const result = await tool.run(JSON.parse(values));
+  const text = typeof result === "string" ? result : (JSON.stringify(result) ?? "ok");
+  if (text.length <= most) return text;
+  console.warn(`${tool.name} returned ${text.length} characters; the model only gets the beginning`);
+  const note = `\n[cut off here: this is the beginning of ${text.length} characters]`;
+  return text.slice(0, most - note.length).replace(/[\uD800-\uDBFF]$/, "") + note; // no half of an emoji
 }
 
 /** WebRTC could not connect, though a WebSocket still may. */
@@ -606,11 +872,19 @@ class Refused extends Error {}
 function dial(server, query, key, take, end) {
   // A page can't set headers here, so the key goes along as a protocol, as in OpenAI's API.
   const socket = new WebSocket(`${server}/v1/realtime?${query}`, ["realtime", ...(key ? [`openai-insecure-api-key.${key}`] : [])]);
+  let looking;
+  let silent = 0;
   socket.onclose = end;
-  socket.onmessage = ({ data }) => take(data);
+  socket.onmessage = ({ data }) => {
+    silent = 0;
+    // Nobody tells a page that its network has changed and this connection is dead. An older server shows no life.
+    if (JSON.parse(data).type === "session.alive") looking ??= setInterval(() => ++silent >= LOST && end({ code: 1006 }), LISTEN);
+    take(data);
+  };
   return {
     send: (text) => socket.readyState === WebSocket.OPEN && socket.send(text),
     close() {
+      clearInterval(looking);
       socket.onclose = socket.onmessage = null;
       socket.close();
     },
@@ -635,7 +909,7 @@ function call(server, query, key, take, end, fail) {
     const { type, code, reason } = JSON.parse(data);
     silent = 0;
     // Counted in looks and not in time, so that a page that was busy for a while doesn't take that for silence.
-    if (type === "session.alive") return (looking ??= setInterval(() => ++silent >= LOST && lost(), LISTEN));
+    if (type === "session.alive") looking ??= setInterval(() => ++silent >= LOST && lost(), LISTEN);
     if (type === "session.closed") return end({ code, reason });
     if (type === "input_image_buffer.video_started") line.filmed = true; // until then, pictures are sent
     take(data);
@@ -703,6 +977,10 @@ async function paint(picture, canvas = document.createElement("canvas"), most = 
 
 /** A JPEG as a data URL of at most so many letters, or null if there is nothing to see yet. */
 async function draw(picture, most = Infinity) {
+  if (picture instanceof ArrayBuffer || ArrayBuffer.isView(picture)) {
+    const text = base64(picture);
+    picture = `data:image/${text.startsWith("iVBOR") ? "png" : "jpeg"};base64,${text}`;
+  }
   if (typeof picture === "string" && picture.length <= most) return picture;
   let canvas = await paint(picture);
   if (!canvas) return null;
@@ -723,14 +1001,186 @@ async function message(text, pictures, most) {
   return { id, type: "message", role: "user", content };
 }
 
-/** Runs beside the page: turns what the microphone gives into 16-bit samples at 24 kHz, 0.1 s at a time. */
-const RECORDER = `
+/** The server saves words and no sound, so what it has not written down yet is lost when the line breaks. Kept here until
+ * then. A piece without `pcm` stands where the page said that this was all. */
+class Hearing {
+  #rate;
+  #findsPauses;
+  #sent = [];
+  #waiting = [];
+  #now = ""; // what is being said
+
+  constructor(rate, findsPauses) {
+    this.#rate = rate;
+    this.#findsPauses = findsPauses;
+  }
+
+  add(pcm) {
+    this.#waiting.push({ pcm, talk: "" });
+    shorten(this.#waiting, MOST_SOUND * this.#rate);
+  }
+
+  /** What to send now. It is kept. */
+  next() {
+    const piece = this.#waiting.shift();
+    if (!piece) return null;
+    piece.talk = this.#now;
+    this.#sent.push(piece);
+    if (this.#findsPauses && !this.#now) shorten(this.#sent, LEAD * this.#rate);
+    return piece;
+  }
+
+  started(id) {
+    this.#now = id;
+    this.#name(id);
+  }
+
+  committed(id) {
+    this.#name(id);
+    this.#now = "";
+  }
+
+  written(id) {
+    this.#sent = this.#sent.filter(({ talk }) => talk !== id);
+  }
+
+  answered() {
+    for (const id of this.talks()) if (id !== this.#now) this.written(id);
+  }
+
+  /** What the server may not have in words. */
+  talks() {
+    return [...new Set(this.#sent.map(({ talk }) => talk))].filter(Boolean);
+  }
+
+  /** On a new connection, all that is kept has to be sent once more. */
+  again() {
+    this.#waiting = [...this.#sent, ...this.#waiting].map(({ pcm }) => ({ pcm, talk: "" }));
+    this.#sent = [];
+    this.#now = "";
+    shorten(this.#waiting, MOST_SOUND * this.#rate);
+  }
+
+  #name(id) {
+    for (const piece of this.#sent) piece.talk ||= id;
+  }
+}
+
+/** Drops the oldest sound, but none that would leave fewer than these samples. */
+function shorten(pieces, most) {
+  let more = -most * 2;
+  for (const { pcm, talk } of pieces) if (!talk) more += pcm?.length ?? 0;
+  while (pieces.length && !pieces[0].talk && more >= (pieces[0].pcm?.length ?? 0)) more -= pieces.shift().pcm?.length ?? 0;
+}
+
+/** A tool that does something at a place, with what the model has to know about `x` and `y`. */
+function aiming(tool) {
+  const edges = tool.aims === true ? [1000, 1000] : tool.aims;
+  const properties = { ...tool.parameters?.properties };
+  if (!properties.x || !properties.y) throw new SessionError(`${tool.name}: a function that aims needs x and y`);
+  const about = (start, end, edge) => ({ description: `0 at the ${start} edge of the screen, ${edge} at the ${end} edge` });
+  properties.x = { ...about("left", "right", edges[0]), ...properties.x };
+  properties.y = { ...about("top", "bottom", edges[1]), ...properties.y };
+  return { ...tool, aims: edges, parameters: { ...tool.parameters, properties } };
+}
+
+/** What the server calls a picture. Only pages that came over HTTPS, or from this computer, can work that out. */
+async function named(image) {
+  const digest = await globalThis.crypto?.subtle?.digest("SHA-256", new TextEncoder().encode(image));
+  return digest && Array.from(new Uint8Array(digest, 0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const NOTICEABLE = 40; // of 255: a JPEG alone differs by less from one picture to the next
+const SOME = 0.03; // of the pixels around a place, so that a blinking cursor is no change
+
+/** Whether two pictures of a screen differ around a place, given from 0 to 1 across and down. The same as in
+ * client/devices.py. */
+async function differs(before, now, x, y) {
+  if (before === now) return false;
+  const [old, fresh] = await Promise.all([before, now].map(grey));
+  if (old.width !== fresh.width || old.height !== fresh.height) return true;
+  const { width, height } = old;
+  const [wide, tall] = [width / 32, width / 51]; // half of 80 by 50 pixels in a picture 1280 wide
+  let all = 0;
+  let other = 0;
+  for (let row = Math.max(0, Math.round(y * height - tall)); row < Math.min(height, Math.round(y * height + tall)); row++) {
+    for (let at = Math.max(0, Math.round(x * width - wide)); at < Math.min(width, Math.round(x * width + wide)); at++) {
+      all++;
+      if (Math.abs(old.pixels[row * width + at] - fresh.pixels[row * width + at]) >= NOTICEABLE) other++;
+    }
+  }
+  return other > SOME * all || rowMoved(narrow(old), narrow(fresh), y);
+}
+
+/** Whether another row of a list is there now. Its button can look the same, so the rest of the row has to tell. Only a
+ * row that is now somewhere else counts, or one that was somewhere else before: numbers that change all the time don't. */
+function rowMoved(old, fresh, y) {
+  const top = Math.round(y * old.height) - 25;
+  if (top < 0 || top + 50 > old.height) return false;
+  const unlike = (one, two, at, most = Infinity) => {
+    let count = 0;
+    for (let i = 0; i < 50 * 320 && count <= most; i++) {
+      if (Math.abs(one.pixels[top * 320 + i] - two.pixels[at * 320 + i]) > NOTICEABLE) count++;
+    }
+    return count;
+  };
+  const here = unlike(old, fresh, top);
+  if (here < 20) return false; // pixels: less than the shortest word
+  for (let at = 0; at + 50 <= old.height; at++) {
+    if (Math.abs(at - top) <= 8) continue;
+    if (unlike(old, fresh, at, here / 3) <= here / 3 || unlike(fresh, old, at, here / 3) <= here / 3) return true;
+  }
+  return false;
+}
+
+async function grey(url) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const [width, height] = [image.naturalWidth, image.naturalHeight];
+  const context = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, width, height);
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = 0.299 * data[4 * i] + 0.587 * data[4 * i + 1] + 0.114 * data[4 * i + 2];
+  return { width, height, pixels };
+}
+
+/** 320 pixels wide, which is enough to tell words apart, and as high as if it were 1280 wide. */
+function narrow({ width, height, pixels }) {
+  const tall = Math.round((height * 1280) / width);
+  const small = new Uint8Array(320 * tall);
+  for (let row = 0; row < tall; row++) {
+    const line = Math.floor((row * height) / tall) * width;
+    for (let at = 0; at < 320; at++) {
+      const [from, to] = [Math.floor((at * width) / 320), Math.max(Math.floor(((at + 1) * width) / 320), Math.floor((at * width) / 320) + 1)];
+      let sum = 0;
+      for (let i = from; i < to; i++) sum += pixels[line + i];
+      small[row * 320 + at] = sum / (to - from);
+    }
+  }
+  return { height: tall, pixels: small };
+}
+
+function bytesOf(data) {
+  return ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+}
+
+function base64(data) {
+  const bytes = bytesOf(data);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32_768) text += String.fromCharCode(...bytes.subarray(i, i + 32_768));
+  return btoa(text);
+}
+
+/** Runs beside the page: turns what the microphone gives into 16-bit samples at this rate, 0.1 s at a time. */
+const recorderAt = (rate) => `
 registerProcessor("recorder", class extends AudioWorkletProcessor {
-  chunk = new Int16Array(${RATE / 10}); filled = 0; place = 0; sum = 0; count = 0;
+  chunk = new Int16Array(${rate / 10}); filled = 0; place = 0; sum = 0; count = 0;
   process([[samples]]) {
     for (const sample of samples ?? []) {
       this.sum += sample; this.count++;
-      for (this.place += ${RATE}; this.place >= sampleRate; this.place -= sampleRate) {
+      for (this.place += ${rate}; this.place >= sampleRate; this.place -= sampleRate) {
         if (this.count) { this.value = this.sum / this.count; this.sum = this.count = 0; }
         this.chunk[this.filled++] = Math.max(-1, Math.min(1, this.value)) * 32767;
         if (this.filled === this.chunk.length) { this.port.postMessage(this.chunk.slice().buffer); this.filled = 0; }

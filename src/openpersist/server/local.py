@@ -8,7 +8,6 @@ first start downloads that and the model. Sessions are saved in one file.
 import argparse
 import asyncio
 import ctypes
-import hashlib
 import importlib.util
 import logging
 import os
@@ -21,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 from collections.abc import Awaitable, Callable, Coroutine
@@ -32,11 +32,12 @@ from pathlib import Path
 
 import httpx
 
+from openpersist import agents
 from openpersist.listed import LISTED
-from openpersist.server import platforms
+from openpersist.server import fetch, platforms, relay
 from openpersist.server.app import Service
 from openpersist.server.door import door
-from openpersist.server.engine import CONTEXT, ENOUGH, LlamaCpp, ModelServer, Starting, http_to
+from openpersist.server.engine import CONTEXT, ENOUGH, EngineError, LlamaCpp, ModelServer, Starting, http_to
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
 from openpersist.server.words import Words
@@ -137,24 +138,58 @@ MODELS = {
 @dataclass(frozen=True)
 class SpeechModel:
     folder: str  # as sherpa-onnx publishes it
-    size: int  # bytes of the download
-    sha256: str
+    repository: str  # on Hugging Face, where its maker has the files one by one; unpacking them took a minute
+    commit: str
+    files: dict[str, tuple[int, str]]  # with their size and SHA-256
+
+    @property
+    def size(self) -> int:
+        return sum(size for size, _ in self.files.values())
 
 
 # What writes speech down, so that every model gets it as text. NVIDIA made both.
 EARS = {
     "nemotron-3.5": SpeechModel(  # finds out by itself which of 28 languages is spoken
         "sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
-        475_271_763,
-        "c6bf5e0df765f9d5b43bc9e0536d4b4b3e7d40bdf5ecf13e45f134c51c05ae3a",
+        "csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
+        "ab43d895f5985b1bbab8b6eac8607fcdc05343f3",
+        {
+            "tokens.txt": (131_440, "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a"),
+            "joiner.int8.onnx": (
+                9_504_438,
+                "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+            ),
+            "decoder.int8.onnx": (
+                14_978_075,
+                "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+            ),
+            "encoder.int8.onnx": (
+                657_601_403,
+                "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68",
+            ),
+        },
     ),
     "fastconformer": SpeechModel(  # English only, and lighter
         "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8",
-        102_813_625,
-        "7bd33a914e93370a1ba9c2066d9e841bdcad8613fa2a00537c1ae15d851a14d8",
+        "csukuangfj/sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8",
+        "3fafd319033af1c552e7bc8394f7258afdce91b0",
+        {
+            "tokens.txt": (11_896, "1071e9646744a026b734cea4182291d9889e330a9d94a4f0d6c6e934f3d9533d"),
+            "joiner.int8.onnx": (
+                1_408_182,
+                "67f4291dc170fd06b3695a8511f5199fd5965ee3c77cfbd59afc10e145f173f2",
+            ),
+            "decoder.int8.onnx": (
+                3_955_863,
+                "76eec598da07c204747a859a723b99077ef0bbdc19ef4b3f51eb43275662475d",
+            ),
+            "encoder.int8.onnx": (
+                131_507_579,
+                "8b982c67b45e3b735d3fee49a4fea525b3149b450ba437f4c8a933f4aa6744c0",
+            ),
+        },
     ),
 }
-SPEECH_MODELS = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 
 
 def find(name: str) -> tuple[str, Model] | None:
@@ -255,22 +290,25 @@ def folder() -> Path:
 # llama.cpp
 
 
-def llama_server(computer: Computer, home: Path) -> Path:
+def llama_server(computer: Computer, home: Path, fetcher: fetch.Fetcher) -> Path:
     """The program that runs the model: ours if it was downloaded before, or else a new download."""
     wanted = computer.files()
     kind = re.sub(r"\W+", "-", re.sub(r"\.\d+", "", wanted[0].partition("-bin-")[2]))
     place = home / "llama.cpp" / f"{BUILD}-{kind}"
     if not place.exists():
         place.parent.mkdir(parents=True, exist_ok=True)
-        with (
-            tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
-            httpx.Client(follow_redirects=True, timeout=60) as http,
-        ):
+        # This stays when the download is stopped, so that the next start goes on from there.
+        archives = place.with_name("unfinished-" + place.name)
+        size = max(0, sum(PROGRAMS[name][0] for name in wanted) - _size(archives))
+        print(f"Downloading llama.cpp, which runs the model ({size / 1e6:.0f} MB)", flush=True)
+        with tempfile.TemporaryDirectory(dir=place.parent) as unfinished:
             unpacked = Path(unfinished) / "unpacked"
             unpacked.mkdir()
             for name in wanted:
-                _unpack(_download(http, f"{RELEASE}/{name}", *PROGRAMS[name], Path(unfinished)), unpacked)
+                file = fetch.File(f"{RELEASE}/{name}", *PROGRAMS[name], name)
+                _unpack(fetcher.get(file, archives / name), unpacked)
             unpacked.rename(place)  # only now, so that a download that broke off is not taken for a whole one
+        shutil.rmtree(archives, ignore_errors=True)
     name = "llama-server.exe" if computer.system == "Windows" else "llama-server"
     program = next(place.rglob(name), None)
     if program is None:
@@ -278,32 +316,47 @@ def llama_server(computer: Computer, home: Path) -> Path:
     return program
 
 
-def speech_model(model: SpeechModel, home: Path) -> Path:
+def _see_that_it_runs(program: Path, computer: Computer) -> None:
+    """Says what a bare Linux lacks before a download of several GB, and not after it. Without Vulkan, llama.cpp would
+    leave the graphics card alone and say nothing."""
+    if computer.system != "Linux":
+        return
+    try:
+        said = subprocess.run(
+            [program, "--list-devices"],
+            check=False,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.info("llama.cpp was not asked for its devices: %r", e)
+        return
+    if "libgomp" in said.stderr and said.returncode:
+        raise Problem("llama.cpp needs two small packages: sudo apt install libgomp1 libvulkan1")
+    if (
+        computer.gpu
+        and said.returncode == 0
+        and "(none)" in said.stdout
+        and not os.environ.get("LLAMA_ARG_DEVICE")
+    ):
+        raise Problem(
+            f"The {computer.gpu} can't be used yet, because Vulkan doesn't find it: sudo apt install libvulkan1\n"
+            "If that is there already, `openpersist docs problems` says what else it can be."
+        )
+
+
+def speech_model(model: SpeechModel, home: Path, fetcher: fetch.Fetcher) -> Path:
     """The folder of a model that writes speech down, downloaded if it isn't here yet."""
     place = home / "speech" / model.folder
     if not place.exists():
-        place.parent.mkdir(parents=True, exist_ok=True)
-        url = f"{SPEECH_MODELS}/{model.folder}.tar.bz2"
-        with (
-            tempfile.TemporaryDirectory(dir=place.parent) as unfinished,
-            httpx.Client(follow_redirects=True, timeout=60) as http,
-        ):
-            _unpack(_download(http, url, model.size, model.sha256, Path(unfinished)), Path(unfinished))
-            (Path(unfinished) / model.folder).rename(place)
+        unfinished = place.with_name("unfinished-" + model.folder)
+        for name, about in model.files.items():
+            url = fetch.on_hub(model.repository, model.commit, name)
+            fetcher.get(fetch.File(url, *about, name), unfinished / name)
+        unfinished.rename(place)
     return place
-
-
-def _download(http: httpx.Client, url: str, size: int, sha256: str, to: Path) -> Path:
-    file, checksum = to / url.rpartition("/")[2], hashlib.sha256()
-    print(f"Downloading {file.name} ({size / 1e6:.0f} MB)", flush=True)
-    with http.stream("GET", url) as answer, file.open("wb") as out:
-        answer.raise_for_status()
-        for chunk in answer.iter_bytes(1 << 20):
-            checksum.update(chunk)
-            out.write(chunk)
-    if checksum.hexdigest() != sha256:
-        raise Problem(f"{file.name} did not arrive as it was published. Try again.")
-    return file
 
 
 def _unpack(archive: Path, to: Path) -> None:
@@ -363,6 +416,46 @@ def command(program: Path | str, model: Model, port: int, free: float, helped: b
     ]
 
 
+def _ends_with_us(process: subprocess.Popen) -> None:
+    """On Windows, a program that is ended from outside can't stop what it started: the model would stay on the graphics
+    card. Windows ends all programs of a job when the last handle to it is gone, and that goes with us."""
+    if sys.platform != "win32":
+        return
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    job = kernel.CreateJobObjectW(None, None)  # never closed by us
+    limits = _JobLimits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (
+        job
+        and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        and kernel.AssignProcessToJobObject(job, int(process._handle))
+    ):
+        log.warning("The model may outlive this program: Windows error %s", ctypes.get_last_error())
+
+
+class _JobLimits(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION"""
+
+    _fields_ = [
+        ("times", ctypes.c_int64 * 2),
+        ("flags", ctypes.c_uint32),
+        ("working_set", ctypes.c_size_t * 2),
+        ("processes", ctypes.c_uint32),
+        ("affinity", ctypes.c_size_t),
+        ("classes", ctypes.c_uint32 * 2),
+        ("io", ctypes.c_uint64 * 6),
+        ("memory", ctypes.c_size_t * 4),
+    ]
+
+
 class ModelProcess:
     """llama.cpp, started again if it stops."""
 
@@ -380,6 +473,7 @@ class ModelProcess:
                 stderr=subprocess.STDOUT,
                 env=os.environ | {"LLAMA_CACHE": str(self.weights)},
             )
+        _ends_with_us(self._process)
 
     async def ready(self) -> None:
         """Starts it, and waits until the model is loaded. Says how the download goes."""
@@ -457,9 +551,17 @@ def _helper_is_here(model: Model, place: Path) -> bool:
 def _size(place: Path) -> int:
     total = 0
     for file in place.rglob("*"):
+        if file.name.endswith(fetch.PARTLY):  # it has its full size from the beginning
+            total += fetch.so_far(file)
+            continue
         with suppress(OSError):  # a file that was just renamed
             total += 0 if file.is_symlink() or file.is_dir() else file.stat().st_size
     return total
+
+
+def _begun(place: Path) -> int:
+    """The bytes that are there of downloads that were stopped."""
+    return sum(fetch.so_far(file) for file in place.rglob("*" + fetch.PARTLY))
 
 
 def _see_that_it_fits(model: Model, place: Path) -> None:
@@ -516,22 +618,31 @@ async def serving(
     port: int,
     home: Path,
     origins: list[str],
-    ears: Callable[[], Words | None] | None = None,
+    ears: Words | None = None,
 ):
     """The service on this computer, with one model.
 
-    `ears` gives what writes speech down, so that the model reads what is said instead of hearing it. It is called at
-    once, because it may have to be downloaded, beside the model. Wait for the task that this gives.
+    `ears` writes speech down, so that the model reads what is said instead of hearing it. It may still be on its way:
+    what is said until then is written down once it is there. Gives the task that waits for it.
     """
     home.mkdir(parents=True, exist_ok=True)
     engine.silence, store = SILENCE, FileStore(home / "sessions.db")
 
     async def listen() -> None:
-        if ears and (found := await asyncio.to_thread(ears)):
-            engine.ears, engine.hears = found, False
+        if not ears:
+            return
+        by_itself, engine.ears, engine.hears = engine.hears, ears, False
+        try:
+            await ears.loaded()
+        except EngineError as e:
+            # Typed programs work without it, and it is tried again at the next start.
+            print(f"The speech model could not be had, so the model has to hear by itself: {e}", flush=True)
+            engine.ears, engine.hears = None, by_itself
+            await ears.close()
 
     await store.open()
     listening = asyncio.create_task(listen())
+    await asyncio.sleep(0)  # so that the first session already knows of it
     try:
         entry = door(os.environ.get("SERVER_KEY", ""))
         async with Service([engine], store, entry, SESSIONS, origins=origins).serve("127.0.0.1", port):
@@ -553,10 +664,11 @@ async def running(
     program: Path | str,
     origins: list[str],
     free: float = 0,
-    ears: Callable[[], Words | None] | None = None,
+    ears: Words | None = None,
     ahead: bool = False,
     reflexes: bool = False,
     helped: bool = False,
+    fetcher: fetch.Fetcher | None = None,
 ):
     """The service with a model in our own llama.cpp, ready to take sessions. With `ahead`, the model reads new pictures
     before anyone asks for an answer, which only always helps if llama.cpp keeps everything that it has read."""
@@ -571,9 +683,11 @@ async def running(
     try:
         # The port first: if another one is running already, this says so before a long download.
         async with serving(engine, port, home, origins, ears) as listening:
+            if fetcher and _missing(model, helped, _weights(home)):
+                await _bring(fetcher, model, helped, _weights(home))
             await process.ready()
-            await listening
             if model.hears is None:  # someone's own file, which may be any model
+                await listening
                 [about] = await platforms.at(url)
                 engine.hears = bool(about.hears and not engine.ears)
                 try:
@@ -589,6 +703,23 @@ async def running(
                 again.cancel()
     finally:
         process.stop()
+
+
+def _missing(model: Model, helped: bool, place: Path) -> bool:
+    if isinstance(model.weights, Path):
+        return False
+    return not _is_here(model, place) or (helped and not _helper_is_here(model, place))
+
+
+async def _bring(fetcher: fetch.Fetcher, model: Model, helped: bool, place: Path) -> None:
+    """Downloads a model. llama.cpp would too, but over one connection, and without saying how long it takes. So it
+    still does when this can't."""
+    try:
+        await asyncio.to_thread(fetch.model, fetcher, model.weights, helped, place)
+    except fetch.Stopped:
+        raise
+    except (fetch.Failed, httpx.HTTPError, OSError, KeyError, ValueError) as e:
+        print(f"llama.cpp downloads the model instead, which may take longer: {e}", flush=True)
 
 
 async def _try(engine: ModelServer, model: Found) -> None:
@@ -670,25 +801,28 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     return None
 
 
-def _ears(name: str, home: Path) -> Words | None:
+def _ears(name: str, home: Path, fetcher: fetch.Fetcher, after: threading.Event) -> Words | None:
+    """What writes speech down. It is downloaded if it isn't here, once `after` is set: the model goes first."""
     if name == "none":
         return None
     if not importlib.util.find_spec("sherpa_onnx"):
         print("Nothing can write speech down on this computer, so the model has to hear by itself.")
         return None
-    try:
-        return Words("", name, folder=str(speech_model(EARS[name], home)))
-    except (Problem, httpx.HTTPError, OSError, ValueError, RuntimeError) as e:
-        # Typed programs work without it, and it is tried again at the next start.
-        print(f"The speech model could not be had, so the model has to hear by itself: {e}", flush=True)
-        return None
+
+    def get() -> Path:
+        if not (home / "speech" / EARS[name].folder).exists():
+            after.wait()
+        return speech_model(EARS[name], home, fetcher)
+
+    return Words("", name, get=get)
 
 
 def _speech_download(name: str, home: Path) -> list[tuple[float, str]]:
     """The GB and what they are for, if it isn't here yet."""
     if name == "none" or (home / "speech" / EARS[name].folder).exists():
         return []
-    return [(EARS[name].size / 1e9, "what writes speech down")]
+    here = _size(home / "speech" / f"unfinished-{EARS[name].folder}")
+    return [(max(0, EARS[name].size - here) / 1e9, "what writes speech down")]
 
 
 def _said(downloads: list[tuple[float, str]]) -> str:
@@ -698,15 +832,26 @@ def _said(downloads: list[tuple[float, str]]) -> str:
 
 
 async def up(a: argparse.Namespace) -> None:
+    fetcher, model_is_here = fetch.Fetcher(), threading.Event()
+    try:
+        await _up(a, fetcher, model_is_here)
+    finally:
+        fetcher.stop()
+        model_is_here.set()  # whoever waits for it goes on, and then stops too
+
+
+async def _up(a: argparse.Namespace, fetcher: fetch.Fetcher, model_is_here: threading.Event) -> None:
     if _in_use(a.port):  # said before anything is downloaded
         raise Problem(
             f"Port {a.port} is in use, perhaps by another `openpersist up`. Stop that one, or add --port {a.port + 1}."
         )
+    if a.at.startswith(("ws://", "wss://")):
+        return await _stand_beside(a)
     _go_before_others()
     computer = this_computer()
     chosen = a.model or computer.model()
     ours = None if a.at else find(chosen)
-    ears = partial(_ears, a.ears, a.folder)
+    ears = partial(_ears, a.ears, a.folder, fetcher, model_is_here)
     # Our own model is taken if it was downloaded before, and then what else is here, also under the same name.
     if ours is None or (ours[1].download and not _is_here(ours[1], _weights(a.folder))):
         engine = await borrow(a.model or "", a.at, computer)
@@ -724,7 +869,8 @@ async def up(a: argparse.Namespace) -> None:
                 print("--ahead does nothing here: it needs llama.cpp or vLLM.", flush=True)
             if downloads := _speech_download(a.ears, a.folder):
                 print(_said(downloads).strip(), flush=True)
-            return await _serve(serving(engine, a.port, a.folder, a.origin, ears), a.port, engine.model)
+            service = serving(engine, a.port, a.folder, a.origin, ears())
+            return await _serve(service, a.port, engine.model, model_is_here, bool(downloads))
     name, model = ours
     if computer.gpu:
         print(f"{computer.gpu}, {computer.memory:.0f} GB")
@@ -733,12 +879,18 @@ async def up(a: argparse.Namespace) -> None:
     new = model.download and not _is_here(model, _weights(a.folder))
     if new:
         _see_that_it_fits(model, _weights(a.folder))
-    program = a.llama_server or await asyncio.to_thread(llama_server, computer, a.folder)
+    program = a.llama_server
+    if not program:
+        program = await asyncio.to_thread(llama_server, computer, a.folder, fetcher)
+        await asyncio.to_thread(_see_that_it_runs, program, computer)
     helped = helps(computer, model)
-    downloads = [(model.download, "the model itself")] * bool(new)
+    downloads = []
+    if new:
+        here = _begun(_weights(a.folder) / f"models--{model.weights.split(':')[0].replace('/', '--')}") / 1e9
+        downloads.append((max(0, model.download - here), "the model itself"))
     if helped and not _helper_is_here(model, _weights(a.folder)):
         downloads.append((model.helper, "a small one that makes its answers faster"))
-    downloads += _speech_download(a.ears, a.folder)
+    downloads += (speech := _speech_download(a.ears, a.folder))
     print(f"Starting {name}.{_said(downloads)}", flush=True)
     needed = _fast_from(model)
     if computer.system != "Darwin" and computer.free < needed <= computer.memory:  # on a Mac we only guess
@@ -749,17 +901,46 @@ async def up(a: argparse.Namespace) -> None:
         )
     ahead = reads_ahead(computer, model) if a.ahead is None else a.ahead
     session = running(
-        chosen, a.port, a.folder, program, a.origin, computer.free, ears, ahead, a.reflexes, helped
+        chosen, a.port, a.folder, program, a.origin, computer.free, ears(), ahead, a.reflexes, helped, fetcher
     )
-    await _serve(session, a.port, name)
+    await _serve(session, a.port, name, model_is_here, bool(speech))
 
 
-async def _serve(service: AbstractAsyncContextManager, port: int, name: str) -> None:
+async def _stand_beside(a: argparse.Namespace) -> None:
+    """The agent is here, and openpersist with the model is on another computer."""
+    key = os.environ.get("OPENPERSIST_KEY", "")
+    try:
+        server = await asyncio.to_thread(agents.ask, a.at, key, a.model or "")
+    except agents.Problem as e:
+        raise Problem(str(e).replace("OPENPERSIST_SERVER", "the address")) from None
+    async with relay.relaying(server.ws, a.port, key, a.origin):
+        print(
+            f"\nReady at ws://127.0.0.1:{a.port} with {server.model} at {server.ws}. Ctrl+C stops it.",
+            flush=True,
+        )
+        await asyncio.Event().wait()
+
+
+async def _serve(
+    service: AbstractAsyncContextManager,
+    port: int,
+    name: str,
+    model_is_here: threading.Event,
+    speech_later: bool,
+) -> None:
     async with service as listening:
-        await listening
+        model_is_here.set()
+        if not speech_later:
+            await listening
         print(f"\nReady at ws://127.0.0.1:{port} with the model {name}. Ctrl+C stops it.", flush=True)
         if os.environ.get("SERVER_KEY"):
             print("Programs need the same key, in OPENPERSIST_KEY.", flush=True)
+        if not listening.done():
+            print(
+                "It already takes text and pictures. What writes speech down is still on its way.", flush=True
+            )
+            await listening
+            print("It takes speech too now.", flush=True)
         await asyncio.Event().wait()
 
 
@@ -840,7 +1021,8 @@ def main(arguments: list[str]) -> None:
         "--at",
         default="",
         metavar="URL",
-        help="use a model that runs elsewhere, such as https://gpu.example.com; ENGINE_KEY is its key, if it has one",
+        help="use a model that runs elsewhere, such as https://gpu.example.com; ENGINE_KEY is its key, if it has one."
+        " With wss://live.example.com, use the whole openpersist there, with OPENPERSIST_KEY, and stay connected",
     )
     p.add_argument(
         "--ears",
@@ -884,7 +1066,7 @@ def main(arguments: list[str]) -> None:
         asyncio.run(_until_stopped(up(a)))
     except (KeyboardInterrupt, asyncio.CancelledError):
         print("Stopped.")
-    except Problem as e:
+    except (Problem, fetch.Failed) as e:
         sys.exit(str(e))
     except httpx.HTTPError as e:
         sys.exit(f"The download failed: {type(e).__name__} {e}. Try again.")

@@ -67,6 +67,25 @@ def test_words_stay_words(text, step):
     assert read(text, step) == (text, None)
 
 
+@pytest.mark.parametrize("step", [1, 3, 1000])
+@pytest.mark.parametrize(
+    ("text", "called"),
+    [
+        ("keep_watching", True),
+        ("\nkeep_watching()\n", True),
+        ("keep_watching the door", False),
+        ("stop", False),  # that can be a word
+        ("\n\nNo", False),
+    ],
+)
+def test_the_name_alone_is_a_call_of_a_function_that_takes_nothing(text, called, step):
+    bare = BareCall({"keep_watching": {"type": "object", "properties": {}}, "stop": {}, "press_all": COLOUR})
+    said = "".join(bare.without(text[i : i + step]) for i in range(0, len(text), step)) + bare.rest()
+    assert (said, bare.call) == (
+        ("", {"name": "keep_watching", "arguments": "{}"}) if called else (text, None)
+    )
+
+
 async def test_the_session_gets_it_as_a_call():
     said = [delta(content=part) for part in ("press", "{colour:", Q, "blue", Q, "}", "\nDone")]
     engine = answered_by(

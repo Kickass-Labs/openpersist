@@ -119,7 +119,7 @@ async def test_the_example_sees_hears_and_acts(store, entry, tmp_path, transport
     engine = Talker([lamp], ["It is ", "red now."], ["Hello."])
     door, key = entry
     async with (
-        serving(engine, store=store, door=door, origins=() if key else Anyone(), app="") as url,
+        serving(engine, store=store, door=door, origins=() if key else Anyone()) as url,
         page_for(url, key, recording) as page,
     ):
         await page.goto(f"{page.url}?transport={transport}")
@@ -137,7 +137,7 @@ async def test_the_example_sees_hears_and_acts(store, entry, tmp_path, transport
 
 
 async def test_a_page_that_is_not_allowed_is_refused(store):
-    async with serving(Talker(), store=store, app="") as url, page_for(url) as page:
+    async with serving(Talker(), store=store) as url, page_for(url) as page:
         with pytest.raises(Exception, match="whether this page may connect"):
             await page.evaluate(CONNECT, options(url))
 
@@ -146,7 +146,7 @@ async def test_a_page_that_is_not_allowed_is_refused(store):
 async def test_it_goes_on_after_the_server_was_gone(store, when, transport):
     running = when == "while the function runs"
     engine = Talker([press("Export")] if running else [FOREVER], ["Done."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url:
+    async with serving(engine, store=store, origins=Anyone()) as url:
         port = int(url.split("/v1/")[0].rsplit(":")[-1])
         opened = page_for(url)
         page = await opened.__aenter__()
@@ -158,7 +158,7 @@ async def test_it_goes_on_after_the_server_was_gone(store, when, transport):
         while not engine.prompts:
             await asyncio.sleep(0.01)
     await page.evaluate("finish()")  # it finishes while there is no server
-    async with serving(engine, store=store, port=port, app="", origins=Anyone()):
+    async with serving(engine, store=store, port=port, origins=Anyone()):
         assert await page.evaluate("asked") == "Done."
         assert await page.evaluate("pressed") == (["Export"] if running else [])
         await opened.__aexit__(None, None, None)
@@ -167,7 +167,7 @@ async def test_it_goes_on_after_the_server_was_gone(store, when, transport):
 
 async def test_a_new_page_does_not_repeat_a_call_it_knows_nothing_about(store, transport):
     engine = Talker([press("Buy")], ["I will check first."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         id = await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("window.go = new Promise(() => {}); live.say('Buy it')")
         await page.wait_for_function("pressed.length")
@@ -181,14 +181,14 @@ async def test_a_new_page_does_not_repeat_a_call_it_knows_nothing_about(store, t
 
 async def test_a_model_that_says_nothing_does_not_keep_the_page_waiting(store):
     engine = Talker([])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))
         assert await page.evaluate("live.ask('Hello')") == ""
 
 
 async def test_a_result_that_is_too_long_is_cut_off_and_the_model_is_told(store):
     engine = Talker([press("Export")], ["That is a lot."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         run = "run: () => 'x' + '\\u{1F600}'.repeat(15000)"  # so that the cut goes through one of them
         await page.evaluate(f"window.next = {{ name: 'press', {run} }}; 0")
         await page.evaluate(CONNECT, options(url))
@@ -200,7 +200,7 @@ async def test_a_result_that_is_too_long_is_cut_off_and_the_model_is_told(store)
 
 
 async def test_a_question_that_is_refused_says_why(store):
-    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(Talker(), store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))
         why = await page.evaluate("live.ask('a'.repeat(20001)).catch((e) => e.message)")
         assert "1 to 20000 characters" in why
@@ -208,7 +208,7 @@ async def test_a_question_that_is_refused_says_why(store):
 
 async def test_losing_the_network_and_leaving(store, transport):
     engine = Talker([WAIT], ["Back."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("live.on('closed', ({ error }) => (window.why = error.message)); 0")
         await page.evaluate("live.see('data:image/jpeg;base64,b25l')")  # so that there is something to watch
@@ -223,8 +223,36 @@ async def test_losing_the_network_and_leaving(store, transport):
         assert await page.evaluate("live.transport") == transport
 
 
+async def test_it_connects_at_once_when_the_browser_is_online_again(store):
+    async with serving(Talker(["Back."]), store=store, origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url))
+        waited = await page.evaluate(
+            """async () => {
+              Math.random = () => 1; // so that it waits 0.25, 0.5, 1 and then 2 seconds
+              const Real = WebSocket;
+              const fourth = new Promise((resolve) => {
+                let tries = 0;
+                window.WebSocket = function () {
+                  if (++tries === 4) resolve();
+                  throw new Error("no network");
+                };
+              });
+              dispatchEvent(new Event("offline"));
+              await fourth;
+              window.WebSocket = Real;
+              const back = new Promise((resolve) => live.on("connected", resolve));
+              await new Promise((resolve) => setTimeout(resolve, 100)); // until it waits
+              const began = performance.now();
+              dispatchEvent(new Event("online"));
+              await back;
+              return performance.now() - began;
+            }"""
+        )
+        assert waited < 1000
+
+
 async def test_a_page_needs_no_model_name_if_the_server_has_one(store):
-    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(Talker(), store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, model=None))
         assert await page.evaluate("live.model") == "test"
 
@@ -232,7 +260,7 @@ async def test_a_page_needs_no_model_name_if_the_server_has_one(store):
 async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store, monkeypatch, transport):
     monkeypatch.setattr("openpersist.server.conversation.WAIT_FOR_PICTURE", 60)
     engine = Talker([press("Export")], ["It is exported."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, transport=transport))
         await page.evaluate("live.see('data:image/jpeg;base64,b25l')")
         async with asyncio.timeout(10):
@@ -241,7 +269,7 @@ async def test_a_function_that_changes_nothing_on_the_screen_costs_no_time(store
 
 async def test_the_first_answer_has_seen_a_picture_even_from_a_slow_camera(store, transport):
     engine = Talker(["A door."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, transport=transport))
         async with asyncio.timeout(10):
             said = await page.evaluate(
@@ -257,7 +285,7 @@ async def test_the_first_answer_has_seen_a_picture_even_from_a_slow_camera(store
 
 
 async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
-    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(Talker(), store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))
         between = await page.evaluate(
             """async () => {
@@ -276,7 +304,7 @@ async def test_what_a_picture_takes_counts_towards_the_pause_after_it(store):
 
 async def test_frames_wait_for_each_other_on_a_slow_line(store):
     """The page draws a new picture every time, and the server confirms each one only when it is told to."""
-    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(Talker(), store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(
             """() => {
               const { send } = WebSocket.prototype;
@@ -309,7 +337,7 @@ async def test_it_acts_while_someone_is_still_speaking(store, tmp_path, transpor
         file.writeframes(sound(30))
     engine = Talker([press("Export")], *([WAIT] for _ in range(200)))
     async with (
-        serving(engine, store=store, origins=Anyone(), app="") as url,
+        serving(engine, store=store, origins=Anyone()) as url,
         page_for(url, recording=recording) as page,
     ):
         await page.evaluate(CONNECT, options(url, early=0.3, transport=transport))
@@ -328,7 +356,7 @@ async def test_without_a_pause_only_the_page_decides_when_something_was_said(sto
         file.writeframes(sound(30))
     engine = Talker(["I heard you."])
     async with (
-        serving(engine, store=store, origins=Anyone(), app="") as url,
+        serving(engine, store=store, origins=Anyone()) as url,
         page_for(url, recording=recording) as page,
     ):
         await page.evaluate(CONNECT, options(url, pause=None, transport=transport))
@@ -344,7 +372,7 @@ async def test_without_a_pause_only_the_page_decides_when_something_was_said(sto
 async def test_what_a_function_changed_is_in_the_video_before_the_model_goes_on(store):
     """The video and the results travel separately, so the server has to wait for the right frame."""
     engine = Talker(*[[press("Next")] for _ in range(5)], ["Done."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(
             """() => {
               const wall = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
@@ -381,7 +409,7 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
     engine = Talker(["Hello."])
     if why == "not installed":
         monkeypatch.setattr("openpersist.server.app.rtc", None)
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         if why == "no way through":  # the page never learns where the server is
             await page.evaluate(
                 """() => {
@@ -400,14 +428,14 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
 
 
 async def test_a_page_is_told_why_webrtc_was_refused(store):
-    async with serving(Talker(), store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(Talker(), store=store, origins=Anyone()) as url, page_for(url) as page:
         with pytest.raises(Exception, match="unknown model"):
             await page.evaluate(CONNECT, options(url, model="other", transport="webrtc"))
 
 
 async def test_a_large_picture_is_made_to_fit(store):
     engine = Talker(["Noise."])
-    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url, transport="webrtc"))
         await page.evaluate(
             """() => {
@@ -426,7 +454,7 @@ async def test_a_page_hears_that_the_model_is_still_starting(store, monkeypatch)
     monkeypatch.setattr("openpersist.server.conversation.TELL_AFTER", 0)
     away = [Unavailable("the model is starting")]
     engine = Talker(away, away, ["Hi."])
-    async with serving(engine, store=store, origins=Anyone(), app="") as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))
         await page.evaluate("live.on('error', ({ error }) => (window.why = error.message)); 0")
         assert await page.evaluate("live.ask('Hello')") == "Hi."
@@ -447,7 +475,7 @@ async def test_a_page_carries_out_a_call_while_the_next_is_written(store):
                 yield part
 
     engine = Slow([*written, press("A") + press("B")], ["Done."], [*written, FOREVER], ["Fine."])
-    async with serving(engine, store=store, origins=Anyone(), app="") as url, page_for(url) as page:
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
         await page.evaluate(CONNECT, options(url))
         assert await page.evaluate("live.ask('Press them')") == "Done."
         assert await page.evaluate("pressed") == ["A", "B"]

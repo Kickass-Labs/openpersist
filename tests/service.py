@@ -4,42 +4,29 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 
-from answers import WAIT
-
-from openpersist import actions
 from openpersist.server.app import Service
-from openpersist.server.engine import ModelServer, Reply
+from openpersist.server.engine import ModelServer
 
 IMAGE = "data:image/jpeg;base64,"
 
 
-class ScriptedEngine(ModelServer):
-    """Answers decisions from a list, then waits. Notes get a fixed answer."""
+class Quiet(ModelServer):
+    """A model that has nothing to say."""
 
     model = "test"
 
-    def __init__(self, *answers, note="noted"):
-        self.answers, self.note, self.notes = list(answers), note, 0
-        self.decisions, self.patterns, self.customers = [], [], set()
+    def __init__(self):
+        self.customers = set()
 
-    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
+    async def stream(self, messages, tools, customer="", session="", **options):
         self.customers.add(customer)
-        if pattern == actions.NOTE:
-            self.notes += 1
-            return Reply(self.note)
-        self.decisions.append(messages)
-        self.patterns.append(pattern)
-        answer = self.answers.pop(0) if self.answers else WAIT
-        if isinstance(answer, Exception):
-            raise answer
-        return Reply(answer)
+        yield "Ok."
 
 
 @asynccontextmanager
-async def serving(*engines, store, port=0, app="browser", **options):
+async def serving(*engines, store, port=0, **options):
     async with Service(engines, store, **options).serve("127.0.0.1", port) as server:
-        address = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime?model=test"
-        yield f"{address}&app={app}" if app else address
+        yield f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime?model=test"
 
 
 async def send(socket, type, **fields):
@@ -59,6 +46,15 @@ async def begin(socket, goal="a goal"):
 
 async def show(socket, name):
     await send(socket, "input_image_buffer.append", image=IMAGE + name)
+
+
+async def look(socket, name):
+    """Shows a picture, asks about it, and returns the last event of the answer."""
+    await show(socket, name)
+    await send(socket, "response.create")
+    while (event := await receive(socket))["type"] not in ("response.done", "error"):
+        pass
+    return event
 
 
 async def answer(socket, call, output="ok"):

@@ -70,6 +70,10 @@ class Agent:
     repository: str
     changes: tuple[Change, ...] = ()
     here_only: tuple[Change, ...] = ()  # changes that only a server without encryption needs
+    offline: tuple[
+        tuple[str, str, str], ...
+    ] = ()  # settings that turn on its own safety check, if its owner says yes
+    offline_here: tuple[Change, ...] = ()  # what goes with that on a server without encryption
     adds: tuple[tuple[str, str], ...] = ()  # files of ours from `into`, and where they go in its folder
     settings: str = ""  # its settings file, in the home folder
     settings_here: bool = False  # or in its own
@@ -163,17 +167,6 @@ def needs(after: str, *packages: str) -> Change:
     return Change("pyproject.toml", rf'"{re.escape(after)}"({re.escape(more)})?,', f'"{after}"{more},')
 
 
-# Opensky's own words for its other connections say so, those for the live one don't, and OpenDive's neither. The model then
-# gives "type" a place, which both leave out, so the text lands nowhere. Holo4 35B always scrolled up to get further down,
-# although Opensky's description of dy says which way is which.
-CLICK_FIRST = Change(
-    "app/realtime.js",
-    r'instructions \+ ("\\nTo type into a field, [^"]*" \+ )?"\\nUser preferences: " \+ this\.preferences',
-    'instructions + "\\nTo type into a field, click it first. type takes no x,y and writes where the last click was. '
-    'To see what is further down, scroll with a positive dy, such as 600. A negative dy goes back up." + '
-    '"\\nUser preferences: " + this.preferences',
-    optional=True,
-)
 AGAIN = "If you used it before, choose OpenAI's Realtime connection in its settings."
 # They ask here if a key is good before they take it.
 OPENSKY_KEY = Change(
@@ -190,21 +183,17 @@ FREEFALL = (
         'self.base_url.replace("http", "ws", 1)',
         unless="_validated_ws_url(self.base_url",
     ),
-    # Holo4 35B left out the @, and then nothing is clicked
-    Change(
-        "<PACKAGE>/live/agent.py",
-        r'\(click @"target"(, always with the @)?, type "text"',
-        '(click @"target", always with the @, type "text"',
-        optional=True,
-    ),
     Change(
         "<PACKAGE>/live/openai.py",
         r'ssl=ssl\.create_default_context\(cafile=certifi\.where\(\)\)( if self\.base_url\.startswith\("https"\) else None)?,',
         'ssl=ssl.create_default_context(cafile=certifi.where()) if self.base_url.startswith("https") else None,',
         unless='if url.startswith("wss://") else None',
     ),
-    # Its `check` has a second model look at the screen. Without one (`decider` below) it says yes to every question.
-    # The model here sees the screen itself, and can wait for something on it, so it does without.
+)
+# Freefall's `check` has a second model look at the screen. With the offline decider it says yes to every question, so whoever
+# picks that one goes without `check`. The model that they use here sees the screen itself.
+OFFLINE = (("", "decider", "local"),)
+WITHOUT_CHECK = (
     Change(
         "<PACKAGE>/live/openai.py",
         r'"instructions": (system|"\\n"\.join\(.*\)),(?=\r?\n)',
@@ -225,7 +214,6 @@ PLANNER = ("", "provider", "openai-realtime:<MODEL>")
 LIVE = (("liveProvider", "openai-realtime:<MODEL>"),)
 FREEFALL_SETTINGS = (
     ("", "live_provider", "openai-realtime:<MODEL>"),
-    ("", "decider", "local"),  # its safety check, which would otherwise ask an OpenAI model at our address
     ("base_urls", "openai", "<HTTP>/v1"),
 )
 
@@ -235,6 +223,8 @@ AGENTS = (
         "Freefall",
         "walidboulanouar/freefall",
         here_only=FREEFALL,
+        offline=OFFLINE,
+        offline_here=WITHOUT_CHECK,
         adds=FREEFALL_ADDS,
         settings=".config/freefall/config.toml",
         values=(*FREEFALL_SETTINGS, PLANNER),
@@ -250,6 +240,8 @@ AGENTS = (
         "StarDive",
         "starixs/StarDive",
         here_only=FREEFALL,
+        offline=OFFLINE,
+        offline_here=WITHOUT_CHECK,
         settings=".config/stardive/config.toml",
         values=FREEFALL_SETTINGS,
         app="com.starixs.StarDive",
@@ -261,6 +253,7 @@ AGENTS = (
         "anil-open-skydive",
         "Open Skydive",
         "Anil-matcha/open-skydive",
+        offline=OFFLINE,
         settings=".config/openskydive/config.toml",
         values=FREEFALL_SETTINGS,
         app="ai.openskydive.app",
@@ -337,7 +330,8 @@ AGENTS = (
         ),
         adds=FREEFALL_ADDS,
         settings=".config/freefall/config.toml",
-        values=(PLANNER, ("", "decider", "local"), ("base_urls", "openai", "<HTTP>/v1")),
+        offline=OFFLINE,
+        values=(PLANNER, ("base_urls", "openai", "<HTTP>/v1")),
         fresh=(  # what it writes by itself when there is no file
             ("", "confirmations", True),
             ("", "max_tokens", 4000),
@@ -1129,15 +1123,6 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         "miniskydive",
         "MiniSkydive",
         "MiG-NJU/MiniSkydive",
-        # Its instructions for the other connections say so, those for the live one don't
-        (
-            Change(
-                "src/skydive_agent/llm/realtime_bridge.py",
-                r'"  scroll X Y DX DY[^"]*\\n"',
-                '"  scroll X Y DX DY   (DY>0 scrolls down, DY<0 scrolls up)\\n"',
-                optional=True,
-            ),
-        ),
         then="In MiniSkydive's settings, under API & Model, choose OpenAI Realtime and enter:\n"
         "  URL    <WS>\n  Model  <MODEL>\n  Key    your key",
     ),
@@ -1145,7 +1130,7 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         "opensky",
         "Opensky",
         "saadkamal/opensky",
-        (OPENSKY, OPENSKY_KEY, CLICK_FIRST),
+        (OPENSKY, OPENSKY_KEY),
         build=NPM,
         start="npm start",
         then=AGAIN,
@@ -1184,7 +1169,7 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         "opendive",
         "Opendive",
         "elreco/opendive",
-        (OPENSKY, CLICK_FIRST),
+        (OPENSKY,),
         build=(*NPM, "npm run driver"),
         start="npm start",
         then=AGAIN,
@@ -1449,8 +1434,36 @@ def _check(file: Path, before: str, after: str, agent: Agent, server: Server) ->
 # The command
 
 
-def connect(agent: Agent, server: Server, folder: Path) -> str:
-    """Does it, and says what is left to do."""
+CHECK = """{0} has a safety check that asks a model at OpenAI. Through openpersist it gets no answer.
+{0} also has an offline check, which can't look at the screen."""
+
+
+def wants_offline(agent: Agent, answer: bool | None) -> bool:
+    """Whether to turn on the agent's offline safety check. That is for its owner to say, on the command line or here."""
+    if not agent.offline or answer is not None:
+        return bool(agent.offline and answer)
+    if not sys.stdin.isatty():
+        return False
+    print(CHECK.format(agent.title))
+    return input("Use the offline one from now on? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def connect(agent: Agent, server: Server, folder: Path, offline: bool = False) -> str:
+    """Does it, and says what is left to do. `offline` turns on the agent's own offline safety check."""
+    if agent.offline and not offline:
+        checks = [
+            "  left its safety check as it is. It asks a model at OpenAI, and gets no answer here.",
+            f"  To use its offline one instead: openpersist connect {agent.name} --offline-check",
+        ]
+    elif agent.offline:
+        agent = replace(
+            agent, values=agent.values + agent.offline, here_only=agent.here_only + agent.offline_here
+        )
+        checks = ["  turned on its offline safety check"]
+        if agent.offline_here and server.ws.startswith("ws://"):
+            checks.append("  took out its `check` tool, which says yes to everything offline")
+    else:
+        checks = []
     changed = change(agent, server, folder)
     if sys.platform == "darwin":
         for name, value in agent.defaults:
@@ -1461,6 +1474,7 @@ def connect(agent: Agent, server: Server, folder: Path) -> str:
     for file in changed:
         what = "added" if file in added else "changed"
         said.append(f"  {what} {file.relative_to(folder) if file.is_relative_to(folder) else file}")
+    said += checks
     terminal = agent.terminal and sys.platform != "darwin"
     if terminal:
         agent = replace(agent, build=(), start=agent.terminal, then="")
@@ -1495,6 +1509,12 @@ def main(arguments: list[str]) -> None:
     )
     p.add_argument("agent", help=names)
     p.add_argument("--model", default="", help="instead of the server's first model that sees and hears")
+    p.add_argument(
+        "--offline-check",
+        action=argparse.BooleanOptionalAction,
+        help="for Freefall and those built on it: whether to use the agent's own offline safety check, as the other one "
+        "asks a model at OpenAI. Without this, it asks you",
+    )
     a = p.parse_args(arguments)
     folder = Path.cwd()
     try:
@@ -1502,7 +1522,7 @@ def main(arguments: list[str]) -> None:
         server = ask(
             os.environ.get("OPENPERSIST_SERVER") or HERE, os.environ.get("OPENPERSIST_KEY", ""), a.model
         )
-        print(connect(agent, server, folder))
+        print(connect(agent, server, folder, wants_offline(agent, a.offline_check)))
     except Problem as e:
         sys.exit(str(e))
     except (OSError, subprocess.CalledProcessError) as e:

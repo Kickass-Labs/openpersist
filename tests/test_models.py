@@ -3,7 +3,7 @@ import json
 import urllib.request
 
 import pytest
-from service import ScriptedEngine, receive, serving
+from service import Quiet, receive, serving
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
@@ -12,7 +12,7 @@ from openpersist.server.engine import ModelServer
 
 
 def named(name, **about):
-    engine = ScriptedEngine()
+    engine = Quiet()
     engine.model = name
     for key, value in about.items():
         setattr(engine, key, value)
@@ -64,13 +64,11 @@ def check(a, b):
 
 async def test_clients_are_told_who_else_gets_their_data(store):
     whisper = named("whisper", company="B", picked=False)
-    engines = named("ours"), named("theirs", company="A", ears=whisper, keeps_to_patterns=False)
+    engines = named("ours"), named("theirs", company="A", ears=whisper)
     async with serving(*engines, store=store) as url:
         address = url.replace("ws://", "http://").split("/v1/")[0] + "/v1/models"
         answer = await asyncio.to_thread(urllib.request.urlopen, address)
         ours, theirs = json.loads(answer.read())["data"]
-        with pytest.raises(InvalidStatus, match="404"):  # the browser agent needs answers held to a pattern
-            await connect(url.replace("model=test", "model=theirs"))
     assert (ours["sent_to"], theirs["sent_to"]) == ([], ["A", "B"])
     assert (ours["input_modalities"], theirs["input_modalities"]) == (
         ["text", "image"],
@@ -115,7 +113,7 @@ def test_only_a_server_that_keeps_prompts_can_read_ahead():
 async def test_whoever_connects_wakes_the_model_and_the_one_that_writes_down_speech(store):
     woken = []
 
-    class Sleeper(ScriptedEngine):
+    class Sleeper(Quiet):
         def wake(self):
             woken.append(self.model)
 

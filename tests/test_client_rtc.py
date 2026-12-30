@@ -50,7 +50,7 @@ async def test_the_model_sees_what_a_function_changed(store, kind):
         grey += 40
 
     engine = Talker(*[press_next() for _ in range(5)], ["Done."])
-    async with serving(engine, store=store, app="") as url, call(url, tools=[press]) as live:
+    async with serving(engine, store=store) as url, call(url, tools=[press]) as live:
         live.watch(lambda: wall(grey, kind=kind))
         while not live._socket.filmed:
             await asyncio.sleep(0.01)
@@ -69,7 +69,7 @@ async def test_what_was_said_is_all_there_before_the_answer(store, transport):
     """Over WebRTC, the sound and the request for an answer travel separately."""
     engine = Talker(["I heard you."], ["Twice."])
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url), pause=None, transport=transport) as live,
     ):
         for length, reply in ((3.01, "I heard you."), (0.95, "Twice.")):
@@ -87,7 +87,7 @@ async def test_what_was_said_is_all_there_before_the_answer(store, transport):
 
 async def test_lost_sound_is_sent_again(store):
     engine = Talker(["I heard you."])
-    async with serving(engine, store=store, app="") as url, call(url, rate=RATE, pause=None) as live:
+    async with serving(engine, store=store) as url, call(url, rate=RATE, pause=None) as live:
         transport, once = live._socket._video.transport, set()
         send, ours = transport._send_rtp, live._socket._peer.getSenders()[0]._ssrc.to_bytes(4)
 
@@ -112,7 +112,7 @@ def seconds(part):
 
 async def test_a_pause_in_speech_starts_an_answer(store):
     engine = Talker(["I heard you."])
-    async with serving(engine, store=store, app="") as url, call(url, rate=RATE) as live:
+    async with serving(engine, store=store) as url, call(url, rate=RATE) as live:
         await live.hear(sound(1) + sound(1.5, loud=False))
         async with asyncio.timeout(10):
             async for event in live:
@@ -124,7 +124,7 @@ async def test_a_pause_is_noticed_soon(store):
     """Sound that waits somewhere on the way makes every answer later."""
     engine = Talker(*[["Yes."] for _ in range(3)])
     ended, waited = 0.0, []
-    async with serving(engine, store=store, app="") as url, call(url, rate=RATE, pause=0.5) as live:
+    async with serving(engine, store=store) as url, call(url, rate=RATE, pause=0.5) as live:
 
         async def notice():
             async for event in live:
@@ -156,7 +156,7 @@ async def test_it_goes_on_after_the_server_was_gone(store, when):
 
     runs = when == "while the function runs"
     engine = Talker(press_next() if runs else [FOREVER], ["Done."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         port = int(place(url).rsplit(":")[-1])
         entered = call(url, tools=[press])
         live = await entered.__aenter__()
@@ -165,7 +165,7 @@ async def test_it_goes_on_after_the_server_was_gone(store, when):
         while not engine.prompts or (runs and not running.is_set()):
             await asyncio.sleep(0.01)
     go.set()  # it finishes while there is no server
-    async with serving(engine, store=store, port=port, app=""):
+    async with serving(engine, store=store, port=port):
         assert await asyncio.wait_for(asked, 10) == "Done."
         assert live.transport == "webrtc"
         await entered.__aexit__(None, None, None)
@@ -175,7 +175,7 @@ async def test_it_goes_on_after_the_server_was_gone(store, when):
 async def test_it_notices_a_connection_that_went_silent(store, monkeypatch):
     monkeypatch.setattr(rtc, "LISTEN", 0.05)
     engine = Talker(["Hi."])
-    async with serving(engine, store=store, app="") as url, call(url) as live:
+    async with serving(engine, store=store) as url, call(url) as live:
         first = live._socket
         monkeypatch.setattr(other_end, "ALIVE_EVERY", 60)
         async with asyncio.timeout(5):
@@ -192,7 +192,7 @@ async def test_it_uses_a_websocket_where_webrtc_cannot_connect(store, why, monke
         monkeypatch.setattr(rtc, "TO_CONNECT", 0.5)
         monkeypatch.setattr(other_end, "_tuned", lambda answer: answer.replace("a=ice-pwd:", "a=ice-pwd:_"))
     engine = Talker(["Hello."])
-    async with serving(engine, store=store, app="") as url, call(url) as live:
+    async with serving(engine, store=store) as url, call(url) as live:
         assert await live.ask("Hi") == "Hello."
         assert live.transport == "websocket"
 
@@ -208,7 +208,7 @@ async def test_it_connects_over_ipv6_on_windows(store, monkeypatch):
 
     monkeypatch.setattr(selector_events._SelectorDatagramTransport, "sendto", send_as_windows_does)
     monkeypatch.setattr(ice, "get_host_addresses", lambda **_: ["::1"])
-    async with serving(Talker(["Hi."]), store=store, app="") as url, call(url) as live:
+    async with serving(Talker(["Hi."]), store=store) as url, call(url) as live:
         assert await live.ask("Hello") == "Hi."
         assert live.transport == "webrtc"
 
@@ -233,13 +233,13 @@ async def test_it_connects_though_the_first_answers_get_lost(store, monkeypatch)
 
     monkeypatch.setattr(rtcsctptransport.RTCSctpTransport, "_send_chunk", lose_two)
     began = time.perf_counter()
-    async with serving(Talker(["Hi."]), store=store, app="") as url, call(url) as live:
+    async with serving(Talker(["Hi."]), store=store) as url, call(url) as live:
         assert live.transport == "webrtc" and len(lost) == 2
         assert time.perf_counter() - began < 3
 
 
 async def test_a_refusal_says_why(store):
-    async with serving(Talker(), store=store, app="") as url:
+    async with serving(Talker(), store=store) as url:
         with pytest.raises(openpersist.SessionError, match="unknown model"):
             async with openpersist.connect("other", server=place(url), transport="webrtc"):
                 pass
@@ -261,6 +261,35 @@ async def test_without_the_packages_it_says_what_to_install(monkeypatch):
 async def test_large_pictures_are_made_to_fit(store):
     engine, file = Talker(["Noise."]), io.BytesIO()
     Image.frombytes("RGB", (1600, 1600), os.urandom(1600 * 1600 * 3)).save(file, "PNG")
-    async with serving(engine, store=store, app="") as url, call(url) as live:
+    async with serving(engine, store=store) as url, call(url) as live:
         assert await live.ask("What is this?", file.getvalue(), wall(50)) == "Noise."
     assert len(pictures(engine.prompts[0])) == 2
+
+
+def test_a_picture_leaves_faster_on_a_line_that_takes_it():
+    encoder = rtc._Encoder()
+    pacer = rtc._Pacer(None, encoder, 1)
+    first = pacer.pace
+
+    def report(line):
+        pacer._used = pacer.pace
+        pacer.learn(min(line, pacer.pace))
+
+    for _ in range(10):
+        report(50e6)
+    assert 40e6 < pacer.pace <= 50e6
+    report(5e6)  # it got slower
+    assert pacer.pace == max(first, 4.5e6)
+    pacer.learn(0)  # nothing was large enough to tell
+    assert pacer.pace == max(first, 4.5e6)
+
+
+def test_a_lost_picture_ends_a_fast_pace():
+    encoder = rtc._Encoder()
+    pacer = rtc._Pacer(None, encoder, 1)
+    first, pacer._used = pacer.pace, pacer.pace
+    pacer.learn(first)
+    assert pacer.pace == 2 * first
+    encoder.losses += 1
+    pacer.learn(2 * first)
+    assert pacer.pace == first

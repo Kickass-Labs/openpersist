@@ -1,18 +1,21 @@
+import asyncio
 import json
+import re
 from contextlib import nullcontext, suppress
 
 import httpx
 import pytest
 
-from openpersist import actions
 from openpersist.server import engine as engines
 from openpersist.server.engine import (
+    THINK,
     VLLM,
     AskAgain,
     EngineError,
     InklingOnVLLM,
     InTurns,
     LlamaCpp,
+    Media,
     Ollama,
     OpenAIFormat,
     Piece,
@@ -21,19 +24,10 @@ from openpersist.server.engine import (
     TooMuch,
     Unavailable,
     Usage,
-    grammar,
+    as_json,
 )
 
 TOOL = {"name": "press", "description": "", "parameters": {"type": "object", "properties": {}}}
-
-
-def test_grammar_for_llama_cpp():
-    """Checked by hand against llama-server b13636, which accepts the full pattern and keeps to it."""
-    assert grammar(r'\{"a": (?:up|down)\}|x[^"\\\n]{1,200}') == (
-        r'root ::= "{\"a\": " ( "up" | "down" ) "}" | "x" [^"\\\n]{1,200}'
-    )
-    assert grammar(actions.NOTE) == r"root ::= [^ \n{}] [^\n{}]{14,399}"
-    assert grammar(actions.pattern()).startswith(r'root ::= "{\"action\": \"left_click\", ')
 
 
 async def test_what_a_remote_model_server_is_sent():
@@ -54,18 +48,13 @@ async def test_what_a_remote_model_server_is_sent():
 
 
 def test_inkling_is_held_to_one_answer_without_thinking():
-    """Checked by hand with xgrammar 0.2.9, which vLLM 0.35.0 uses: it takes an action or a note, and no thinking."""
-    engine = InklingOnVLLM("https://example.com", "m")
-    for pattern, kind in ((actions.pattern(), "regex"), (None, "any_text")):
-        options = engine._options(pattern, "acme")
-        assert options["cache_salt"] == "acme"
-        assert options["chat_template_kwargs"] == {"reasoning_effort": "none"}
-        [start, text, answer, end] = json.loads(options["structured_outputs"]["structural_tag"])["format"][
-            "elements"
-        ]
-        assert [m["token"] for m in (start, text, end)] == [200001, 200004, 200010]
-        assert answer["type"] == kind
-        assert answer.get("pattern") == pattern
+    """Checked by hand with xgrammar 0.2.9, which vLLM 0.35.0 uses: it takes an answer, and no thinking."""
+    options = InklingOnVLLM("https://example.com", "m")._options("acme")
+    assert options["cache_salt"] == "acme"
+    assert options["chat_template_kwargs"] == {"reasoning_effort": "none"}
+    held = json.loads(options["structured_outputs"]["structural_tag"])["format"]["elements"]
+    assert [m["token"] for m in (held[0], held[1], held[3])] == [200001, 200004, 200010]
+    assert held[2]["type"] == "any_text"
 
 
 def test_inkling_thinks_before_it_may_call_functions():
@@ -91,28 +80,73 @@ def test_inkling_thinks_before_it_may_call_functions():
 
 def test_a_model_may_think_for_as_long_as_it_was_given():
     for engine in (VLLM("https://example.com", "m"), LlamaCpp("https://example.com", "m")):
-        assert engine._options(None, "")["chat_template_kwargs"] == {"enable_thinking": False}
+        assert engine._options("")["chat_template_kwargs"] == {"enable_thinking": False}
         engine.thoughts = 60
-        assert engine._options(None, "")["chat_template_kwargs"] == {"enable_thinking": True}
-        held = engine._options(
-            actions.pattern(), ""
-        )  # as the browser agent asks, which wants the action at once
-        assert held["chat_template_kwargs"] == {"enable_thinking": False}
-        assert "thinking_token_budget" not in held
-    assert VLLM("https://example.com", "m")._options(None, "").get("thinking_token_budget") is None
+        assert engine._options("")["chat_template_kwargs"] == {"enable_thinking": True}
+    assert VLLM("https://example.com", "m")._options("").get("thinking_token_budget") is None
 
 
-def test_inkling_in_llama_cpp_goes_on_from_a_thought_about_a_result():
-    asked, result = {"role": "user", "content": "a"}, {"role": "tool", "content": "done"}
-    for name, thinks in (
-        ("inkling-2-mini", True),
-        ("Inkling-2-Mini-UD-Q4_K_XL", True),
-        ("gemma-4-12b", False),
-    ):
-        engine = LlamaCpp("http://127.0.0.1:1", name)
-        assert engine._request([asked], None, "", "")["messages"] == [asked]
-        added = engine._request([asked, result], None, "", "")["messages"][2:]
-        assert [message["role"] for message in added] == ["assistant"] * thinks
+def test_nothing_is_added_to_what_a_model_is_told():
+    said = [{"role": "user", "content": "a"}, {"role": "tool", "content": "done"}]
+    for name in ("inkling-2-mini", "gemma-4-12b"):
+        assert LlamaCpp("http://127.0.0.1:1", name)._request(said, "", "")["messages"] == said
+
+
+@pytest.mark.parametrize(
+    ("kind", "refuses", "sent"),
+    [
+        (VLLM, "", {"chat_template_kwargs": THINK | {"reasoning_effort": "high"}}),
+        (LlamaCpp, "", {"chat_template_kwargs": THINK | {"reasoning_effort": "high"}}),
+        (OpenAIFormat, "", {"reasoning_effort": "high"}),
+        (OpenAIFormat, "reasoning_effort", {"reasoning": {"effort": "high"}}),
+        (Ollama, "", {"think": "high"}),
+        (Ollama, '"think": "high"', {"think": True}),
+        (
+            Ollama,
+            '"think": "high" "think": true',
+            {"think": False},
+        ),  # it can't think, and answers all the same
+    ],
+)
+async def test_what_an_app_asks_for_is_sent_on(kind, refuses, sent):
+    asked = []
+
+    def answer(request):
+        body = json.loads(request.content)
+        if "messages" not in body:  # llama.cpp's own requests
+            return httpx.Response(404)
+        asked.append(body)
+        said = json.dumps(body)
+        if any(
+            part and part in said
+            for part in re.findall(r'"think": (?:"high"|true)|reasoning_effort', refuses)
+        ):
+            return httpx.Response(400, text="reasoning_effort or think value is not supported")
+        if kind is Ollama:
+            end = {"message": {"content": "ok"}, "done": True, "done_reason": "stop"}
+            return httpx.Response(200, text=json.dumps(end))
+        return httpx.Response(200, text=lines(delta(reasoning_content="Hm."), delta("stop", content="ok")))
+
+    engine = kind("http://127.0.0.1:1", "m")
+    engine._http._transport, engine._http._mounts = httpx.MockTransport(answer), {}
+    usual = engine.manner
+    while True:
+        try:
+            parts = [
+                p
+                async for p in engine.stream(
+                    [{"role": "user", "content": "a"}], [TOOL], temperature=0.7, effort="high"
+                )
+            ]
+            break
+        except AskAgain:
+            continue
+    assert (
+        parts[0] == "ok" and engine.manner == usual
+    )  # the thought was wanted, so nothing is learned from it
+    body = asked[-1]
+    assert {name: body[name] for name in sent} == sent
+    assert body.get("temperature", body.get("options", {}).get("temperature")) == 0.7
 
 
 def test_inkling_does_not_think_again_about_a_result():
@@ -224,6 +258,24 @@ async def test_a_call_ends_where_its_list_is_full(most, written, kept, size):
     got = [part async for part in engine.stream([], [steps(most)])]
     assert "".join(part.arguments for part in got if isinstance(part, Piece)) == kept
     assert got[-1] == [{"name": "press", "arguments": kept}]
+
+
+@pytest.mark.parametrize("more", [{"tool_calls": [{"index": 0, "function": {"arguments": "x"}}]}, {}])
+async def test_a_model_that_keeps_watching_need_not_stop_writing_by_itself(monkeypatch, more):
+    """Qwen4 35B wrote arguments that nobody asked for, or something that vLLM didn't pass on, for up to 21 s."""
+    monkeypatch.setattr(engines, "WAIT_ENDS", 0.1)
+    call = {"index": 0, "id": "a", "function": {"name": engines.WAIT, "arguments": '{"x": "'}}
+
+    async def endless():
+        yield lines(delta(tool_calls=[call])).removesuffix("data: [DONE]\n\n").encode()
+        while True:
+            yield lines(delta(**more)).removesuffix("data: [DONE]\n\n").encode()
+            await engines.asyncio.sleep(0.01)
+
+    engine = answered_by(VLLM("https://a", "m"), lambda _: httpx.Response(200, content=endless()))
+    async with engines.asyncio.timeout(5):
+        got = [part async for part in engine.stream([], [TOOL])]
+    assert got[-1] == [{"name": engines.WAIT, "arguments": "{}"}]
 
 
 @pytest.mark.parametrize("numbered", [True, False])
@@ -357,7 +409,7 @@ async def test_a_model_that_wants_turns_gets_them():
         before = json.dumps(talk)
         assert [part async for part in engine.stream(talk, [])] == ["ok"]
         assert json.dumps(talk) == before
-    joined = engine._request(talks[0], None, "", "")["messages"][1:]
+    joined = engine._request(talks[0], "", "")["messages"][1:]
     assert joined == [says("user", "a", "b", "c")]
 
 
@@ -470,7 +522,7 @@ async def test_vllm_with_mistrals_own_tokenizer_is_asked_without_a_template(know
     for _ in range(4):
         with suppress(AskAgain):
             assert [part async for part in engine.stream([], []) if isinstance(part, str)] == ["ok"]
-    assert engine._options(None, "") == engine.manner[0] == in_the_end
+    assert engine._options("") == engine.manner[0] == in_the_end
     # A session that asked at the same time as the first one is told to ask again, too.
     late = engine.refusal(400, "chat_template is not supported for Mistral tokenizers.", before)
     assert isinstance(late, AskAgain)
@@ -490,7 +542,7 @@ async def test_a_mistral_model_that_always_thinks_is_kept_at_the_least_thinking(
     for _ in range(5):
         with suppress(AskAgain):
             assert [part async for part in engine.stream([], []) if isinstance(part, str)] == ["ok"]
-    assert engine._options(None, "")["reasoning_effort"] == "low"
+    assert engine._options("")["reasoning_effort"] == "low"
     assert engine.always_thinks
     assert engine.thoughts == engines.A_THOUGHT
 
@@ -627,3 +679,38 @@ async def test_gemma_is_stopped_when_it_writes_nothing_but_empty_thoughts():
     engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), gemma)
     assert [part async for part in engine.stream([], [])] == []
     assert asked[0]["stop"] == ["<channel|><|channel>"]
+
+
+def test_a_picture_is_written_as_json_only_once():
+    picture = Media(type="image_url", image_url={"url": 'data:image/png;base64,AB"é'})
+    body = {"messages": [{"role": "user", "content": [picture, {"type": "text", "text": "Hé"}, picture]}]}
+    assert json.loads(as_json(body)) == body
+    assert picture.written() is picture.written()
+    picture["image_url"] = {"url": "data:image/png;base64,CD"}
+    assert json.loads(as_json(body)) == body
+
+
+async def test_a_connection_that_llama_cpp_is_about_to_close_is_not_used_again(monkeypatch):
+    """It hangs up after 5 seconds. A request at that moment was lost, and the model seemed to be away."""
+    assert LlamaCpp.kept_open < 5
+    connections = 0
+
+    async def serve(reader, writer):
+        nonlocal connections
+        connections += 1
+        with suppress(asyncio.IncompleteReadError, ConnectionError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+    server = await asyncio.start_server(serve, "127.0.0.1")
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(LlamaCpp, "kept_open", 0.1)
+    engine = LlamaCpp(f"http://127.0.0.1:{port}", "a")
+    await engine._http.get("/")
+    await engine._http.get("/")
+    assert connections == 1
+    await asyncio.sleep(0.2)
+    await engine._http.get("/")
+    assert connections == 2
+    await engine.close()
+    server.close()

@@ -37,7 +37,7 @@ def seen(prompt):
 
 async def test_deleted_pictures_are_gone_from_the_prompt_also_after_a_restart(store):
     engine = Talker(["One."], ["Two."], ["Three."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await picture(socket, "a")
@@ -81,7 +81,7 @@ async def test_deleting_while_an_answer_is_written_keeps_what_came_after_it(stor
             yield part
 
     engine.stream = stream
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await picture(socket, "a")
@@ -105,7 +105,7 @@ async def test_deleting_while_an_answer_is_written_keeps_what_came_after_it(stor
 
 async def test_a_deleted_call_takes_its_result_along(store):
     engine = Talker([press("Export")], ["Done."], [press("Save")], ["Hi."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await type_text(socket, "Export it")
@@ -127,7 +127,7 @@ async def test_a_deleted_call_takes_its_result_along(store):
 
 async def test_a_deleted_result_leaves_the_call(store):
     engine = Talker([press("Export")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Export it")
         call = (await ask(socket))["output"][0]
@@ -142,7 +142,7 @@ async def test_a_deleted_result_leaves_the_call(store):
 
 async def test_items_can_be_looked_up_and_keep_their_ids(store):
     engine = Talker(["Hello.", press("Export")])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await speak(socket, sound(0.4) + sound(0.6, loud=False))
@@ -163,7 +163,7 @@ async def test_items_can_be_looked_up_and_keep_their_ids(store):
 
 async def test_asking_for_speech_keeps_everything_else(store):
     engine = Talker(["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         asked = {"instructions": "Help.", "tools": [PRESS], "output_modalities": ["audio"]}
         asked["audio"] = {"output": {"voice": "marin"}}
@@ -175,7 +175,7 @@ async def test_asking_for_speech_keeps_everything_else(store):
 
 async def test_what_is_not_supported_is_named_and_the_rest_applies(store):
     engine = Talker(["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         asked = {"instructions": "Help.", "tracing": "auto", "prompt": None}
         turns = {"type": "semantic_vad", "eagerness": "low", "create_response": False}
@@ -203,7 +203,7 @@ async def test_what_is_not_supported_is_named_and_the_rest_applies(store):
 async def test_settings_of_the_first_version_are_understood(store):
     engine = Talker([press("b")], ["Done."])
     nested = {"type": "function", "function": {k: v for k, v in PRESS.items() if k != "type"}}
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         asked = {"modalities": ["text"], "tools": [nested], "max_response_output_tokens": 50}
         asked |= {"input_audio_format": "pcm16", "turn_detection": None, "temperature": 0.8, "voice": "alloy"}
@@ -213,7 +213,7 @@ async def test_settings_of_the_first_version_are_understood(store):
         session = (await receive(socket))["session"]
         assert session["tools"] == [PRESS] and session["max_output_tokens"] == 50
         assert session["audio"]["input"]["turn_detection"] is None  # it says itself when someone is done
-        assert session["not_supported"] == ["temperature"]
+        assert (session["temperature"], session["not_supported"]) == (0.8, [])
         await send(socket, "response.create", response={"modalities": ["text"]})
         events = await until(socket, "response.done")
         assert "error" not in [e["type"] for e in events]
@@ -223,7 +223,7 @@ async def test_a_client_of_the_first_version_gets_its_names(store):
     engine = Talker(["Hi."])
     headers = {"OpenAI-Beta": "realtime=v1"}
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         connect(url, additional_headers=headers) as socket,
     ):
         assert (await receive(socket))["session"]["modalities"] == ["text"]
@@ -237,7 +237,7 @@ async def test_a_client_of_the_first_version_gets_its_names(store):
 
 async def test_a_picture_may_come_without_its_kind(store):
     engine = Talker(["A picture."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await send(socket, "input_image_buffer.append", image="/9j/4AAQ")
         await ask(socket)
@@ -248,7 +248,7 @@ async def test_a_picture_may_come_without_its_kind(store):
 
 
 async def test_the_name_of_an_openai_model_means_the_first_one_here(store):
-    async with serving(Talker(["Hi."]), store=store, app="") as url:
+    async with serving(Talker(["Hi."]), store=store) as url:
         for name in ("gpt-realtime", "gpt-realtime-2.1", "gpt-4o-realtime-preview", "gpt-audio-1.5"):
             async with connect(url.replace("model=test", f"model={name}")) as socket:
                 assert (await receive(socket))["session"]["model"] == "test"
@@ -258,7 +258,7 @@ async def test_the_name_of_an_openai_model_means_the_first_one_here(store):
 
 async def test_a_call_is_an_item_before_it_is_to_be_carried_out(store):
     async with (
-        serving(Talker([press("b")]), store=store, app="") as url,
+        serving(Talker([press("b")]), store=store) as url,
         connect(url) as socket,
     ):
         await begin(socket, tools=[PRESS])
@@ -270,7 +270,7 @@ async def test_a_call_is_an_item_before_it_is_to_be_carried_out(store):
 
 async def test_the_app_can_say_which_tools_to_use_and_how_much_to_write(store):
     engine = Talker(*[["Hi."]] * 6)
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket, tools=[PRESS, OPEN], tool_choice="required", max_output_tokens=100)
             await show(socket, "one")
@@ -289,7 +289,7 @@ async def test_the_app_can_say_which_tools_to_use_and_how_much_to_write(store):
 
 async def test_an_answer_that_is_cut_short_says_so(store):
     engine = Talker(["Once upon", TooLong("the answer was too long")], [" a time."], ["The end."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await type_text(socket, "Tell me a story")
         done = await ask(socket, max_output_tokens=2)
@@ -304,7 +304,7 @@ async def test_an_answer_that_is_cut_short_says_so(store):
 
 async def test_an_earlier_conversation_can_be_loaded(store):
     engine = Talker(["Tea again?"], ["Yes."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             for role, kind, text in (
@@ -328,7 +328,7 @@ async def test_an_earlier_conversation_can_be_loaded(store):
 
 
 async def test_a_place_in_the_conversation_that_we_cannot_give_is_named(store):
-    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(), store=store) as url, connect(url) as socket:
         await begin(socket)
         content = [{"type": "input_text", "text": "Hi"}]
         for id, after, named in (("a", "root", False), ("b", "a", False), ("c", "a", True)):
@@ -341,7 +341,7 @@ async def test_a_place_in_the_conversation_that_we_cannot_give_is_named(store):
 
 async def test_a_model_that_calls_what_it_was_not_given_fails(store):
     engine = Talker([press("Export")], [press("Export")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         assert (await ask(socket, tool_choice="none"))["status"] == "failed"
 
@@ -349,7 +349,7 @@ async def test_a_model_that_calls_what_it_was_not_given_fails(store):
 async def test_a_long_recording_that_was_written_down_keeps_its_place(store):
     """Two recordings of one item become one text, and what was said after it must not move."""
     engine = Talker(["One."], ["Two."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket, audio={"input": {"turn_detection": None}})
             for _ in range(4):

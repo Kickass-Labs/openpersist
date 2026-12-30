@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import threading
 
 import numpy
 import pytest
@@ -12,6 +13,8 @@ from test_early import PRESS, asked, listening
 from websockets.asyncio.client import connect
 
 import openpersist
+from openpersist.server import conversation, words
+from openpersist.server.engine import EngineError
 from openpersist.server.models import load
 from openpersist.server.words import Resampler, Words
 
@@ -65,7 +68,7 @@ def engine_with(*answers, hears=False):
 
 async def test_words_come_while_they_are_spoken_and_are_there_for_the_answer(store):
     engine = engine_with(["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.6))
         first = (await until(socket, DELTA))[-1]  # and nobody has stopped speaking
@@ -76,12 +79,12 @@ async def test_words_come_while_they_are_spoken_and_are_there_for_the_answer(sto
         assert done["transcript"] == words.strip() and done["item_id"] == first["item_id"]
         assert done["transcript"].startswith("w1 w2 w3 w4")
     assert engine.prompts[0][-1]["content"] == [{"type": "text", "text": done["transcript"]}]
-    assert len(engine.ears._recognizer.streams) == 1 and not engine.recordings
+    assert len(engine.ears._recognizer.result().streams) == 1 and not engine.recordings
 
 
 async def test_the_model_acts_on_words_while_someone_speaks(store):
     engine = engine_with([WAIT], [press("A")], *([WAIT] for _ in range(9)))
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         await send(socket, "session.update", session={"tools": [PRESS], "audio": listening()})
         await speak(socket, sound(0.6))
@@ -89,12 +92,12 @@ async def test_the_model_acts_on_words_while_someone_speaks(store):
         await speak(socket, sound(0.6))
         the_call(await until(socket, "response.done"))
     assert "w1 w2" in json.dumps(engine.prompts[0])
-    assert len(engine.ears._recognizer.streams) == 1
+    assert len(engine.ears._recognizer.result().streams) == 1
 
 
 async def test_a_recording_that_the_app_ends_itself_is_written_down_too(store):
     engine = engine_with(["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": {"turn_detection": None}})
         await speak(socket, sound(1))
         await send(socket, "input_audio_buffer.commit")
@@ -105,7 +108,7 @@ async def test_a_recording_that_the_app_ends_itself_is_written_down_too(store):
 
 async def test_cleared_sound_leaves_no_words(store):
     engine = engine_with(["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, audio={"input": {"turn_detection": None}})
         await speak(socket, sound(2))
         await send(socket, "input_audio_buffer.clear")
@@ -118,7 +121,7 @@ async def test_cleared_sound_leaves_no_words(store):
 async def test_a_speech_model_that_fails_is_reported(store, monkeypatch):
     monkeypatch.setattr(Stream, "broken", True)
     engine = engine_with(["Pardon?"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(1) + QUIET)
         events = await until(socket, "response.done")
@@ -150,7 +153,7 @@ def test_a_folder_without_a_model_is_named(tmp_path):
 
 async def test_an_app_can_say_which_language_is_spoken(store):
     engine = engine_with(["Fertig."], ["Fertig."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = (await begin(socket, audio={"input": {"transcription": {"language": "de"}}}))["id"]
             await speak(socket, sound(0.6) + QUIET)
@@ -162,29 +165,29 @@ async def test_an_app_can_say_which_language_is_spoken(store):
         async with connect(f"{url}{'&' if '?' in url else '?'}session={session}") as socket:
             described = (await receive(socket))["session"]
             assert described["audio"]["input"]["transcription"]["language"] == "de"
-    assert engine.ears._recognizer.streams[0].language == "de"
+    assert engine.ears._recognizer.result().streams[0].language == "de"
 
 
 async def test_without_a_language_the_model_finds_out(store):
     engine = engine_with(["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.6) + QUIET)
         await until(socket, "response.done")
-    assert engine.ears._recognizer.streams[0].language == "auto"
+    assert engine.ears._recognizer.result().streams[0].language == "auto"
 
 
 async def test_the_python_client_can_name_the_language(store):
     engine, deaf = engine_with(["Fertig."]), Talker(["Done."])
     for one in (engine, deaf):  # a server that can't use it goes on without it
         async with (
-            serving(one, store=store, app="") as url,
+            serving(one, store=store) as url,
             openpersist.connect("test", server=url.split("/v1/")[0], language="de") as live,
         ):
             assert await live.ask("Hi")
             await live.hear(sound(0.6) + QUIET)
             await asyncio.sleep(0.2)
-    assert engine.ears._recognizer.streams[0].language == "de"
+    assert engine.ears._recognizer.result().streams[0].language == "de"
 
 
 @pytest.mark.parametrize("rate", [8_000, 22_050, 24_000, 44_100, 48_000])
@@ -201,3 +204,102 @@ def test_sound_keeps_its_pitch_and_loudness_at_the_rate_of_the_model(rate):
 def test_what_the_model_cannot_hold_does_not_come_back_as_another_tone():
     high = numpy.sin(2 * numpy.pi * 10_000 * numpy.arange(24_000) / 24_000).astype(numpy.float32)
     assert abs(Resampler(24_000)(high))[200:].max() < 0.02
+
+
+def ready(*answers):
+    """A model on one's own graphics card, so that it may begin before it is certain that someone has finished."""
+    engine = engine_with(*answers)
+    engine.ahead, engine.reads = True, []
+
+    async def read_ahead(messages, tools, customer="", session=""):
+        engine.reads.append(messages)
+
+    engine.read_ahead = read_ahead
+    return engine
+
+
+async def slowly(socket, *sounds):
+    for pcm in sounds:
+        for i in range(0, len(pcm), RATE // 25 * 2):
+            await speak(socket, pcm[i : i + RATE // 25 * 2])
+            await asyncio.sleep(0.04)
+
+
+async def test_the_model_begins_in_the_pause_that_may_be_the_end(store):
+    engine = ready(["Done."])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket)
+        await slowly(socket, sound(0.6), sound(0.4, loud=False))
+        await asked(engine, 1)  # and the pause is not over
+        await speak(socket, sound(0.3, loud=False))
+        events = await until(socket, "response.done")
+        said = events[-1]["response"]["output"][0]["content"][0]["text"]
+        kinds = [event["type"] for event in events]
+        assert kinds.index("input_audio_buffer.committed") < kinds.index("response.created")
+    assert said == "Done." and len(engine.prompts) == 1
+
+
+async def test_an_answer_that_began_too_soon_is_never_heard_of(store):
+    engine = ready(["Too soon."], ["Done."])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket)
+        await slowly(socket, sound(0.6), sound(0.4, loud=False))
+        await asked(engine, 1)
+        await slowly(socket, sound(0.6), QUIET)
+        events = await until(socket, "response.done")
+        assert "Too soon" not in json.dumps(events)
+        assert events[-1]["response"]["output"][0]["content"][0]["text"] == "Done."
+    first, last = (json.dumps(engine.prompts[i][-1]) for i in (0, -1))
+    assert len(last) > len(first)
+
+
+async def test_a_new_picture_makes_a_guess_wrong(store):
+    engine = ready(["Too soon."], ["Done."])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket)
+        await slowly(socket, sound(0.6), sound(0.4, loud=False))
+        await asked(engine, 1)
+        await send(socket, "input_image_buffer.append", image="data:image/png;base64,bmV3")
+        await speak(socket, sound(0.3, loud=False))
+        events = await until(socket, "response.done")
+        assert events[-1]["response"]["output"][0]["content"][0]["text"] == "Done."
+
+
+async def test_a_pause_in_the_middle_loses_no_sound():
+    following = writer().follow(RATE)
+    following.hear(sound(0.4), 0)
+    following.hear(sound(0.2, loud=False), 0.2)
+    await following.now()
+    assert following.over
+    before = following._stream.heard
+    following.hear(sound(0.1), 0.23)  # a soft beginning, taken for silence
+    following.hear(sound(0.4), 0)
+    await following.now()
+    assert not following.over and following._stream.heard - before == pytest.approx(0.5, abs=0.02)
+
+
+async def test_what_is_said_before_the_speech_model_is_here_is_answered_once_it_is(store, monkeypatch):
+    here = threading.Event()
+    monkeypatch.setattr(words, "_load", lambda folder, threads: Recognizer())
+    monkeypatch.setattr(conversation, "TELL_AFTER", 0)
+    engine = Talker(["Yes."])
+    engine.hears, engine.ears = False, Words("", "words", get=here.wait)
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket)
+        await speak(socket, sound(0.7) + QUIET)
+        told = await until(socket, "error")
+        assert "The answer comes once it can" in told[-1]["error"]["message"]
+        here.set()
+        events = await until(socket, "response.done")
+        assert [e["transcript"] for e in events if e["type"] == DONE] == ["w1 w2 w3"]
+
+
+async def test_a_speech_model_that_never_comes_is_said(monkeypatch):
+    def offline():
+        raise OSError("no network")
+
+    ears = Words("", "words", get=offline)
+    with pytest.raises(EngineError, match="no network"):
+        await ears.loaded()
+    with pytest.raises(EngineError, match="no network"):
+        await ears.follow(16_000).now()

@@ -28,23 +28,39 @@ console.log(await live.ask("Who is there?"));
 
 | | |
 | --- | --- |
-| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL. `watch(source, { every: 2 })` looks every 2 seconds |
+| `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL or the bytes of a JPEG or PNG. `watch(source, { every: 2 })` looks every 2 seconds |
 | `listen(stream)` | Let it hear a stream, or the microphone if you give none |
+| `hear(pcm)` | Let it hear other sound: 16-bit mono samples, 24,000 a second unless you set `rate` in `connect` |
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer. Both take `{ pictures: [...] }`, and `say` also `{ answer: false }`, which asks for no answer yet |
-| `answer()`, `stop()` | Ask for an answer now, or stop the one being written and its calls that have not begun |
+| `answer()`, `stop()` | Ask for an answer now, or stop the one being written and all calls that have not begun |
 | `change(instructions)` | Give it a new job partway through |
 | `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed`, with an `error`, means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |
 
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
-Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time).
+Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time). The model doesn't wait for one with `background: true`, and [is told once it has ended](python.md#let-something-run-in-the-background). One with `aims: true` takes a place on the screen as `x` and `y`, from 0 to 1000, and [only runs if the screen hasn't changed there](python.md#click-where-the-model-says). `aims: [1280, 720]` asks for pixels of a picture that large.
+
+If someone speaks up while several calls wait for their turn, those that have not begun are not carried out, and the model decides again.
+
+`oneAtATime: true` and `screens: 1` do [the same as in Python](python.md#connect).
 
 The server finds out by itself which language is spoken. If you know it, say so with `language: "de"`. That helps if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` does, and is ignored otherwise.
 
 `run` gets the arguments as one object. What it returns is what the model learns, and if it throws, the model is told `failed: ...`. For something that your backend does, let `run` call it with `fetch`.
 
-Without `model`, you get the server's first one. `watch` and `listen` return a function that stops them. The page connects again by itself after a break.
+Without `model`, you get the server's first one. `watch` and `listen` return a function that stops them. The page connects again by itself after a break of up to a day, and what was said in its last minute is heard then.
+
+## Without a browser
+
+The same file runs in Node 22 or newer. Electron's main process is built on Node too, but we haven't tried it there yet. There is no camera or microphone there, so give it bytes:
+
+```js
+live.watch(async () => (await takeScreenshot()).toJPEG(80)); // a JPEG or PNG
+await live.hear(samples); // 16-bit mono sound, in small pieces as it comes in
+```
+
+It has to know that it is a module: name it `openpersist.mjs`, or set `"type": "module"` in your `package.json`. It goes over a WebSocket there.
 
 ## Over WebRTC
 
@@ -82,23 +98,10 @@ curl -X POST "https://live.example.com/v1/realtime/client_secrets?seconds=60" -H
 {"value": "ek_...", "expires_at": 1798012345}
 ```
 
-**Hand the page only what is in `value`**, the text that begins with `ek_`, and not the whole answer. In Python, for example:
+**Hand the page only what is in `value`**, the text that begins with `ek_`, and not the whole answer. In Python, one call does it, with `OPENPERSIST_SERVER` and `OPENPERSIST_KEY` set:
 
 ```python
-import json
-import os
-import urllib.request
-
-
-def live_key() -> str:
-    server = os.environ["OPENPERSIST_SERVER"].replace("ws", "http", 1)  # wss://... becomes https://...
-    request = urllib.request.Request(
-        f"{server}/v1/realtime/client_secrets",
-        method="POST",
-        headers={"Authorization": f"Bearer {os.environ['OPENPERSIST_KEY']}"},
-    )
-    with urllib.request.urlopen(request) as answer:
-        return json.load(answer)["value"]
+openpersist.short_key()  # "ek_..."
 ```
 
 - It lasts 60 seconds unless you say otherwise, from 10 to 3600. A session that is already open goes on after that.

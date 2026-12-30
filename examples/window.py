@@ -1,12 +1,18 @@
-"""One browser window on this computer: takes its picture and carries out actions in it."""
+"""One browser window on this computer, and the functions with which a model can use it. See browser.py and talk.py."""
 
+import asyncio
 import re
-from typing import Self
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Literal, Self
 
 from playwright.async_api import BrowserContext, Page, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
 WIDTH, HEIGHT = 1280, 736
+SETTLE = 0.3  # seconds a page gets to react before we say whether it changed
+
+X = Annotated[int, "0 is the left edge and 1000 the right", {"minimum": 0, "maximum": 1000}]
+Y = Annotated[int, "0 is the top and 1000 the bottom", {"minimum": 0, "maximum": 1000}]
 
 # Words on a button that make a press worth a person's yes. Matched on whole words.
 RISKY = re.compile(
@@ -109,3 +115,49 @@ class Browser:
 def _point(arguments: dict) -> tuple[float, float]:
     """From the model's 0-1000 scale to a pixel inside the window."""
     return min(arguments["x"] * WIDTH / 1000, WIDTH - 1), min(arguments["y"] * HEIGHT / 1000, HEIGHT - 1)
+
+
+def said(name: str, arguments: dict, output: str) -> None:
+    print(f"{name} {arguments}: {output}", flush=True)
+
+
+def functions(browser: Browser, approve: Callable[[str], Awaitable[bool]], after=said) -> list:
+    """What the model can do in the window. `approve` is given the words on a button before a risky press, and `after`
+    is called with each action and what came of it."""
+
+    async def act(name: str, **arguments) -> str:
+        output = await try_to(name, arguments)
+        after(name, arguments, output)
+        return output
+
+    async def try_to(name: str, arguments: dict) -> str:
+        try:
+            if label := await browser.risk(name, arguments):
+                if not await approve(label):
+                    return f'refused: the user does not want "{label}" to be pressed'
+                if await browser.risk(name, arguments) != label:  # the yes was for something else
+                    return "not done: the screen changed while the user was deciding"
+            before = await browser.picture()
+            await browser.act(name, arguments)
+            await asyncio.sleep(SETTLE)
+            return "ok" if await browser.picture() != before else "done, but the screen did not change"
+        except PlaywrightError as e:
+            return f"failed: {str(e).splitlines()[0][:200]}"
+
+    async def click(x: X, y: Y) -> str:
+        """Press at a point in the window."""
+        return await act("click", x=x, y=y)
+
+    async def type(text: str) -> str:
+        """Type into the field that has focus."""
+        return await act("type", text=text)
+
+    async def key(key: Literal["Enter", "Tab", "Escape", "Backspace"]) -> str:
+        """Press a key."""
+        return await act("key", key=key)
+
+    async def scroll(direction: Literal["up", "down"]) -> str:
+        """Scroll the page."""
+        return await act("scroll", direction=direction)
+
+    return [click, type, key, scroll]

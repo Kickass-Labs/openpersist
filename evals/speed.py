@@ -20,9 +20,9 @@ COLOURS = {"red": (200, 0, 0), "green": (20, 160, 60), "blue": (30, 70, 220), "y
 W, H = 1280, 736
 
 
-def picture(colour: str) -> bytes:
+def picture(colour: str, chance=random) -> bytes:
     """A grey screen with one coloured button, somewhere else each time."""
-    x, y = random.randrange(0, W - 300), random.randrange(0, H - 120)
+    x, y = chance.randrange(0, W - 300), chance.randrange(0, H - 120)
     plain, button = b"\xe8\xe8\xec" * W, bytes(COLOURS[colour])
     row = plain[: 3 * x] + button * 300 + plain[3 * (x + 300) :]
     rows = b"".join(b"\0" + (row if y <= i < y + 120 else plain) for i in range(H))
@@ -46,7 +46,7 @@ async def main() -> None:
     p.add_argument("--speech", help="a 16-bit mono WAV of a question")
     p.add_argument("--seed", type=int, default=1, help="another one gives other pictures")
     a = p.parse_args()
-    random.seed(a.seed)
+    chance = random.Random(a.seed)  # its own, because websockets takes numbers from the common one
     pressed = []
 
     async def press(colour: str) -> str:
@@ -70,16 +70,18 @@ async def main() -> None:
         reading = asyncio.create_task(read())
 
         async def following(seconds: float = 60):
-            """Events as they come, with their times. Ends after this many seconds without one."""
+            """Events as they come, with their times. Ends after this many seconds, also if there are always more: a model
+            that keeps watching a screen where nothing changes is asked again and again."""
+            end = time.perf_counter() + seconds
             while True:
                 try:
-                    yield await asyncio.wait_for(events.get(), seconds)
+                    yield await asyncio.wait_for(events.get(), max(0, end - time.perf_counter()))
                 except TimeoutError:
                     return
 
         for i in range(a.rounds):
-            colour, before = random.choice(list(COLOURS)), len(pressed)
-            await live.see(picture(colour))
+            colour, before = chance.choice(list(COLOURS)), len(pressed)
+            await live.see(picture(colour, chance))
             while not events.empty():
                 events.get_nowait()
             asked = time.perf_counter()

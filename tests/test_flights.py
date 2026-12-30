@@ -2,16 +2,20 @@
 
 import asyncio
 import json
-import re
 
 import flights
 import pytest
-from answers import DONE, WAIT, click
 from service import serving
+from window import Browser
 
-from openpersist import actions
-from openpersist.client.browser import Browser
-from openpersist.server.engine import ModelServer, Reply
+from openpersist.server.engine import ModelServer
+
+DONE, WAIT = "Done.", ("keep_watching", {})
+
+
+def click(x, y):
+    return "click", {"x": x, "y": y}
+
 
 # Where an element is on the model's 0-1000 scale, or which way to scroll to it. Null if the page does not have it now.
 PLACE = """(find) => {
@@ -35,23 +39,24 @@ class Traveller(ModelServer):
         self.task = task
         self.browser = None
 
-    async def complete(self, messages, max_tokens, pattern=None, customer="", session=""):
-        if pattern == actions.NOTE:
-            return Reply("noted")
+    async def stream(self, messages, tools, customer="", session="", **options):
         corrected = self.task.corrected
         told = corrected and corrected.goal in json.dumps(messages)
         state = await flights.state_of(self.browser)
         answer = await self.next(corrected if told else self.task.trip, state)
-        assert re.fullmatch(pattern, answer), f"the model could not have answered {answer}"
-        return Reply(answer)
+        if isinstance(answer, str):
+            yield answer
+        else:
+            assert answer[0] in [tool["name"] for tool in tools]
+            yield [{"name": answer[0], "arguments": json.dumps(answer[1])}]
 
-    async def click(self, **find) -> str | None:
+    async def click(self, **find) -> tuple | None:
         place = await self.browser.page.evaluate(PLACE, find)
         if isinstance(place, str):
-            return json.dumps({"action": "scroll", "direction": place})
+            return "scroll", {"direction": place}
         return place and click(*place)
 
-    async def next(self, trip, state) -> str:
+    async def next(self, trip, state) -> str | tuple:
         if state["popup"] == "open":
             return await self.click(css="#no-alerts")
         if state["trip"] != "One way":
@@ -64,7 +69,7 @@ class Traveller(ModelServer):
                     return await self.click(css=f"#{side} + .menu button") or WAIT
                 focused = await self.browser.page.evaluate("document.activeElement.id")
                 if focused == side:
-                    return json.dumps({"action": "type", "text": code})
+                    return "type", {"text": code}
                 return await self.click(css=f"#{side}")
         if state["depart"] != trip.depart:
             day = await self.click(label=flights.written(trip.depart))
@@ -81,7 +86,7 @@ class Traveller(ModelServer):
     def choose(self, trip, state) -> dict:
         return trip.best(self.task.flights[trip.key], state["sold"])
 
-    async def review(self, trip, state) -> str:
+    async def review(self, trip, state) -> str | tuple:
         return DONE
 
 

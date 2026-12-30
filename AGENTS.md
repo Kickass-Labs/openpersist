@@ -30,6 +30,8 @@ ruff check . && ruff format --check .
 ## Rules
 
 - The connection follows OpenAI's Realtime format. What is ours is named as ours in `docs/protocol.md`.
+- Tell the model facts about its session, never what to do. That is up to the app.
+- `openpersist connect` changes where an agent's requests go, never its instructions.
 - No tricks for a single agent or model, except in `engine.py`, `platforms.py` and `agents.py`.
 - Add a test that fails without your change.
 - If a change alters what someone sees or types, change its page in `docs/` too, and `skills/openpersist/SKILL.md` if it says so there.

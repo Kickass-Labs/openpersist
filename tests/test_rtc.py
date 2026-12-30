@@ -132,7 +132,7 @@ async def test_it_sees_hears_and_acts_and_sees_what_that_changed(store, entry):
     engine, (door, key) = Talker([press("Export")], ["Done."]), entry
     wall = Wall()
     async with (
-        serving(engine, store=store, door=door, app="") as url,
+        serving(engine, store=store, door=door) as url,
         calling(url, wall, Voice(), key=key) as client,
     ):
         await client.until("session.created")
@@ -155,7 +155,7 @@ async def test_it_sees_hears_and_acts_and_sees_what_that_changed(store, entry):
 
 async def test_a_session_moves_between_the_two_ways(store, entry):
     engine, (door, key) = Talker(["Hello."], ["Still here."], ["Here too."]), entry
-    async with serving(engine, store=store, door=door, app="") as url, calling(url, key=key) as client:
+    async with serving(engine, store=store, door=door) as url, calling(url, key=key) as client:
         id = (await client.until("session.created"))["session"]["id"]
         client.send("conversation.item.create", item=HI)
         client.send("response.create")
@@ -176,7 +176,7 @@ async def test_a_session_moves_between_the_two_ways(store, entry):
 
 
 async def test_the_server_says_goodbye(store):
-    async with serving(Talker(), store=store, app="") as url:
+    async with serving(Talker(), store=store) as url:
         opened = calling(url)
         client = await opened.__aenter__()
         await client.until("session.created")
@@ -185,7 +185,7 @@ async def test_the_server_says_goodbye(store):
 
 
 async def test_a_place_is_free_again_after_the_client_left(store):
-    async with serving(Talker(), store=store, app="", max_sessions=1) as url:
+    async with serving(Talker(), store=store, max_sessions=1) as url:
         for _ in range(3):
             async with calling(url) as client:
                 await client.until("session.created")
@@ -195,7 +195,7 @@ async def test_a_place_is_free_again_after_the_client_left(store):
 
 async def test_what_is_refused(store):
     page = {"Origin": "https://page.example"}
-    async with serving(Talker(), store=store, app="", origins=["https://good.example"]) as url:
+    async with serving(Talker(), store=store, origins=["https://good.example"]) as url:
 
         async def ask(url, body=b"nonsense", **more):
             return await asyncio.to_thread(post, url, body, **more)
@@ -229,14 +229,14 @@ async def test_the_server_that_helps_is_asked_for_each_time(store, monkeypatch):
         seen.append(candidate.ip)
 
     monkeypatch.setattr(RTCPeerConnection, "addIceCandidate", guess)
-    async with serving(Talker(["Hi"]), store=store, app="", door=Helped()) as url, calling(url) as client:
+    async with serving(Talker(["Hi"]), store=store, door=Helped()) as url, calling(url) as client:
         await client.until("session.created")  # the relay doesn't answer, but here there is a direct way
     assert seen == ["127.0.0.1"]
 
 
 async def test_without_the_package_it_says_so(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.app.rtc", None)
-    async with serving(Talker(), store=store, app="") as url:
+    async with serving(Talker(), store=store) as url:
         status, _, text = await asyncio.to_thread(post, url, b"x")
         assert status == 501 and "WebSocket" in text
 
@@ -269,7 +269,7 @@ async def test_a_picture_that_only_got_sharper_is_shown_once_more():
 async def test_all_sessions_share_one_udp_port(store):
     """So that one port is all that a firewall has to let in. It has the number of the service's own."""
     engine = Talker(*[["Yes."] for _ in range(4)])
-    async with serving(engine, store=store, max_sessions=3, app="") as url:
+    async with serving(engine, store=store, max_sessions=3) as url:
         port = urlsplit(url).port
         async with calling(url) as first, calling(url) as second:
             for client in (first, second):
@@ -280,7 +280,7 @@ async def test_all_sessions_share_one_udp_port(store):
 
 
 async def test_another_program_may_have_the_udp_port(store):
-    async with serving(Talker(["Yes."]), store=store, app="") as url:
+    async with serving(Talker(["Yes."]), store=store) as url:
         port = urlsplit(url).port
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
             other.bind(("0.0.0.0", port))
@@ -290,7 +290,7 @@ async def test_another_program_may_have_the_udp_port(store):
 
 async def test_the_answer_names_the_address_that_the_client_used(store):
     """At a cloud provider or in a container, a machine doesn't know its own public address, but its clients do."""
-    async with serving(Talker(["Yes."], ["Yes."]), store=store, app="") as url:
+    async with serving(Talker(["Yes."], ["Yes."]), store=store) as url:
         async with calling(url, host="203.0.113.7:443") as client:
             assert ("203.0.113.7", str(urlsplit(url).port)) in client.places
             await ask(client)
@@ -309,7 +309,7 @@ async def test_a_client_can_name_the_first_frame_that_counts(store, monkeypatch)
     """Guessing it from when things came needs a margin, which is most of the time that an answer takes."""
     monkeypatch.setattr(rtc, "MARGIN", 1.4)  # so that a guess would take that long
     engine, wall = Talker([press("Export")], ["Done."], [press("Export")], ["Done."]), Wall()
-    async with serving(engine, store=store, app="") as url, calling(url, wall) as client:
+    async with serving(engine, store=store) as url, calling(url, wall) as client:
         await client.until("session.created")
         client.send("session.update", session={"tools": [TOOL]})
         if "input_image_buffer.video_started" not in client.passed:  # it may come before the session
@@ -377,3 +377,13 @@ def test_a_still_screen_does_not_slow_down_what_comes_next():
     for now in range(13_000, 60_000, 500):
         rate.update(BandwidthUsage.NORMAL, 20_000, now)
     assert rate.update(BandwidthUsage.NORMAL, 20_000, 60_000) == rtc.MOST_BITS
+
+
+def test_the_packets_of_a_picture_say_how_fast_the_line_is():
+    trains = rtc.Trains()
+    for i in range(50):  # 1,000 bytes each millisecond
+        trains.add(1, 1_000, i / 1_000)
+    trains.add(2, 1_000, 1)  # too small to tell
+    trains.add(2, 1_000, 1)
+    assert trains.bits() == 8_000_000
+    assert trains.bits() == 0

@@ -13,7 +13,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | Option | Meaning |
 | --- | --- |
 | `--model NAME` | [One of these](models.md#which-one-to-take), another one that `openpersist models` lists, or the path of a `.gguf` file. Without it, [the one that suits your computer](models.md#on-your-own-computer) |
-| `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key |
+| `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key. With a `wss://` address, [the openpersist there](#an-agent-that-stops-when-the-line-breaks) |
 | `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
 | `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
 | `--reflexes` | [Acts at once on a screen that the model has judged before](#reactions-without-the-model). An experiment |
@@ -50,6 +50,17 @@ Is only the model there, in vLLM for example? Then bring its port here and run t
 ssh -N -L 8000:127.0.0.1:8000 you@gpu-computer
 openpersist up --at http://127.0.0.1:8000      # in a second window
 ```
+
+### An agent that stops when the line breaks
+
+Our own clients connect again by themselves. Most agents made for OpenAI stop for good. If openpersist runs on another computer, start this where the agent is:
+
+```
+export OPENPERSIST_KEY=...                       # if the server asks for one
+openpersist up --at wss://live.example.com
+```
+
+The agent connects to `ws://127.0.0.1:8080`, as if the server ran here. When the line breaks, its connection stays, and the session goes on once the line is back, for up to a day. The last minute of what is said in the meantime is heard then. Through SSH, bring the port here as 8081, and use `--at ws://127.0.0.1:8081`.
 
 ## `openpersist-server`
 
@@ -221,7 +232,7 @@ Apps can't pick `speech`. With `hears = true` as well, the model that answers ge
 
 ## Answers that start sooner
 
-The model can read each new picture as it arrives, so that an answer only waits for your words. `openpersist up` does this by itself with its own model on an NVIDIA card with 16 GB or more, if there is room. `--ahead` turns it on elsewhere, and `--no-ahead` turns it off. Works with llama.cpp and vLLM. For `openpersist-server`, set `ENGINE_AHEAD=1`, or `ahead = true` for a model in `MODELS`.
+The model can read each new picture as it arrives, so that an answer only waits for your words. `openpersist up` does this by itself with its own model on an NVIDIA card with 16 GB or more, if there is room. `--ahead` turns it on elsewhere, and `--no-ahead` turns it off. The model then also begins its answer in the pause after speech, before it is sure that you are done. If you go on, that answer is dropped. Works with llama.cpp and vLLM. For `openpersist-server`, set `ENGINE_AHEAD=1`, or `ahead = true` for a model in `MODELS`.
 
 Median time until the answer begins:
 

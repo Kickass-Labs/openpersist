@@ -23,7 +23,17 @@ from PIL import Image, ImageDraw, ImageFont
 from websockets.asyncio.client import connect
 
 WIDTH, HEIGHT = 1280, 736
-GOAL = "Whenever the build status is READY, press Approve. Do not press anything otherwise. This never ends."
+PLACE = {"type": "integer", "minimum": 0, "maximum": 1000}
+CLICK = {
+    "type": "function",
+    "name": "click",
+    "description": "Press at a point on the screen. x is 0 at the left edge and 1000 at the right, y 0 at the top.",
+    "parameters": {"type": "object", "properties": {"x": PLACE, "y": PLACE}, "required": ["x", "y"]},
+}
+GOAL = (
+    "Whenever the build status is READY, press Approve. Otherwise call keep_watching. Never answer in words. "
+    "This never ends."
+)
 BUSY = ("QUEUED", "BUILDING", "TESTING", "SCANNING")
 
 
@@ -47,28 +57,26 @@ def draw(name: str) -> tuple[str, tuple[int, int], str]:
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode(), (x, y), status
 
 
-def is_right(event: dict, button: tuple[int, int] | None) -> bool:
-    if event["type"] == "response.done":
-        return button is None
-    if button is None or event["name"] != "click":
-        return False
-    at = json.loads(event["arguments"])
+def is_right(calls: list[dict], button: tuple[int, int] | None) -> bool:
+    if button is None or not calls:
+        return button is None and not calls
+    at = json.loads(calls[0]["arguments"])
     x, y = at["x"] * WIDTH / 1000, at["y"] * HEIGHT / 1000
     return button[0] <= x <= button[0] + 260 and button[1] <= y <= button[1] + 130
 
 
 async def play(a, frames, start: float, offset: float) -> list[dict]:
-    rows, i = [], 0
+    rows, output, i = [], [], 0
     key = os.environ.get("OPENPERSIST_KEY")
     headers = {"Authorization": f"Bearer {key}"} if key else None
-    url = f"{a.server}/v1/realtime?{urlencode({'model': a.model, 'app': 'browser'})}"
+    url = f"{a.server}/v1/realtime?{urlencode({'model': a.model})}"
     async with connect(url, max_size=None, additional_headers=headers) as socket:
 
         async def send(type, **fields):
             await socket.send(json.dumps({"type": type, **fields}))
 
         await socket.recv()
-        await send("session.update", session={"instructions": GOAL})
+        await send("session.update", session={"instructions": GOAL, "tools": [CLICK]})
         await socket.recv()
         while i < len(frames):
             due = start + offset + i * a.every
@@ -76,13 +84,17 @@ async def play(a, frames, start: float, offset: float) -> list[dict]:
             image, corner, status = frames[i]
             button = corner if status == "READY" else None
             await send("input_image_buffer.append", image=image)
-            event = json.loads(await socket.recv())
+            if i == 0 or output:  # one that chose to wait is asked again by each new picture
+                await send("response.create")
+            while (event := json.loads(await socket.recv()))["type"] != "response.done":
+                if event["type"] == "error":
+                    raise RuntimeError(event["error"]["message"])
             now = time.monotonic()
-            if event["type"] == "error":
-                raise RuntimeError(event["error"]["message"])
-            rows.append({"due": due - start, "delay": now - due, "right": is_right(event, button)})
-            if event["type"] == "response.function_call_arguments.done":
-                item = {"type": "function_call_output", "call_id": event["call_id"], "output": "ok"}
+            output = event["response"]["output"]
+            calls = [item for item in output if item["type"] == "function_call"]
+            rows.append({"due": due - start, "delay": now - due, "right": is_right(calls, button)})
+            for call in calls:
+                item = {"type": "function_call_output", "call_id": call["call_id"], "output": "ok"}
                 await send("conversation.item.create", item=item)
             i = max(i + 1, int((now - start - offset) // a.every))
     return rows

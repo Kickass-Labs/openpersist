@@ -1,4 +1,4 @@
-"""The `openpersist` command: `up`, `models`, `connect`, `skill`, `docs`, and otherwise the browser agent."""
+"""The `openpersist` command: `up`, `models`, `connect`, `skill` and `docs`."""
 
 import platform
 import sys
@@ -13,12 +13,7 @@ openpersist connect AGENT
 
 openpersist skill        Teach your coding agent to build with openpersist. Run it in your project.
 
-openpersist docs         Read the documentation. `openpersist docs python` prints one page.
-
-openpersist URL GOAL     Open a web page and let a model do something there.
-                         `openpersist URL --help` lists the options. It needs a browser first:
-                         uv tool install "openpersist[browser]" --with-executables-from playwright
-                         playwright install chromium"""
+openpersist docs         Read the documentation. `openpersist docs python` prints one page."""
 
 
 def main() -> None:
@@ -33,9 +28,7 @@ def main() -> None:
 
         return (guide.docs if sys.argv[1] == "docs" else guide.add_skill)(sys.argv[2:])
     if sys.argv[1] not in ("up", "models"):
-        from openpersist.client import cli
-
-        return cli.main()
+        sys.exit(f"There is no `openpersist {sys.argv[1]}`.\n\n{HELP}")
     try:
         from openpersist.server import local
     except ModuleNotFoundError as e:

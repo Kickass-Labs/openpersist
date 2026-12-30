@@ -58,7 +58,7 @@ async def ask(socket):
 
 async def test_a_call_can_be_carried_out_before_the_next_one_is_written(store):
     engine = Slow(["On it.", *pieces("A"), "go", *pieces("B", first=1), whole("A", "B")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, DONE)
         types = [e["type"] for e in events]
@@ -86,7 +86,7 @@ async def test_a_call_can_be_carried_out_before_the_next_one_is_written(store):
 
 async def test_an_answer_asked_for_too_soon_waits_for_all_calls(store):
     engine = Slow([*pieces("A"), "go", *pieces("B", first=1), whole("A", "B")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         await answer(socket, (await until(socket, DONE))[-1])
         await send(socket, "response.create")
@@ -107,7 +107,7 @@ async def test_what_goes_wrong_behind_a_call_does_not_take_it_back(store, troubl
     engine = Talker(
         [*pieces("A"), broken, *(end if trouble == "wrong" else [Unavailable("gone")])], [whole("B")]
     )
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, "response.done")
         assert buttons(events) == output(events) == ["A"]
@@ -123,7 +123,7 @@ async def test_what_goes_wrong_behind_a_call_does_not_take_it_back(store, troubl
 
 async def test_an_answer_that_gets_too_long_keeps_its_complete_calls(store):
     engine = Talker([*pieces("A"), Piece(1, "press", '{"butt'), Usage(5, 0, 9), TooLong("too long")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, "response.done")
     assert (events[-1]["response"]["status"], output(events)) == ("incomplete", ["A"])
@@ -132,7 +132,7 @@ async def test_an_answer_that_gets_too_long_keeps_its_complete_calls(store):
 @pytest.mark.parametrize("why", ["client_cancelled", "turn_detected"])
 async def test_a_stopped_answer_says_which_calls_were_given_out(store, why):
     engine = Talker([*pieces("A"), Piece(1, "press", '{"butt'), FOREVER], ["Fine."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         call = (await until(socket, DONE))[-1]
         await until(socket, "response.function_call_arguments.delta")
@@ -154,7 +154,7 @@ async def test_a_stopped_answer_says_which_calls_were_given_out(store, why):
 async def test_the_same_call_once_more_waits_for_the_end(store):
     """GLM-4.6V-Flash writes the same call until it is cut off, and means only the first."""
     engine = Slow([*pieces("A", "A", "B"), "go", whole("A")], [])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, DONE)
         with pytest.raises(TimeoutError):
@@ -167,7 +167,7 @@ async def test_the_same_call_once_more_waits_for_the_end(store):
 
 async def test_pressing_the_same_thing_twice_still_works(store):
     engine = Talker([*pieces("A", "A"), whole("A", "A")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, "response.done")
     assert buttons(events) == output(events) == ["A", "A"]
@@ -175,7 +175,7 @@ async def test_pressing_the_same_thing_twice_still_works(store):
 
 async def test_with_one_call_at_a_time_no_second_one_gets_out(store):
     engine = Talker([*pieces("A", "B"), whole("A", "B")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, parallel_tool_calls=False)
         await send(socket, "response.create")
         events = await until(socket, "response.done")
@@ -186,7 +186,7 @@ async def test_empty_arguments_may_still_become_more(store):
     tool = {"type": "function", "name": "scroll", "description": "Scrolls"}
     tool["parameters"] = {"type": "object", "properties": {"down": {"type": "boolean"}}}
     engine = Slow([Piece(0, "scroll", "{}"), "go", [{"name": "scroll", "arguments": "{}"}]])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket, tools=[tool])
         await send(socket, "response.create")
         with pytest.raises(TimeoutError):
@@ -198,7 +198,7 @@ async def test_empty_arguments_may_still_become_more(store):
 
 async def test_words_behind_a_call_are_kept_as_an_item_of_their_own(store):
     engine = Talker(["First.", *pieces("A"), "\n", "Then.", whole("A")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         events = await until(socket, "response.done")
         said = [i["content"][0]["text"] for i in events[-1]["response"]["output"] if "content" in i]
@@ -213,7 +213,7 @@ async def test_words_behind_a_call_are_kept_as_an_item_of_their_own(store):
 
 async def test_a_newer_picture_does_not_take_a_call_back(store):
     engine = Slow([whole("A")], [*pieces("B"), "go", *pieces("C", first=1), whole("B", "C")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         await answer(socket, next(e for e in await until(socket, "response.done") if e["type"] == DONE))
         await send(socket, "response.create")
@@ -232,7 +232,7 @@ async def test_a_newer_picture_does_not_take_a_call_back(store):
 
 async def test_after_a_break_in_the_middle_the_calls_given_out_are_known(store):
     engine = Slow([*pieces("A"), *pieces("B", first=1), "go"], ["Done."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = (await begin(socket))["id"]
             await type_text(socket, "Press them.")
@@ -255,7 +255,7 @@ async def test_after_a_break_in_the_middle_the_calls_given_out_are_known(store):
 
 async def test_a_call_that_the_app_deletes_at_once_does_not_disturb_the_next(store):
     engine = Slow([*pieces("A"), "go", *pieces("B", first=1), whole("A", "B")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await ask(socket)
         call = (await until(socket, DONE))[-1]
         await send(socket, "conversation.item.delete", item_id=call["item_id"])
@@ -279,7 +279,7 @@ async def test_the_client_carries_out_a_call_while_the_next_is_written(store):
         return "ok"
 
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url), tools=[press]) as live,
         asyncio.timeout(5),
     ):
@@ -300,7 +300,7 @@ async def test_stop_also_calls_off_what_has_not_begun(store):
         return "ok"
 
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url), tools=[press]) as live,
         asyncio.timeout(5),
     ):

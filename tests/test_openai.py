@@ -17,7 +17,7 @@ JS = Path(__file__).parent / "openai-js"
 async def test_openais_package_works_with_only_the_address_changed(store, entry):
     door, key = entry
     engine = Talker(["Pressing."], [press("Export"), Usage(10, 0, 5)], ["Done."])
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         base = url.replace("ws://", "http://").split("/realtime")[0]
         client = AsyncOpenAI(base_url=base, api_key=key or "none")
         assert [m.id async for m in client.models.list()] == ["test"]
@@ -58,7 +58,7 @@ async def test_openais_package_works_with_only_the_address_changed(store, entry)
 async def test_openais_javascript_package_works_too(store, entry):
     door, key = entry
     engine = Talker(["Pressing.", press("Export")], ["Done."])
-    async with serving(engine, store=store, app="", door=door) as url:
+    async with serving(engine, store=store, door=door) as url:
         # The package takes any address but ws:// to mean wss://, and this server has no certificate.
         base = url.split("/realtime")[0]
         node = await asyncio.create_subprocess_exec(

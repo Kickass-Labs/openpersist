@@ -65,7 +65,7 @@ def sounds(prompt):
 
 async def test_a_call_comes_while_someone_is_still_speaking_and_the_rest_is_answered_after(store):
     engine = Talker([WAIT], [press("Export")], [WAIT], ["Exported, and saved."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await show(socket, "one")
         await speak(socket, sound(0.6))
@@ -110,7 +110,7 @@ async def test_a_call_comes_while_someone_is_still_speaking_and_the_rest_is_answ
 
 async def test_it_is_off_unless_the_client_asks_for_it(store):
     engine = Talker(["Hi."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         created = await receive(socket)
         assert "early_response_ms" not in created["session"]["audio"]["input"]["turn_detection"]
         await send(socket, "session.update", session={"tools": [PRESS]})
@@ -121,7 +121,7 @@ async def test_it_is_off_unless_the_client_asks_for_it(store):
 
 async def test_words_stay_here_until_the_speech_is_over(store):
     engine = Talker(["Sure, ", "I will."], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -133,7 +133,7 @@ async def test_words_stay_here_until_the_speech_is_over(store):
 
 async def test_an_early_look_does_not_hold_up_the_answer(store):
     engine = Talker([FOREVER], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -153,7 +153,7 @@ async def test_a_call_that_has_begun_is_finished_when_the_speech_ends(store):
                     await go.wait()
 
     engine = Slow([*written("press", '{"button": ', '"A"}')], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await until(socket, "response.function_call_arguments.delta")
@@ -168,7 +168,7 @@ async def test_a_call_that_has_begun_is_finished_when_the_speech_ends(store):
 
 async def test_without_transcripts_it_goes_by_the_sound(store):
     engine = Talker([press("A")])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await receive(socket)
         audio = {"input": listening()["input"] | {"transcription": None}}
         await send(socket, "session.update", session={"tools": [PRESS], "audio": audio})
@@ -180,7 +180,7 @@ async def test_without_transcripts_it_goes_by_the_sound(store):
 async def test_a_model_that_does_not_hear_is_asked_once_there_are_new_words(store):
     ears = Scribe("Press", "Press", "Press A", "Press A and then rest.")
     engine = deaf([WAIT], [press("A")], ["Done."], ears=ears)
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -199,7 +199,7 @@ async def test_a_model_that_does_not_hear_is_asked_once_there_are_new_words(stor
 
 async def test_a_break_in_the_middle_keeps_what_was_done(store):
     engine = Talker([press("A")], ["Go on."])
-    async with serving(engine, store=store, app="") as url:
+    async with serving(engine, store=store) as url:
         async with connect(url) as socket:
             session = await begin(socket)
             await speak(socket, sound(0.4))
@@ -217,7 +217,7 @@ async def test_a_break_in_the_middle_keeps_what_was_done(store):
 
 async def test_a_typed_question_is_answered_while_someone_speaks(store):
     engine = Talker([WAIT], ["Four."], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -234,7 +234,7 @@ async def test_a_typed_question_is_answered_while_someone_speaks(store):
 
 async def test_sound_that_is_cleared_is_forgotten(store):
     engine = Talker([WAIT], ["Hm?"])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -250,7 +250,7 @@ async def test_sound_that_is_cleared_is_forgotten(store):
 
 async def test_a_failure_while_someone_speaks_is_made_good_after(store):
     engine = Talker([Unavailable("away")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -262,7 +262,7 @@ async def test_a_failure_while_someone_speaks_is_made_good_after(store):
 
 async def test_a_wrong_call_is_taken_back(store):
     engine = Talker([*written("press", '{"knob": 1}')], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         events = await until(socket, "response.done")
@@ -275,7 +275,7 @@ async def test_a_wrong_call_is_taken_back(store):
 
 async def test_cancel_stops_a_look_that_the_client_does_not_know_of(store):
     engine = Talker([FOREVER, press("A")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await asked(engine, 1)
@@ -288,7 +288,7 @@ async def test_cancel_stops_a_look_that_the_client_does_not_know_of(store):
 async def test_long_speech_is_several_recordings_in_their_order(store, monkeypatch):
     monkeypatch.setattr("openpersist.server.audio.MAX_SECONDS", 1)
     engine = Talker([press("A")], ["Done."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.4))
         await answer(socket, the_call(await until(socket, "response.done")))
@@ -308,7 +308,7 @@ async def test_long_speech_is_several_recordings_in_their_order(store, monkeypat
     "wrong", [{"early_response_ms": 50}, {"early_response_ms": True}, {"create_response": False}]
 )
 async def test_wrong_settings_are_refused(store, wrong):
-    async with serving(Talker(), store=store, app="") as url, connect(url) as socket:
+    async with serving(Talker(), store=store) as url, connect(url) as socket:
         await receive(socket)
         await send(socket, "session.update", session={"audio": listening(**wrong)})
         assert "early_response_ms" in (await receive(socket))["error"]["message"]
@@ -325,7 +325,7 @@ async def test_the_python_client_acts_early(store):
     call = [{"name": "press_it", "arguments": '{"button": "A"}'}]
     engine = Talker([call], *([WAIT] for _ in range(50)))
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=url.split("/v1/")[0], tools=[press_it], early=0.3) as live,
     ):
         await live.hear(sound(0.6))
@@ -335,7 +335,7 @@ async def test_the_python_client_acts_early(store):
 async def test_a_call_goes_out_mid_sentence_while_the_model_still_writes(store):
     call = Piece(0, "press", '{"button": "Export"}')
     engine = Talker([call, FOREVER], ["Exported."])
-    async with serving(engine, store=store, app="") as url, connect(url) as socket:
+    async with serving(engine, store=store) as url, connect(url) as socket:
         await begin(socket)
         await speak(socket, sound(0.6))
         call = the_call(await until(socket, "response.function_call_arguments.done"))

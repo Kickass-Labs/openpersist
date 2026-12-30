@@ -2,25 +2,14 @@
 
 These need a copy of the repository and the `dev` packages: `pip install -e '.[dev]'`. Most also need a running server. Those that open a web page need Chromium: `playwright install chromium`.
 
-`crash.py`, `load.py`, `trimming.py` and `flights.py` ask for the model `qwen3.5-9b`. If your server has another one, name it with `--model`.
+`load.py` and `flights.py` ask for the model `qwen3.5-9b`. If your server has another one, name it with `--model`.
 
-## Check recovery and load
+## Check load
 
-Both need nothing else using the GPU. The first kills the session service 20 times while a browser session works. The second needs a server with `MAX_SESSIONS=8`.
+This needs nothing else using the GPU, and a server with `MAX_SESSIONS=8`.
 
 ```
-python evals/crash.py ws://127.0.0.1:8080 --kill "COMMAND THAT KILLS IT" --start "COMMAND THAT STARTS IT"
 python evals/load.py ws://127.0.0.1:8080
-```
-
-## Check what trimming costs
-
-This compares the normal service with one that keeps every frame, on 35 short timed tasks, 5 half-minute watches and 5 tasks that need something seen in a frame that is trimmed before it is used. It takes about 20 minutes with nothing else using the GPU. The model server has to take 48 pictures and 32,768 tokens in one request. The second server uses the same model server as the first, so set [`ENGINE_URL` and `MODEL`](server.md#openpersist-server) in both terminals.
-
-```
-openpersist-server
-PORT=8081 SESSIONS_FILE=full.db MAX_FRAMES=48 KEEP_FRAMES=47 openpersist-server      # in a second terminal
-python evals/trimming.py trimmed=ws://127.0.0.1:8080 full=ws://127.0.0.1:8081
 ```
 
 ## Check how it copes with a complex page
@@ -55,6 +44,13 @@ python evals/pipes.py --minutes 10 --web     # the app is a web page in Chromium
 python evals/pipes.py --minutes 1 --every 0 --bandwidth 0.12 --delay 0.1      # a slow line, without faults
 ```
 
+`survives.py` disturbs one short session at a time, with a stand-in for the model: the network changes, someone speaks while it is away, a button moves, or "stop" comes while five calls wait. It says what came of each with the Python client, a web page, and `openpersist up` beside an agent.
+
+```
+python evals/survives.py
+python evals/survives.py --clients beside --only speech
+```
+
 ## Check speed
 
 This measures one session on a server that already runs, such as `openpersist up`: how soon a function call begins and is whole, and how soon the answer to speech is. Nothing else should use the computer meanwhile.
@@ -67,6 +63,18 @@ This compares answers with and without [reading ahead](server.md#answers-that-st
 
 ```
 python evals/ahead.py http://127.0.0.1:8106 --kind llama.cpp
+```
+
+This needs no model. It measures what is left of a step when the model takes no time, with and without openpersist in between.
+
+```
+python evals/added.py --ways direct websocket webrtc --pictures line page
+```
+
+This measures how long after the last sound the answer to speech is there. It needs the folder of a speech model. The model that answers is a stand-in that takes 0.25 s.
+
+```
+python evals/pause.py --speech-model FOLDER --ahead
 ```
 
 ## Check waiting

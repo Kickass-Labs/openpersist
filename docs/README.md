@@ -15,7 +15,7 @@ openpersist keeps a live session open between your app and an open model. Video,
 - [Python](python.md): Your functions, pictures, sound and events, with our Python client.
 - [Web pages](web.md): Camera, microphone and shared screen, straight from the browser.
 - [The connection](protocol.md): Every event, for any language. It is OpenAI's Realtime format.
-- [The browser agent](browser.md): A ready-made app that works in a browser window for you.
+- [The browser agent](browser.md): An example that works in a browser window for you.
 
 ## Run
 

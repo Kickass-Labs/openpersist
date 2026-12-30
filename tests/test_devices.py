@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -55,7 +56,7 @@ async def test_it_hears_the_microphone_until_the_session_ends(store, streams):
     engine = Talker(["Hello."])
     engine.hears = True
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url), pause=0.2) as live,
     ):
         live.listen()
@@ -81,7 +82,7 @@ async def test_a_model_that_takes_no_sound_is_said_at_once(store, streams):
     engine = Talker()
     engine.hears = False
     async with (
-        serving(engine, store=store, app="") as url,
+        serving(engine, store=store) as url,
         openpersist.connect("test", server=place(url)) as live,
     ):
         with pytest.raises(openpersist.SessionError, match="test takes no sound"):
@@ -126,7 +127,7 @@ async def test_a_picture_that_can_not_be_taken_is_said_once(store, caplog):
         raise openpersist.DeviceError("not allowed")
 
     async with (
-        serving(Talker(), store=store, app="") as url,
+        serving(Talker(), store=store) as url,
         openpersist.connect("test", server=place(url)) as live,
     ):
         live.watch(picture, every=0.01)
@@ -169,3 +170,60 @@ def test_the_screen_of_a_real_computer_can_be_seen():
         pytest.skip(str(e))
     assert picture.format == "JPEG"
     assert 200 < max(picture.size) <= 1280
+
+
+async def test_it_reads_what_is_typed(store, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Hello\n\nBye\n"))
+    engine = Talker(*[["Hm."]] * 3)
+    async with (
+        serving(engine, store=store) as url,
+        openpersist.connect("test", server=place(url)) as live,
+    ):
+        live.read()
+        await until(lambda: engine.prompts and "Bye" in str(engine.prompts[-1]))
+    assert "Hello" in str(engine.prompts)
+
+
+@pytest.fixture
+def film(tmp_path):
+    import cv2
+    import numpy as np
+
+    file = str(tmp_path / "film.avi")
+    writer = cv2.VideoWriter(file, cv2.VideoWriter_fourcc(*"MJPG"), 20, (1920, 1080))
+    for i in range(40):
+        writer.write(np.full((1080, 1920, 3), i * 6, np.uint8))
+    writer.release()
+    return file
+
+
+def test_a_camera_gives_its_newest_frame(film):
+    look = openpersist.camera(film)
+    try:
+        first = Image.open(io.BytesIO(look()))
+        time.sleep(0.5)
+        later = Image.open(io.BytesIO(look()))
+    finally:
+        look.close()
+    assert first.size == later.size == (1280, 720)
+    assert later.getpixel((9, 9))[0] > first.getpixel((9, 9))[0] + 20
+
+
+def test_a_camera_that_is_away_says_so_without_its_password(monkeypatch):
+    monkeypatch.setattr(devices, "FIRST_FRAME", 0.2)
+    look = openpersist.camera("rtsp://ann:secret@127.0.0.1:1/door")
+    with pytest.raises(openpersist.DeviceError, match="rtsp://127.0.0.1:1/door gives no picture"):
+        look()
+    look.close()
+
+
+def test_an_old_frame_is_never_shown_as_if_it_were_new(monkeypatch, film):
+    monkeypatch.setattr(devices, "STALE", 0.3)
+    look = openpersist.camera(film)
+    look()
+    os.remove(film)  # the line to the camera breaks, and what it showed last is not what is there now
+    with pytest.raises(openpersist.DeviceError):
+        for _ in range(100):  # the film is 2 seconds long, or more on a busy computer
+            look()
+            time.sleep(0.2)
+    look.close()

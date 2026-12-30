@@ -58,6 +58,8 @@ Look for what you see. Our own client says what is wrong in the last line of the
 | `No model server could be reached at ...` | Check the address after `--at`, and that the server lets this computer in |
 | `Port 8080 is in use` | Perhaps another `openpersist up` runs in another window. Use or stop that one, or add `--port 8081` and set `OPENPERSIST_SERVER` to `ws://127.0.0.1:8081` |
 | `No NVIDIA card found` | It also uses cards from AMD and Intel. Without any, answers take very long |
+| `llama.cpp needs two small packages` | Install them with the line it prints. They are missing on a bare Linux, such as a new server. On Fedora they are `libgomp` and `vulkan-loader` |
+| `... can't be used yet, because Vulkan doesn't find it` | Install `libvulkan1`. A driver for servers can lack its Vulkan part: on Ubuntu that is `libnvidia-gl-` and the number of your driver. A container needs `NVIDIA_DRIVER_CAPABILITIES=all`. To go on without the card, set `LLAMA_ARG_DEVICE=none` |
 | `The model could not be started` | The lines below it say why. Most often there is too little memory: try `--model gemma-4-e2b` |
 | `Macs with an Intel chip are too slow` | Use a server somewhere else |
 

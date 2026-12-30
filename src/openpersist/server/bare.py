@@ -4,6 +4,8 @@ Nemotron 3.5 Bolt E4B leaves out the mark before a call behind about every fifth
 Its server then takes that for an answer in words, nothing happens, and the model does the same from then on.
 
 Qwen3.8 Flash Next did it in one of 30 sessions, in its own way: `press`, and on the next line `<colour>blue</colour>`.
+
+Qwen4 35B sometimes writes just `keep_watching`, and that would be said aloud.
 """
 
 import json
@@ -24,6 +26,8 @@ class BareCall:
         """The functions by name, each with its parameters."""
         self._starts = [name + "{" for name in tools]
         self._takes = {name: parameters.get("properties") or {} for name, parameters in tools.items()}
+        # Only such a name can't be a word that is meant to be said, as "stop" could.
+        self._alone = [name for name in tools if "_" in name and not self._takes[name]]
         self._held, self._words = "", False
         self.call: dict | None = None
 
@@ -52,6 +56,7 @@ class BareCall:
         elif len(begun) < LONGEST and (
             any(start.startswith(begun) for start in self._starts)
             or self._tagged(begun)  # only its end tells whether it is a call
+            or any((name + "()").startswith(begun.strip()) for name in self._alone)
         ):
             return ""
         return self.rest()
@@ -59,7 +64,10 @@ class BareCall:
     def rest(self) -> str:
         """What was held back and is no call. The answer is over then."""
         if not self._words and not self.call:
-            self.call = self._from_tags(self._held.removeprefix("call:"))
+            begun = self._held.removeprefix("call:")
+            self.call = self._from_tags(begun)
+            if (name := begun.strip().removesuffix("()")) in self._alone:
+                self.call = {"name": name, "arguments": "{}"}
         held, self._held, self._words = self._held, "", not self.call
         return "" if self.call else held
 

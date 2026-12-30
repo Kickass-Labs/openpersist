@@ -16,6 +16,8 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import openpersist
+
 ROOT = Path(__file__).parent.parent
 FILES = {
     "/": (ROOT / "examples" / "web.html", "text/html; charset=utf-8"),
@@ -26,9 +28,8 @@ FILES = {
 def access(server: str, key: str, model: str) -> dict:
     """What a page needs to connect. The lasting key stays here."""
 
-    def call(path: str, method: str = "GET") -> dict:
-        address = server.replace("ws", "http", 1) + path
-        request = urllib.request.Request(address, method=method)
+    def call(path: str) -> dict:
+        request = urllib.request.Request(server.replace("ws", "http", 1) + path)
         if key:
             request.add_header("Authorization", f"Bearer {key}")
         with urllib.request.urlopen(request, timeout=10) as answer:
@@ -38,7 +39,7 @@ def access(server: str, key: str, model: str) -> dict:
     model = model or next(iter(models))
     if model not in models:
         raise ValueError(f"name one of the server's models: {', '.join(models)}")
-    short = call("/v1/realtime/client_secrets", "POST")["value"] if key else None
+    short = openpersist.short_key(server=server, key=key) if key else None
     return {"server": server, "model": model, "hears": "audio" in models[model], "key": short}
 
 
@@ -60,7 +61,7 @@ class Page(BaseHTTPRequestHandler):
         # Check here that the visitor has signed in. This example only listens to your own computer.
         try:
             self.answer(200, "application/json", json.dumps(self.access()).encode())
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, openpersist.SessionError) as e:
             why = e.read().decode() if isinstance(e, urllib.error.HTTPError) else str(e)
             self.answer(502, "text/plain", f"The live server did not help: {why.strip()}".encode())
 
