@@ -186,7 +186,7 @@
     const timer = setInterval(() => {
       analyser.getFloatTimeDomainData(samples);
       level.value = Math.hypot(...samples) / Math.sqrt(samples.length);
-      silent = level.value > FAINT ? 0 : silent + 1;
+      silent = level.value > FAINT ? -Infinity : silent + 1; // one that was heard once works
       if (silent === 40) note("Sound", `Nothing comes from "${sound.getAudioTracks()[0].label}". Pick another microphone.`);
     }, 100);
     stopMeasuring = () => (clearInterval(timer), context.close());
