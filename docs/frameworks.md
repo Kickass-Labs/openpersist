@@ -15,7 +15,7 @@ These examples use `openpersist up`. For [a server somewhere else](server.md#put
 
 Each one took a typed and a spoken request, called a function, and went on with the result.
 
-The model answers in text. To hear it, add your framework's text-to-speech.
+They were tried with answers in text and the framework's text-to-speech. The server can also [speak by itself](protocol.md#speech-out), which we have not tried with them yet.
 
 ## OpenAI Agents SDK, Python
 

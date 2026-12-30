@@ -97,6 +97,11 @@ async def speak(socket, pcm):
         await send(socket, "input_audio_buffer.append", audio=audio)
 
 
+async def speak_at_once(socket, pcm):
+    """In one piece, so that how fast the pieces arrive does not decide how often the model is asked."""
+    await send(socket, "input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
+
+
 async def type_text(socket, text):
     item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
     await send(socket, "conversation.item.create", item=item)

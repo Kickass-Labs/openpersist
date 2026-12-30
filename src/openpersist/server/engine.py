@@ -238,6 +238,7 @@ class ModelServer:
     hears = False  # whether the model takes audio
     silence = SILENCE  # seconds; more for a model on a slow computer
     ears: "ModelServer | None" = None  # writes speech down in place of the model itself
+    voice = None  # says the answers aloud; see voice.py
     follow = None  # writes speech down while it is being spoken, if it can; see words.py
     context: int | None = None  # tokens that a prompt and its answer can take, if we know
     ahead = False  # whether it is given frames to read before anyone asks for an answer; see ahead.py
@@ -470,9 +471,11 @@ class ModelServer:
         one_call: bool = False,
         temperature: float | None = None,
         effort: str | None = None,
+        more: dict | None = None,
     ) -> AsyncIterator[str | Piece | list[dict] | Usage]:
         """Answers in the model's own way of calling tools. With `must_call`, it can't answer in words alone, and with
         `one_call` it makes no more than one. `temperature` and `effort`, how much it thinks, are what the app asked for.
+        `more` goes into the request as it is.
 
         Yields text and calls as they are written, then a list of the whole calls if there are any, and what it used
         if the server says.
@@ -495,6 +498,7 @@ class ModelServer:
         }
         if tools:
             body = self._with_tools(body, tools, must_call, one_call)
+        body |= more or {}
         calls: dict[int, dict] = {}
         lists: dict[int, Lists] = {}
         given = {tool["name"]: tool["parameters"] for tool in tools}
@@ -850,23 +854,37 @@ class LlamaCpp(ModelServer):
                 yield part
             if filled:
                 return
-        calls = []
-        async with aclosing(
-            super().stream(
-                messages,
-                tools,
-                customer,
-                session,
-                must_call=must_call,
-                max_tokens=max_tokens,
-                one_call=one_call,
-                temperature=temperature,
-                effort=effort,
-            )
-        ) as parts:
-            async for part in parts:
-                calls = part if isinstance(part, list) else calls
-                yield part
+        calls, used, only_thoughts = [], None, False
+        # Where there are pictures, saying nothing is an answer too, and the session goes on looking.
+        speaks = effort in (None, "none") and not self.thoughts and not any(map(_media, messages))
+        for more in (None, NO_THOUGHT) if speaks else (None,):
+            silent = True
+            async with aclosing(
+                super().stream(
+                    messages,
+                    tools,
+                    customer,
+                    session,
+                    must_call=must_call,
+                    max_tokens=max_tokens,
+                    one_call=one_call,
+                    temperature=temperature,
+                    effort=effort,
+                    more=more,
+                )
+            ) as parts:
+                async for part in parts:
+                    if isinstance(part, Usage):
+                        used = (used or Usage()) + part
+                        only_thoughts = silent and 1 < part.output <= FEW
+                        continue
+                    silent = False
+                    calls = part if isinstance(part, list) else calls
+                    yield part
+            if not (used and only_thoughts):
+                break
+        if used:
+            yield used
         new = forms and len(calls) == 1 and (forms.missing or calls[0]["name"] not in forms.made)
         if new and forms.trust:
             forms.missing = False
@@ -1040,6 +1058,10 @@ def _may_be(name: str, begun: str) -> bool:
 # again, until it was cut off after 512 tokens, 8 s on an RTX 4080, and llama.cpp showed nothing of it. Keeping it from
 # opening one broke its answers. This is where a second one begins.
 EMPTY_THOUGHTS = "<channel|><|channel>"
+# Gemma 4 12B did the same when it was asked something in the middle of its work. Asked once more, and now kept from opening
+# a thought, it answered. FEW is how many tokens it takes to get to the second thought, and some to spare.
+NO_THOUGHT = {"logit_bias": [["<|channel>", False]]}
+FEW = 8
 MARKER = re.compile(r"<__media_\w+__>")  # llama.cpp makes a new one for each prompt that it writes
 
 

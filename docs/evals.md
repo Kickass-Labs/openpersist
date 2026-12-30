@@ -51,6 +51,17 @@ python evals/survives.py
 python evals/survives.py --clients beside --only speech
 ```
 
+## Check talking over it
+
+`joining.py` types to a model in the middle of an answer or a job: a changed wish, a question, "stop". It needs no running server, only the address of llama.cpp or vLLM, and tries everything with and without `duplex`.
+
+`talkover.py` does the same aloud, over the voice of a running `openpersist up`, and also says "mm-hm" and coughs.
+
+```
+python evals/joining.py --engine http://127.0.0.1:8081 --model gemma-4-12b
+python evals/talkover.py --times 5
+```
+
 ## Check speed
 
 This measures one session on a server that already runs, such as `openpersist up`: how soon a function call begins and is whole, and how soon the answer to speech is. Nothing else should use the computer meanwhile.
@@ -136,7 +147,7 @@ Measured on 60 English recordings from LibriSpeech, people reading aloud with li
 
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the model clients of 56 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+This needs no model and no GPU. It runs the model clients of 57 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
 
 ## Check it on a camera
 

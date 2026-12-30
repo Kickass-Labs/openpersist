@@ -1,5 +1,6 @@
 """`openpersist up`, with a made-up llama.cpp in place of the real one."""
 
+import argparse
 import asyncio
 import contextlib
 import functools
@@ -24,8 +25,10 @@ from test_words import Recognizer
 import openpersist
 from openpersist import main
 from openpersist.server import local
+from openpersist.server.engine import EngineError
 from openpersist.server.fetch import PART, Failed, Fetcher
 from openpersist.server.local import Computer, Problem
+from openpersist.server.voice import Voice
 from openpersist.server.words import Words
 
 ASSETS = list(local.PROGRAMS)
@@ -116,12 +119,13 @@ def test_a_stopped_download_of_llama_cpp_goes_on(release, tmp_path):
 
 
 def test_only_what_is_left_to_download_is_announced(tmp_path):
-    [(all_of_it, _)] = local._speech_download("nemotron-3.5", tmp_path)
+    asked = argparse.Namespace(ears="nemotron-3.5", voice="none", folder=tmp_path)
+    [(all_of_it, _)] = local._speech_downloads(asked)
     unfinished = tmp_path / "speech" / f"unfinished-{local.EARS['nemotron-3.5'].folder}"
     unfinished.mkdir(parents=True)
     (unfinished / "encoder.int8.onnx.partly").touch()
     (unfinished / "encoder.int8.onnx.parts").write_text("0\n5\n7\n")
-    [(left, _)] = local._speech_download("nemotron-3.5", tmp_path)
+    [(left, _)] = local._speech_downloads(asked)
     assert round((all_of_it - left) * 1e9) == pytest.approx(3 * PART, abs=100)
 
 
@@ -479,10 +483,12 @@ def test_the_speech_model_is_downloaded_once(monkeypatch, tmp_path):
 
 
 def test_where_nothing_can_write_speech_down_the_model_hears(monkeypatch, tmp_path, capsys):
-    assert local._ears("none", tmp_path, None, None) is None and not capsys.readouterr().out
+    assert local._speech(Words, "none", tmp_path, None, None) is None and not capsys.readouterr().out
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
-    assert local._ears("nemotron-3.5", tmp_path, None, None) is None
+    assert local._speech(Words, "nemotron-3.5", tmp_path, None, None) is None
     assert "hear by itself" in capsys.readouterr().out
+    assert local._speech(Voice, "supertonic-3", tmp_path, None, None) is None
+    assert "text only" in capsys.readouterr().out
 
 
 async def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, program, tmp_path, capsys):
@@ -491,17 +497,22 @@ async def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, prog
 
     monkeypatch.setattr(local, "speech_model", offline)
     port, here = local._free_port(), threading.Event()
-    ears = local._ears("nemotron-3.5", tmp_path, None, here)
+    ears = local._speech(Words, "nemotron-3.5", tmp_path, None, here)
+    voice = local._speech(Voice, "supertonic-3", tmp_path, None, here)
     async with (
-        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=ears) as listening,
+        local.running("gemma-4-e2b", port, tmp_path, program, [], ears=ears, voice=voice) as listening,
         httpx.AsyncClient() as http,
     ):
         assert not listening.done()  # the model goes first
         here.set()
         await listening
+        with pytest.raises(EngineError):
+            await voice.loaded()
+        await asyncio.sleep(0.05)  # nothing waits for the voice
         [listed] = (await http.get(f"http://127.0.0.1:{port}/v1/models")).json()["data"]
         assert "audio" in listed["input_modalities"]  # Gemma hears by itself
-    assert "no network" in capsys.readouterr().out
+        assert listed["output_modalities"] == ["text"]
+    assert capsys.readouterr().out.count("no network") == 2
 
 
 async def test_with_ears_the_model_gets_no_sound(program, tmp_path):

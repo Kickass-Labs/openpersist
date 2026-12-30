@@ -76,11 +76,12 @@ The [quick start](start.md) shows both parts.
 | [Mikuda](#mikuda) | Windows, Mac |
 | [OpenDive, by sourabhsinha396](#opendive-by-sourabhsinha396) | Windows, Mac |
 | [Charlie](#charlie) | Windows |
+| [SpaceLaunch](#spacelaunch) | Windows, Mac |
 | [Hermes Talk](#hermes-talk) | Windows, Mac, Linux |
 
 Building your own with Pipecat, LiveKit or OpenAI's Agents SDK? See [agent frameworks](frameworks.md).
 
-Those that you start with `npm` need [Node.js](https://nodejs.org) 24. Answers come as text and actions, so an agent whose voice comes from the live model stays silent. One with a voice of its own, such as TerpPilot, OpenUltron or Echo, still speaks.
+Those that you start with `npm` need [Node.js](https://nodejs.org) 24. The agents were tried with answers in text. One with a voice of its own, such as TerpPilot, OpenUltron or Echo, speaks. One that asks the live model for speech over a WebSocket now [gets it](protocol.md#speech-out), but we have not tried each of them with it yet.
 
 ## Freefall
 
@@ -868,6 +869,35 @@ pnpm run tauri:dev
 ```
 
 Then, in Settings, under Brain, choose Custom, and fill in the address, model and key that `connect` printed.
+
+## SpaceLaunch
+
+It needs [Rust](https://rustup.rs), and on Windows the Visual Studio C++ build tools. Its ready-made app can't be connected.
+
+```
+git clone https://github.com/RitvikDayal/spacelaunch
+cd spacelaunch
+openpersist connect spacelaunch
+```
+
+Then put this into its settings file, `%APPDATA%\spacelaunch\config.json` on Windows and `~/.config/spacelaunch/config.json` on a Mac, with the address and model that `connect` printed:
+
+```json
+{
+  "default": "openpersist",
+  "agents": {
+    "openpersist": { "url": "http://127.0.0.1:8080/v1", "model": "gemma-4-12b", "thousandths": true }
+  }
+}
+```
+
+`thousandths` is for models that [give places from 0 to 1000](models.md#where-a-model-clicks), as most do. Leave it out for one that gives pixels. Start it:
+
+```
+cargo run --release -- orb
+```
+
+If your server needs a key, right-click the orb, choose Settings, and save it there.
 
 ## Hermes Talk
 

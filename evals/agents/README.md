@@ -10,11 +10,11 @@ python evals/agents/run.py ~/agents                # all of them
 python evals/agents/run.py ~/agents freefall jiwa  # some of them
 ```
 
-It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyDrive, whose first build takes several minutes, and for Blueski, Open Skydive (Rikinshah787) and the seven below that have `chat.rs` (Wingmode wants version 1.100.1), Go for Dive Makeup, and Swift for fourteen Mac apps ([`swift.py`](drivers/swift.py) says how). The folder keeps the agents' code, and for each run `NAME.events` (everything that went over the connection) and `NAME.output`.
+It needs `git`, `node` with `npm`, and `openssl`, Rust for DeskDive and OpenSkyDrive, whose first build takes several minutes, and for Blueski, Open Skydive (Rikinshah787) and the eight below that have `chat.rs` (Wingmode wants version 1.100.1), Go for Dive Makeup, and Swift for fourteen Mac apps ([`swift.py`](drivers/swift.py) says how). The folder keeps the agents' code, and for each run `NAME.events` (everything that went over the connection) and `NAME.output`.
 
 ## These work
 
-Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to Charlie on 2026-12-28, oma-use on 2026-12-29, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
+Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Echo, SkydiveKit, and everything from Lingyu to Charlie on 2026-12-28, oma-use on 2026-12-29, SpaceLaunch on 2026-12-30, all with typed and spoken requests except those marked otherwise. What `connect` changes in each is in [`agents.py`](../../src/openpersist/agents.py) of the package.
 
 | Agent | Version |
 | --- | --- |
@@ -73,6 +73,7 @@ Run on 2026-12-25, TerpPilot on 2026-12-26, OpenUltron, Dive Makeup, AnyDive, Ec
 | [Mikuda](https://github.com/ferdousmikdad/Mikuda) (written requests) | a776a03 |
 | [OpenDive](https://github.com/sourabhsinha396/opendive) (sourabhsinha396, written requests) | b4bbcde |
 | [Charlie](https://github.com/ItisPhoenix/Charlie) (written requests) | 019f3f5 |
+| [SpaceLaunch](https://github.com/RitvikDayal/spacelaunch) (written requests: it writes down speech itself) | cb542d8 |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk), over its setting for a server of your own | 6772e9b |
 
 And these [frameworks](../../docs/frameworks.md), each with a small agent that has one function:
@@ -107,6 +108,8 @@ NanoSkydive, opensky (Abhishek764) and open-skydive (Steelman) are in Python and
 Pombagira, Line, Parachute, QwenDive and OpenDive (sahilmahendrakar) are in Python and use `calls.py` too. The first four keep their own client, httpx or OpenAI's, which gets [`transport.py`](../../src/openpersist/into/transport.py). OpenDive gets [`opendive.py`](../../src/openpersist/into/opendive.py), for what its own small models leave to a larger one.
 
 Wingmode, ZeroDrag, Paraglide, Nanodive, Mikuda, OpenDive (sourabhsinha396) and Charlie are in Rust and have [`chat.rs`](../../src/openpersist/into/chat.rs), under reqwest or ureq. The parts with which they ask their model were run on Linux, Wingmode's, ZeroDrag's, Nanodive's and Charlie's with TLS. All of Charlie was also compiled for Windows, and not run there.
+
+SpaceLaunch is in Rust and has `chat.rs` under ureq too. Its whole library was built on Linux, which needs `libasound2-dev`, and its own loop asked the model and read the answer, line by line. A script stood in for its hands on the screen.
 
 TerpPilot was also run whole on Windows, with Gemma 4 12B on an RTX 4080 and TerpPilot's own test of 48 jobs, twice, on 2026-12-26. Right with openpersist: 40 and 40. With the same model asked directly: 40 and 39, which is a tie. The median job took as long (2.2 s), and so did the card. Where both gave the same answers, the next one began about 0.04 s later with openpersist, because it has the question read in a request of its own first. The same eight jobs failed both ways, and they are the model's mistakes: in one it obeyed an instruction planted in a table. No job sent a picture, and its voice was off.
 

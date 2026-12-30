@@ -10,6 +10,7 @@ table for each:
     hears = true                    # it takes audio
     max_sessions = 4                # at once, on this model
     ears = ""                       # another table that takes audio, to write speech down for this one
+    voice = ""                      # another table, of what says the answers aloud; see voice.py
     company = ""                    # who else gets the pictures and words, if it isn't you; clients are told
     session_header = ""             # a header that keeps a session on one of several model servers
     early = false                   # whether it keeps pictures and sound that are sent ahead; see early.py
@@ -25,11 +26,13 @@ from collections.abc import Mapping
 
 from openpersist.server.early import Early
 from openpersist.server.engine import ENGINES, ModelServer
+from openpersist.server.voice import Voice
 from openpersist.server.words import Words
 
 SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
 SETTINGS |= {
     "ears": str,
+    "voice": str,
     "company": str,
     "early": bool,
     "ahead": bool,
@@ -37,7 +40,7 @@ SETTINGS |= {
     "sleeps": bool,
     "thoughts": int,
 }
-KINDS = ENGINES | {"sherpa-onnx": Words}
+KINDS = ENGINES | {"sherpa-onnx": Words, "sherpa-onnx-voice": Voice}
 NO = ("", "0", "false")
 
 
@@ -59,6 +62,12 @@ def load(
                 servers[name].ears = servers.get(ears)
                 if not (servers[name].ears and (servers[ears].hears or not servers[ears].picked)):
                     raise ValueError(f"{name}: ears must name another table, of something that takes audio")
+            if voice := table.get("voice"):
+                servers[name].voice = servers.get(voice)
+                if not isinstance(servers[name].voice, Voice):
+                    raise ValueError(
+                        f"{name}: voice must name another table, with the engine sherpa-onnx-voice"
+                    )
         if not (models := [server for server in servers.values() if server.picked]):
             raise ValueError(f"{path} lists no models")
         return models

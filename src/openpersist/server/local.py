@@ -40,6 +40,7 @@ from openpersist.server.door import door
 from openpersist.server.engine import CONTEXT, ENOUGH, EngineError, LlamaCpp, ModelServer, Starting, http_to
 from openpersist.server.platforms import Found, Problem
 from openpersist.server.store import FileStore
+from openpersist.server.voice import Voice
 from openpersist.server.words import Words
 
 log = logging.getLogger(__name__)
@@ -186,6 +187,40 @@ EARS = {
             "encoder.int8.onnx": (
                 131_507_579,
                 "8b982c67b45e3b735d3fee49a4fea525b3149b450ba437f4c8a933f4aa6744c0",
+            ),
+        },
+    ),
+}
+
+
+# What says the answers aloud. Made by Supertone. Its license, OpenRAIL-M, allows commercial use and forbids harmful uses.
+VOICES = {
+    "supertonic-3": SpeechModel(  # 31 languages
+        "sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+        "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+        "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4",
+        {
+            "tts.json": (8_253, "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"),
+            "voice.bin": (517_168, "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"),
+            "unicode_indexer.bin": (
+                262_144,
+                "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30",
+            ),
+            "duration_predictor.int8.onnx": (
+                3_700_147,
+                "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+            ),
+            "text_encoder.int8.onnx": (
+                36_416_150,
+                "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+            ),
+            "vocoder.int8.onnx": (
+                25_991_073,
+                "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152",
+            ),
+            "vector_estimator.int8.onnx": (
+                78_400_833,
+                "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd",
             ),
         },
     ),
@@ -619,6 +654,7 @@ async def serving(
     home: Path,
     origins: list[str],
     ears: Words | None = None,
+    voice: Voice | None = None,
 ):
     """The service on this computer, with one model.
 
@@ -627,6 +663,7 @@ async def serving(
     """
     home.mkdir(parents=True, exist_ok=True)
     engine.silence, store = SILENCE, FileStore(home / "sessions.db")
+    engine.voice = voice
 
     async def listen() -> None:
         if not ears:
@@ -640,8 +677,17 @@ async def serving(
             engine.ears, engine.hears = None, by_itself
             await ears.close()
 
+    async def speak() -> None:
+        if voice:
+            try:
+                await voice.loaded()
+            except EngineError as e:  # sessions are told too, once one asks for speech
+                print(f"The voice could not be had, so answers come in text only: {e}", flush=True)
+                engine.voice = None
+                await voice.close()
+
     await store.open()
-    listening = asyncio.create_task(listen())
+    listening, speaking = asyncio.create_task(listen()), asyncio.create_task(speak())
     await asyncio.sleep(0)  # so that the first session already knows of it
     try:
         entry = door(os.environ.get("SERVER_KEY", ""))
@@ -649,10 +695,11 @@ async def serving(
             yield listening
     finally:
         listening.cancel()
-        await asyncio.gather(listening, return_exceptions=True)
+        speaking.cancel()
+        await asyncio.gather(listening, speaking, return_exceptions=True)
         await engine.close()
-        if engine.ears:
-            await engine.ears.close()
+        for helper in filter(None, (engine.ears, engine.voice)):
+            await helper.close()
         await store.close()
 
 
@@ -665,6 +712,7 @@ async def running(
     origins: list[str],
     free: float = 0,
     ears: Words | None = None,
+    voice: Voice | None = None,
     ahead: bool = False,
     reflexes: bool = False,
     helped: bool = False,
@@ -682,7 +730,7 @@ async def running(
     engine.thoughts, engine.reflexes = model.thoughts, reflexes
     try:
         # The port first: if another one is running already, this says so before a long download.
-        async with serving(engine, port, home, origins, ears) as listening:
+        async with serving(engine, port, home, origins, ears, voice) as listening:
             if fetcher and _missing(model, helped, _weights(home)):
                 await _bring(fetcher, model, helped, _weights(home))
             await process.ready()
@@ -801,28 +849,36 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     return None
 
 
-def _ears(name: str, home: Path, fetcher: fetch.Fetcher, after: threading.Event) -> Words | None:
-    """What writes speech down. It is downloaded if it isn't here, once `after` is set: the model goes first."""
-    if name == "none":
+def _speech(kind: type, name: str, home: Path, fetcher: fetch.Fetcher, after: threading.Event):
+    """What writes speech down, or speaks. It is downloaded if it isn't here, once `after` is set: the model goes
+    first."""
+    model = (EARS | VOICES).get(name)
+    if model is None:
         return None
     if not importlib.util.find_spec("sherpa_onnx"):
-        print("Nothing can write speech down on this computer, so the model has to hear by itself.")
+        if kind is Words:
+            print("Nothing can write speech down on this computer, so the model has to hear by itself.")
+        else:
+            print("Nothing can speak on this computer, so answers come in text only.")
         return None
 
     def get() -> Path:
-        if not (home / "speech" / EARS[name].folder).exists():
+        if not (home / "speech" / model.folder).exists():
             after.wait()
-        return speech_model(EARS[name], home, fetcher)
+        return speech_model(model, home, fetcher)
 
-    return Words("", name, get=get)
+    return kind("", name, get=get)
 
 
-def _speech_download(name: str, home: Path) -> list[tuple[float, str]]:
-    """The GB and what they are for, if it isn't here yet."""
-    if name == "none" or (home / "speech" / EARS[name].folder).exists():
-        return []
-    here = _size(home / "speech" / f"unfinished-{EARS[name].folder}")
-    return [(max(0, EARS[name].size - here) / 1e9, "what writes speech down")]
+def _speech_downloads(a: argparse.Namespace) -> list[tuple[float, str]]:
+    """The GB and what they are for, of those that aren't here yet."""
+    downloads = []
+    for name, purpose in ((a.ears, "what writes speech down"), (a.voice, "a voice")):
+        model = (EARS | VOICES).get(name)
+        if model and not (a.folder / "speech" / model.folder).exists():
+            here = _size(a.folder / "speech" / f"unfinished-{model.folder}")
+            downloads.append((max(0, model.size - here) / 1e9, purpose))
+    return downloads
 
 
 def _said(downloads: list[tuple[float, str]]) -> str:
@@ -851,7 +907,8 @@ async def _up(a: argparse.Namespace, fetcher: fetch.Fetcher, model_is_here: thre
     computer = this_computer()
     chosen = a.model or computer.model()
     ours = None if a.at else find(chosen)
-    ears = partial(_ears, a.ears, a.folder, fetcher, model_is_here)
+    ears = partial(_speech, Words, a.ears, a.folder, fetcher, model_is_here)
+    voice = partial(_speech, Voice, a.voice, a.folder, fetcher, model_is_here)
     # Our own model is taken if it was downloaded before, and then what else is here, also under the same name.
     if ours is None or (ours[1].download and not _is_here(ours[1], _weights(a.folder))):
         engine = await borrow(a.model or "", a.at, computer)
@@ -867,9 +924,9 @@ async def _up(a: argparse.Namespace, fetcher: fetch.Fetcher, model_is_here: thre
             engine.ahead, engine.reflexes = bool(a.ahead) and engine.keeps_prompts, a.reflexes
             if a.ahead and not engine.ahead:
                 print("--ahead does nothing here: it needs llama.cpp or vLLM.", flush=True)
-            if downloads := _speech_download(a.ears, a.folder):
+            if downloads := _speech_downloads(a):
                 print(_said(downloads).strip(), flush=True)
-            service = serving(engine, a.port, a.folder, a.origin, ears())
+            service = serving(engine, a.port, a.folder, a.origin, ears(), voice())
             return await _serve(service, a.port, engine.model, model_is_here, bool(downloads))
     name, model = ours
     if computer.gpu:
@@ -890,7 +947,7 @@ async def _up(a: argparse.Namespace, fetcher: fetch.Fetcher, model_is_here: thre
         downloads.append((max(0, model.download - here), "the model itself"))
     if helped and not _helper_is_here(model, _weights(a.folder)):
         downloads.append((model.helper, "a small one that makes its answers faster"))
-    downloads += (speech := _speech_download(a.ears, a.folder))
+    downloads += (speech := _speech_downloads(a))
     print(f"Starting {name}.{_said(downloads)}", flush=True)
     needed = _fast_from(model)
     if computer.system != "Darwin" and computer.free < needed <= computer.memory:  # on a Mac we only guess
@@ -901,7 +958,18 @@ async def _up(a: argparse.Namespace, fetcher: fetch.Fetcher, model_is_here: thre
         )
     ahead = reads_ahead(computer, model) if a.ahead is None else a.ahead
     session = running(
-        chosen, a.port, a.folder, program, a.origin, computer.free, ears(), ahead, a.reflexes, helped, fetcher
+        chosen,
+        a.port,
+        a.folder,
+        program,
+        a.origin,
+        computer.free,
+        ears(),
+        voice(),
+        ahead,
+        a.reflexes,
+        helped,
+        fetcher,
     )
     await _serve(session, a.port, name, model_is_here, bool(speech))
 
@@ -1030,6 +1098,12 @@ def main(arguments: list[str]) -> None:
         default=next(iter(EARS)),
         help="what writes down speech for the model: nemotron-3.5 knows 28 languages, fastconformer is lighter and"
         " knows English only. With none, the model hears by itself, if it can",
+    )
+    p.add_argument(
+        "--voice",
+        choices=[*VOICES, "none"],
+        default=next(iter(VOICES)),
+        help="what says answers aloud for apps that ask for speech; supertonic-3 knows 31 languages",
     )
     p.add_argument(
         "--ahead",

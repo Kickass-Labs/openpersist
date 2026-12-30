@@ -38,6 +38,8 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself. It only counts on a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` has |
 | `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
 | `screens` | How many of the last screens the model sees while it works through several steps. Up to 6 if you leave it out. With `1`, Gemma 4 12B clicks more exactly and each step is sooner, but it forgets what is no longer on the screen |
+| `duplex` | With `True`, speaking or `say` doesn't stop the model. [Talk over it](#talk-over-it) |
+| `voice` | Answers come as speech, such as with `"F1"`. [Let it speak](#let-it-speak) |
 | `temperature` | 0 to 2. It is 0 if you leave it out |
 | `reasoning` | How much the model thinks before it answers: `"low"`, `"medium"` or `"high"`. That takes seconds. If you leave it out, it thinks as little as it can |
 
@@ -192,6 +194,33 @@ That is the microphone, until the session ends. A pause in what you say starts a
 If someone speaks up while several calls wait for their turn, those that have not begun are not carried out, because it may be "stop". The model hears so, and decides again with what was said.
 
 For sound from somewhere else, such as a phone call, send it yourself: `await live.hear(pcm)` takes 16-bit mono samples. Send them as they come in, in small pieces of about 100 ms. A recording that stops right after the last word has no pause, so send 1.5 seconds of silence after it: `await live.hear(bytes(72_000))`.
+
+## Let it speak
+
+```python
+async with openpersist.connect(instructions="...", voice="F1") as live:
+    live.listen()
+    live.speak()
+```
+
+That plays the answers over the loudspeakers until the session ends. `F1` to `F5` are higher voices, and `M1` to `M5` lower ones. `python -m sounddevice` lists the devices, and `speak` takes the number or the name of one.
+
+It stops as soon as someone talks over it, and the model learns how much of its answer was heard. **Use headphones:** the microphone hears the loudspeakers too, and the model would interrupt itself. In [a web page](web.md) you don't need them.
+
+To play the sound yourself, such as in a phone call, leave out `speak` and take it from the `response.output_audio.delta` events. [What to do when someone speaks](protocol.md#speech-out).
+
+Answers are read out as the model writes them, so ask for plain sentences in `instructions`. It needs a server [with a voice](models.md#say-the-answers-aloud), as `openpersist up` has.
+
+## Talk over it
+
+Normally, speaking stops the model, and it starts over with what you said. With `duplex=True` it doesn't stop:
+
+- Say "make it Wednesday" while it writes, and it goes on with that.
+- Ask something while one of your functions runs, and it answers. The function runs on.
+- Ask something in the middle of a job, and it answers, then goes on with the job.
+- With a voice, it falls silent when you speak. If that was only a cough, it goes on where it was.
+
+Calls that wait for their turn when you speak are not carried out, because it may be "stop". The model decides again. [How it works](protocol.md#talking-over-the-model)
 
 ## Talk to it in writing
 

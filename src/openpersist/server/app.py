@@ -224,6 +224,7 @@ class Service:
                     "id": engine.model,
                     "object": "model",
                     "input_modalities": takes,
+                    "output_modalities": ["text"] + ["audio"] * bool(engine.voice),
                     "tools": engine.calls_tools,
                     "sent_to": sorted({server.company for server in servers} - {""}),
                 }
@@ -454,8 +455,8 @@ async def running(
     finally:
         for engine in engines:
             await engine.close()
-            if engine.ears:
-                await engine.ears.close()
+            for helper in filter(None, (engine.ears, engine.voice)):
+                await helper.close()
         await store.close()
 
 

@@ -31,6 +31,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatu
 
 from openpersist.client.devices import WIDEST, Microphone, differs, size_of, typed
 from openpersist.client.line import Hearing, Pulse
+from openpersist.client.playback import Playback, Speakers
 from openpersist.client.tools import Tool, prefers_pixels, run, tool
 
 try:
@@ -105,6 +106,8 @@ async def connect(
     language: str = "",
     one_at_a_time: bool = False,
     screens: int | None = None,
+    duplex: bool = False,
+    voice: str = "",
     temperature: float | None = None,
     reasoning: str = "",
     transport: str = "websocket",
@@ -121,6 +124,10 @@ async def connect(
     came of it, and only then calls the next. Each call then begins sooner.
     With `screens=1`, it sees only the newest screen, and not the ones before: it clicks more exactly and sooner, but
     forgets what is no longer shown.
+    With `duplex`, speaking or `say` doesn't stop the model. What was said joins the answer that is being written, and is
+    answered while your functions still run.
+    With a `voice`, answers come as speech: "F1" to "F5" are higher ones, and "M1" to "M5" lower ones. `speak` plays it,
+    and stops when someone talks over it.
     `temperature` is 0 if you leave it out. The model thinks as little as it can, unless `reasoning` is "low", "medium" or
     more, which takes seconds.
     """
@@ -148,6 +155,11 @@ async def connect(
         settings["parallel_tool_calls"] = False
     if screens is not None:
         settings["screens"] = screens
+    if duplex:
+        settings["duplex"] = True
+    if voice:
+        settings["output_modalities"] = ["audio"]
+        settings["audio"]["output"] = {"voice": voice}
     if temperature is not None:
         settings["temperature"] = temperature
     if reasoning:
@@ -182,6 +194,7 @@ class Ask:
     item_id: str
     answer: asyncio.Future
     heard: bool = False  # whether the answer being written takes the question into account
+    since: int = 0  # how much of that answer was there before it did
 
 
 class LiveSession:
@@ -220,6 +233,8 @@ class LiveSession:
         self._hearing = Hearing(self._rate, bool(turns))
         self._sounding = asyncio.Lock()
         self._early = bool(turns and "early_response_ms" in turns)
+        self._duplex = settings.get("duplex", False)
+        self._playback: Playback | None = None  # what is played of the answers
         self._talking = False  # whether someone speaks, and gets an answer once they stop
         self._word_at = 0.0  # when the server last sent something
         self._must_go_on = False  # whether the model still has to be told that our functions are done
@@ -261,6 +276,8 @@ class LiveSession:
             await self.answer()
 
     async def _say(self, item: dict) -> None:
+        if self._duplex and item["role"] == "user":
+            self._call_off_waiting()
         self._unsaved[item["id"]] = item  # sent again after a lost connection, until the server confirms it
         await self._send("conversation.item.create", item=item, event_id=item["id"])
 
@@ -327,6 +344,24 @@ class LiveSession:
             )
         self._start(self._listen(Microphone(self._rate, device)))
 
+    def speak(self, device: int | str | None = None) -> None:
+        """Plays the answers aloud, until the session ends. It stops as soon as someone speaks, and the model is told how
+        much was heard. Next to an open microphone, use headphones: otherwise it hears itself."""
+        if "output_modalities" not in self._settings:
+            raise SessionError('to have answers spoken, connect with a voice, such as voice="F1"')
+        if self._playback:
+            raise SessionError("this session is speaking already")
+        self._playback = Playback()
+        speakers = Speakers(self._playback, device)
+
+        async def until_the_end() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                speakers.close()
+
+        self._start(until_the_end())
+
     def read(self) -> None:
         """Lets it read what is typed into the terminal, line by line, until the session ends."""
         self._start(self._read())
@@ -355,6 +390,7 @@ class LiveSession:
                         ask.answer.set_result("")
         self._stopping = self._socket is not None
         await self._send("response.cancel")
+        self._be_quiet()
 
     async def change(self, instructions: str) -> None:
         """Gives it a new job partway through."""
@@ -501,6 +537,8 @@ class LiveSession:
             self._pass_on({"type": "connected"})
         self._began = True
         self._connected.set()
+        if self._playback:  # what it was told of on the old connection
+            self._playback.go_on()
         self._word_at = time.monotonic()
         async for message in socket:
             self._word_at = time.monotonic()
@@ -538,7 +576,7 @@ class LiveSession:
 
     def _complete(self, item: dict) -> None:
         """Passes on an answer that the line swallowed, or the rest of it."""
-        text = "".join(part["text"] for part in item["content"])
+        text = "".join(map(_words, item["content"]))
         so_far = self._text[1] if self._text[0] == item["id"] else ""
         for ask in self._asks:
             ask.heard = ask.item_id not in self._unsaved
@@ -598,7 +636,13 @@ class LiveSession:
 
     def _take(self, event: dict) -> None:
         match event["type"]:
-            case "response.output_text.delta":
+            case "response.output_audio.delta" if self._playback:
+                self._playback.add(event["item_id"], base64.b64decode(event["delta"]))
+            case "conversation.item.truncated" if self._playback:
+                self._playback.drop(event["item_id"])
+            case "output_audio_buffer.resume" if self._playback:
+                self._playback.go_on()
+            case "response.output_text.delta" | "response.output_audio_transcript.delta":
                 before = self._text[1] if self._text[0] == event["item_id"] else ""
                 self._text = event["item_id"], before + event["delta"]
             case "conversation.item.done":
@@ -606,7 +650,8 @@ class LiveSession:
                 self._unsaved.pop(event["item"]["id"], None)
             case "input_audio_buffer.speech_started":
                 self._hearing.started(event["item_id"])
-                if not self._early:
+                self._listen_up()
+                if not (self._early or self._duplex):
                     self._talked_over()
             case (
                 "conversation.item.input_audio_transcription.completed"
@@ -617,10 +662,16 @@ class LiveSession:
                 self._answering = True
                 self._decided_on, self._size_then = self._newest, self._size
                 for ask in self._asks:
-                    ask.heard = ask.item_id not in self._unsaved
+                    ask.heard, ask.since = ask.item_id not in self._unsaved, 0
+            case "response.joined":
+                for ask in self._asks:
+                    if ask.item_id in event["item_ids"] and not ask.heard:
+                        ask.heard, ask.since = True, event["output_from"]
             case "input_audio_buffer.committed":
                 self._hearing.committed(event["item_id"])
                 self._owed = True
+                if self._duplex:
+                    self._call_off_waiting()
                 if self._talking:  # the server answers by itself now
                     self._talking = self._must_go_on = False
             case "response.function_call_arguments.done":  # the next one may still be on its way
@@ -665,7 +716,11 @@ class LiveSession:
         if calls:
             self._called_off |= {call["call_id"]: CALLED_OFF for call in calls}
             self._must_go_on = False
-        text = "".join(p["text"] for item in response["output"] for p in item.get("content", ()))
+
+        def words(output: list[dict]) -> str:
+            return "".join(map(_words, (part for item in output for part in item.get("content", ()))))
+
+        text = words(response["output"])
         if details.get("reason") == "turn_detected":
             return  # someone spoke, and gets an answer once they stop
         if not text and response["status"] == "completed" and (self._seen or self._picture):
@@ -677,7 +732,26 @@ class LiveSession:
             if response["status"] == "failed":
                 ask.answer.set_exception(SessionError(details["error"]["message"]))
             else:
-                ask.answer.set_result(text)
+                ask.answer.set_result(words(response["output"][ask.since :]))
+
+    # Speaking
+
+    def _listen_up(self) -> None:
+        """Someone speaks, so what is playing stops. With `duplex` only until the server knows whether that was words."""
+        if not self._playback:
+            return
+        if self._duplex:
+            id, ms = self._playback.hold() or (None, 0)
+            self._start(self._send("output_audio_buffer.paused", item_id=id, audio_end_ms=ms))
+        else:
+            self._be_quiet()
+
+    def _be_quiet(self) -> None:
+        if self._playback and (where := self._playback.clear()):
+            id, ms = where
+            self._start(
+                self._send("conversation.item.truncate", item_id=id, content_index=0, audio_end_ms=ms)
+            )
 
     # Your functions
 
@@ -698,6 +772,9 @@ class LiveSession:
     def _talked_over(self) -> None:
         """Someone speaks up while calls wait for their turn. It may be "stop", so these don't begin any more."""
         self._talking = True
+        self._call_off_waiting()
+
+    def _call_off_waiting(self) -> None:
         for id, result in self._results.items():
             if result is None and id not in self._aside and id != self._running:
                 self._called_off.setdefault(id, TALKED_OVER)
@@ -890,6 +967,11 @@ def _message(text: str, pictures: Iterable[bytes], role: str = "user") -> dict:
     content = [{"type": "input_text", "text": text}]
     content += [{"type": "input_image", "image_url": _url(p)} for p in pictures]
     return {"id": f"item_{uuid.uuid4().hex}", "type": "message", "role": role, "content": content}
+
+
+def _words(part: dict) -> str:
+    """Of a part of an answer, written or spoken."""
+    return part.get("text") or part.get("transcript") or ""
 
 
 async def _send_on(socket, type: str, **fields) -> None:

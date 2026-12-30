@@ -998,6 +998,28 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         then="Then press Add a model, and choose Server, with the address <HTTP>/v1, the model <MODEL> and your key.",
     ),
     Agent(
+        "spacelaunch",
+        "SpaceLaunch",
+        "RitvikDayal/spacelaunch",
+        changes=(
+            lines_after("src/lib.rs", "pub mod mcp;", "mod openpersist;"),
+            Change(
+                "src/agent.rs",
+                r"(request\.send\(body\.to_string\(\)\)|"
+                r"crate::openpersist::send\(request, body\.to_string\(\)\.as_bytes\(\)\))(?=\r?\n)",
+                "crate::openpersist::send(request, body.to_string().as_bytes())",
+            ),
+            lines_after("Cargo.toml", 'ureq = "=3.6.0"', RUSTLS, tungstenite("0.30")),
+        ),
+        adds=rust_adds("src", "ureq.rs"),
+        build=("cargo run --release -- orb",),
+        then="Put this into its settings file first, %APPDATA%\\spacelaunch\\config.json on Windows and "
+        "~/.config/spacelaunch/config.json on a Mac:\n"
+        '  { "default": "openpersist", "agents": { "openpersist":\n'
+        '    { "url": "<HTTP>/v1", "model": "<MODEL>", "thousandths": true } } }\n'
+        "If the server needs a key, save it in SpaceLaunch's Settings.",
+    ),
+    Agent(
         "charlie",
         "Charlie",
         "ItisPhoenix/Charlie",

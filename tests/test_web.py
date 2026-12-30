@@ -15,6 +15,7 @@ from playwright.async_api import async_playwright
 from service import serving
 from test_conversation import FOREVER, RATE, WAIT, Talker, kinds, press, sound
 from test_rtc import shade
+from test_voice import LETTER, with_voice
 
 from openpersist.server.engine import Piece, Unavailable
 
@@ -493,3 +494,47 @@ async def test_a_page_carries_out_a_call_while_the_next_is_written(store):
         assert await page.evaluate("pressed") == ["A"]
     results = [m["content"] for m in engine.prompts[-1] if m["role"] == "tool"]
     assert results[-2:] == ["A is pressed", "not carried out: the app stopped this answer"]
+
+
+HUM = """(loud) => live.hear(Int16Array.from({ length: 24000 * 0.6 }, (_, i) => loud * 6000 * Math.sin(i / 20)))"""
+
+
+@pytest.mark.parametrize("duplex", [False, True])
+async def test_talking_over_the_voice_stops_it(store, duplex):
+    engine = Talker(["One two three. Four five six seven eight nine ten."], ["Go on."])
+    with_voice(engine)
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(CONNECT, options(url, voice="F1", duplex=duplex))
+        await page.evaluate("live.on('*', (event) => (window.seen ??= []).push(event.type)); live.speak()")
+        assert (
+            await page.evaluate("live.ask('Count')") == "One two three. Four five six seven eight nine ten."
+        )
+        await page.wait_for_timeout(1200)  # of 2.5 seconds
+        await page.evaluate(HUM, 1)
+        await page.wait_for_timeout(100)
+        await page.evaluate(HUM, 0)
+        await page.wait_for_function("seen.filter((type) => type === 'response.done').length === 2")
+        await page.evaluate("live.close()")
+    heard = engine.prompts[1][1]["content"]
+    assert heard.startswith("One two three.") and "ten" not in heard
+
+
+async def test_the_voice_is_played_over_webrtc_too(store):
+    engine = Talker(["One two."])
+    with_voice(engine)
+    async with serving(engine, store=store, origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(
+            """() => {
+              const { start } = AudioBufferSourceNode.prototype;
+              window.played = 0;
+              AudioBufferSourceNode.prototype.start = function (at) {
+                played += this.buffer.duration;
+                start.call(this, at);
+              };
+            }"""
+        )
+        await page.evaluate(CONNECT, options(url, voice="F1", transport="webrtc"))
+        await page.evaluate("live.speak().then(() => 0)")
+        assert await page.evaluate("live.ask('Count')") == "One two."
+        assert await page.evaluate("live.transport") == "webrtc"
+        assert await page.evaluate("played") == pytest.approx(8 * LETTER / 1000, abs=0.01)

@@ -78,6 +78,9 @@ class Sent:
         return self.event.get("event_id", "")
 
 
+TEXT = ("text", "text", "output_text")  # how a part of an answer, what is in it, and its events are called
+
+
 @dataclass(eq=False)
 class Answer:
     """One that the agent has seen begin, and not end."""
@@ -415,7 +418,9 @@ class Relay:
                 answer.asked_again = False
             case "response.output_item.added" if answer:
                 answer.items[event["output_index"]] = item | {"status": "in_progress", "so_far": ""}
-            case "response.output_text.delta" if answer and event["output_index"] in answer.items:
+            case "response.output_text.delta" | "response.output_audio_transcript.delta" if (
+                answer and event["output_index"] in answer.items
+            ):
                 answer.items[event["output_index"]]["so_far"] += event["delta"]
             case "response.function_call_arguments.done":
                 self._calls.add(event["call_id"])
@@ -602,7 +607,7 @@ class Relay:
             "status": "in_progress",
             "status_details": None,
             "output": [],
-            "output_modalities": ["text"],
+            "output_modalities": self.session.get("output_modalities", ["text"]),
             "max_output_tokens": self.session.get("max_output_tokens", "inf"),
             "metadata": options.get("metadata"),
             "usage": None,
@@ -634,7 +639,7 @@ class Relay:
         return {"response_id": self.answer.response["id"], "output_index": place}
 
     async def _say(self, item: dict) -> None:
-        text = "".join(part.get("text", "") for part in item["content"])
+        text = "".join(part.get("text") or part.get("transcript") or "" for part in item["content"])
         place = next((p for p, i in self.answer.items.items() if i["id"] == item["id"]), None)
         so_far = self.answer.items[place].get("so_far", "") if place is not None else ""
         if place is None:
@@ -644,12 +649,13 @@ class Relay:
         self.answer.items[place] = item | {"status": "completed"}
         self._items.add(item["id"])
         at = self._at(place) | {"item_id": item["id"], "content_index": 0}
+        aloud = any(part["type"] == "output_audio" for part in item["content"])  # the sound of it is lost
+        kind, name, called = ("audio", "transcript", "output_audio_transcript") if aloud else TEXT
         if not so_far:
-            empty = {"type": "text", "text": ""}
-            await self._tell("response.content_part.added", **at, part=empty)
-        await self._tell("response.output_text.delta", **at, delta=text.removeprefix(so_far))
-        await self._tell("response.output_text.done", **at, text=text)
-        await self._tell("response.content_part.done", **at, part={"type": "text", "text": text})
+            await self._tell("response.content_part.added", **at, part={"type": kind, name: ""})
+        await self._tell(f"response.{called}.delta", **at, delta=text.removeprefix(so_far))
+        await self._tell(f"response.{called}.done", **at, **{name: text})
+        await self._tell("response.content_part.done", **at, part={"type": kind, name: text})
         await self._tell("response.output_item.done", **self._at(place), item=self.answer.items[place])
         for done in ("conversation.item.added", "conversation.item.done"):
             await self._tell(done, item=self.answer.items[place], previous_item_id=None)

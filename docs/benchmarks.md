@@ -12,6 +12,20 @@ One session, everything on one computer, medians. `evals/speed.py`
 | The function call is complete | 0.23 s | 1.3 s |
 | After a spoken question, once the pause is noticed, the answer is complete | 0.36 s | 1.5 s |
 
+### Talking over it
+
+Gemma 4 12B on an RTX 4080 is typed to in the middle of an answer or a job, with [`duplex`](protocol.md#talking-over-the-model) and without. Medians, 10 tries each. `evals/joining.py`
+
+| What is said | Right with duplex | Without | First word or call with duplex | Without |
+| --- | --- | --- | --- | --- |
+| "Make that Lisbon, not Rome." during an answer | 10 | 10 | 0.14 s | 1.34 s |
+| "Mm-hm." during an answer | 10 | 10 | 0.20 s | 1.65 s |
+| "What is 17 plus 25?" while it presses eight buttons | 10 | 5 | 0.16 s | 0.31 s |
+| "Leave out button 6." | 10 | 10 | 0.17 s | 0.48 s |
+| "Stop, that is enough." | 10 | 4 | 0.12 s | 0.24 s |
+
+The two counts for the question and for "stop" with duplex are from a second run, after a fix. Everything else is from before it, so part of the lead may be the fix. Spoken, 3 to 5 tries each, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+
 ### Without the model
 
 What is left of a step if the model takes no time: from the picture being taken until the model server has it, and from the end of the model's call until your function runs. Medians, a full screen of 301 KB as JPEG, everything on the PC with the RTX 4080. `evals/added.py`
@@ -194,7 +208,7 @@ A model can [call functions while someone is still speaking](protocol.md#acting-
 
 ## Agents
 
-[56 open source agents](agents.md) and [six frameworks](frameworks.md) held a session and did what the model asked. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
+[57 open source agents](agents.md) and [six frameworks](frameworks.md) held a session and did what the model asked. The model was a script. [Versions and what was not tested](../evals/agents/README.md)
 
 TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
 

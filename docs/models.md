@@ -206,6 +206,21 @@ On a server of your own, [give it one in its settings](server.md#write-speech-do
 
 Check the licences before you sell something with them. Nemotron 3.5 ASR allows it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
 
+## Say the answers aloud
+
+Any model can speak. Each sentence it writes goes to a small voice, inside the server and on the processor. Apps get speech only [if they ask for it](protocol.md#speech-out).
+
+`openpersist up` does this by itself, with Supertone's Supertonic 3. It speaks 31 languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. We have only tried English.
+
+| Option | |
+| --- | --- |
+| `openpersist up` | Supertonic 3, 145 MB |
+| `openpersist up --voice none` | Text only |
+
+On a server of your own, [give it one in its settings](server.md#give-a-model-a-voice).
+
+[Its licence](https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, allows commercial use and forbids some harmful uses. Read it before you sell something with it.
+
 ## What makes a model work well
 
 - **It takes pictures and calls functions.** Without the first it can't watch, without the second it can't act.

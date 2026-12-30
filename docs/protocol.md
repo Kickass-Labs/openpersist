@@ -112,13 +112,15 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 
 | You send | Meaning |
 | --- | --- |
-| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, `temperature` (0 to 2, and 0 if you leave it out), `reasoning` with an `effort` (`minimal` to `xhigh`; without it, the model thinks as little as it can), and `screens`, which is ours: how many of the last screens the model sees |
+| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, `temperature` (0 to 2, and 0 if you leave it out), `reasoning` with an `effort` (`minimal` to `xhigh`; without it, the model thinks as little as it can), and `screens`, which is ours: how many of the last screens the model sees. For [speech out](#speech-out), `output_modalities` and `audio.output`, and for [talking over the model](#talking-over-the-model), `duplex`, which is ours too |
 | `input_image_buffer.append` with `image`, a JPEG or PNG data URL | A new frame. The model is shown the newest one. While it works through several steps for one request, it also sees the last two to five it acted on, or fewer if you set `screens`. Of older frames it knows what was said and done about them. With an `event_id`, you get `input_image_buffer.appended` with that id as `client_event_id` once it has arrived: wait for that before you send the next one, or frames pile up on a slow line and hold up everything behind them |
 | `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says 8, 16 or 48. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself. For calls before the pause, see [acting while someone speaks](#acting-while-someone-speaks) |
 | `conversation.item.create` | A `message` with `input_text` and `input_image` parts, or the `function_call_output` of a call, with at most 20,000 characters. A message with an `id` you sent before is not added twice. To load an earlier conversation, send its `user` and `assistant` messages in order. A `system` message reaches the model as a note from the app |
 | `conversation.item.delete` with `item_id` | The model no longer sees the item, also after a break. Deleting a call deletes its result. Useful for old pictures, which cost tokens in every answer |
 | `conversation.item.retrieve` with `item_id` | Asks for one item |
 | `response.create` | Asks for an answer: after a text message, or once every call has its result. Send in this order: the results, a frame taken after them, then this. A frame that came before a result can look to the model as if the action changed nothing. If the session is shown a screen and none has come since the last result, the answer waits for one, for a second at most. `frame_after: null`, which is ours, says that there is nothing to wait for. If the user typed or said something new since a call that has no result yet, the answer comes without that result. It can still be sent later. Under `response`, `instructions`, `tools`, `tool_choice`, `parallel_tool_calls` and `max_output_tokens` count for this answer only, and `metadata` comes back with it |
+| `conversation.item.truncate` with `item_id` and `audio_end_ms` | You stopped playing this item there. The rest is taken out of the conversation, because nobody heard it |
+| `output_audio_buffer.paused` with `item_id` and `audio_end_ms` | Ours, for sessions with `duplex`: [you hold what is playing](#talking-over-the-model), because someone speaks |
 | `input_audio_buffer.clear` | Forgets the sound so far. If someone is speaking, the rest of what they say still counts |
 | `response.cancel` | Stops the answer that is being written or was just asked for. Calls that you already have stay, and are in the `output` of its `response.done`: send a result for each, also if you didn't carry it out. If there is none, an `error` comes back with the code `response_cancel_not_active`, as at OpenAI |
 
@@ -132,6 +134,8 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 | `conversation.item.input_audio_transcription.completed` | Everything that was said, in words. It comes before the answer, and most models get only these words. With a [speech model of its own](models.md#write-speech-down-while-it-is-spoken) the server has them at once, otherwise this takes about 0.3 s. A model that hears by itself gets the recording too, and types more names right with both; set `transcription` to null for sooner answers from its sound alone. If a recording can't be written down, `.failed` comes instead |
 | `response.created` | An answer has begun |
 | `response.output_text.delta` and `.done` | The answer, as it is written and complete |
+| `response.output_audio.delta` and `.done`, `response.output_audio_transcript.delta` and `.done` | The same in a session with [speech out](#speech-out): the sound, and its words |
+| `response.joined`, `conversation.item.truncated`, `output_audio_buffer.resume` | What came of [talking over the model](#talking-over-the-model) |
 | `response.output_item.added`, then `response.function_call_arguments.delta` | The model has begun to write a call, and more of its arguments. Good for showing or preparing what comes, or for acting early, such as on each finished line of a script. At this point nothing is checked or saved. If the call is dropped, because it was wrong or the answer was stopped, `response.output_item.done` comes with the status `incomplete`, and the model never knows that it wrote it. The same goes for a call that was still being written when the connection broke. So if you acted on it, say so in a message |
 | `response.content_part.added` and `.done`, `input_audio_buffer.cleared` | Sent as at OpenAI, and you can ignore them. Text also comes between a `response.output_item.added` and a `response.output_item.done` |
 | `response.function_call_arguments.done` | A call to one of your tools, complete. Carry it out at once: the model may still be writing the next one. Send its result whenever you have it, and `response.create` after `response.done`. The call stands whatever happens to the rest of the answer. The arguments always fit its schema: a call that doesn't is asked for once more, and if that fails too, the answer fails. If good calls went out before it, the answer ends with those instead, and the model goes on once it has their results. A call that says the same as one before it in the answer comes at the end, because some models repeat themselves by mistake. `picture` says which frame the model saw: the first 16 characters of the SHA-256 of what you sent as `image` |
@@ -159,6 +163,43 @@ What is different from a WebSocket:
 - Name the data channel's protocol `openpersist`, and `session.alive` comes every second. If it stays away for 3 seconds, the connection is broken: open it again with the session's id. WebRTC itself takes 7 seconds or more to notice.
 - `session.closed` with `code` and `reason` comes before the server closes, because a data channel can't say why. The codes are those above.
 - Status 501 means that this server has no WebRTC. Use a WebSocket then.
+
+## Speech out
+
+Ask for it, and answers come as speech, whichever model writes them:
+
+```json
+{"type": "session.update", "session": {"type": "realtime", "output_modalities": ["audio"], "audio": {"output": {"voice": "F1", "speed": 1.0}}}}
+```
+
+- **The sound** comes in `response.output_audio.delta`, as base64 of 16-bit mono samples, 24,000 a second. It comes faster than it is spoken, so keep it and play it in order. The words come in `response.output_audio_transcript.delta`, as soon as the model has written them. There are no `response.output_text` events then.
+- **Sentence by sentence.** The first one is spoken while the model writes the second. Calls don't wait for the voice.
+- **The voices** are `F1` to `F5`, which are higher, and `M1` to `M5`, which are lower. The name of another voice, such as one of OpenAI's, is listed under `not_supported`, and you get `F1`. `speed` is 0.25 to 2.
+- **When someone speaks,** the answer stops. Stop playing, drop what you still have, and send `conversation.item.truncate` with the milliseconds of the item that were heard. The model then only remembers that much. Our clients do this for you.
+- **A server without a voice** answers in text and says so: `session.updated` shows `output_modalities` as `["text"]`. `openpersist up` [has one](models.md#say-the-answers-aloud).
+
+Over WebRTC, the sound comes through the data channel too, and not on a track.
+
+## Talking over the model
+
+With `duplex`, which is ours, speaking doesn't stop the model. It works with any model, on an ordinary llama.cpp or vLLM:
+
+```json
+{"type": "session.update", "session": {"type": "realtime", "duplex": true}}
+```
+
+- **What is new joins the answer.** While the model writes, someone says "make it Wednesday". The model stops at the end of the sentence, reads those words and the newest screen, and writes on. It stays one answer: `response.joined` names it in `response_id`, says in `item_ids` what joined, and in `output_from` with which item of the `output` the new part begins. The part before it has the status `incomplete`.
+- **Questions are answered while your functions run.** If someone speaks and a call has no result after half a second, the model is told that it is still running, and answers. Send the result as always once you have it. The model then hears of it.
+- **The work goes on.** After it has answered something that was said between two steps, the model is asked once more by itself, to go on with what it was doing.
+- **A cough changes nothing.** Only words count. If a recording has none, its item is deleted.
+
+With speech out, say what the user heard:
+
+1. At `input_audio_buffer.speech_started`, hold what is playing and send `output_audio_buffer.paused` with the `item_id` and how many milliseconds of it were heard. If nothing was playing, send `item_id: null`.
+2. If it was words, `conversation.item.truncated` comes for each item that was not heard to its end. Drop the rest of those. The model is told that the rest was not spoken.
+3. Then, or if there were no words, `output_audio_buffer.resume` comes. Play on.
+
+If the model wrote several calls at once, those that you have not begun when someone speaks should not be carried out. Say so in their results, and the model decides again. Our clients do.
 
 ## Acting while someone speaks
 
@@ -197,4 +238,4 @@ The model sees a limited part of a long session. After 60 messages, calls and re
 - Movement between two answers goes unseen.
 - Other people talking nearby count as speech.
 - If the service crashes in the moment before a recording was written down, only the fact that something was said is kept.
-- There is no speech out.
+- With `duplex`, a small model may say something again after an "mm-hm", or lose the end of what it was saying.

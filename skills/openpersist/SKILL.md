@@ -1,12 +1,12 @@
 ---
 name: openpersist
-description: Build real-time agents that see, hear and act, with openpersist. Use when a project should stream video, a screen, a camera, a microphone or text to an open model (Gemma, Qwen) and get text and function calls back, when an app or agent on OpenAI's Realtime API should run on an open model instead, or when code imports openpersist or runs the openpersist command.
+description: Build real-time agents that see, hear and act, with openpersist. Use when a project should stream video, a screen, a camera, a microphone or text to an open model (Gemma, Qwen) and get text, speech and function calls back, when an app or agent on OpenAI's Realtime API should run on an open model instead, or when code imports openpersist or runs the openpersist command.
 license: Apache-2.0
 ---
 
 # openpersist
 
-openpersist keeps a live session open between an app and an open model. Video, sound and text go in. Text and calls to the app's own functions come out. The app carries the functions out. The connection is OpenAI's Realtime format.
+openpersist keeps a live session open between an app and an open model. Video, sound and text go in. Text, speech and calls to the app's own functions come out. The app carries the functions out. The connection is OpenAI's Realtime format.
 
 ## Install
 
@@ -99,7 +99,8 @@ Inside the session:
 - **Mark a function that takes more than a few seconds** with `@openpersist.background`, or `background: true` in JavaScript. Otherwise the model sees nothing and can't act on what someone says until it ends. Give the model a second function to stop it.
 - **To act once for each event,** such as ringing a phone when someone comes, mark the function with `@openpersist.once`, or `once: true` in JavaScript. The model then goes on watching by itself. Read `python`, under "Once for each time".
 - **Don't write what the client does already:** connecting again, sending results back, taking a fresh picture after a call, keeping the newest frame of a camera, telling the model that a background function has ended.
-- **There is no speech out.** Take out code that plays the model's voice, or add a text-to-speech of your own.
+- **For speech out, ask for it:** `connect(voice="F1")` and `live.speak()`, or `output_modalities: ["audio"]` in the protocol. In Python the person needs headphones. Tell the model in `instructions` to write plain sentences.
+- **For a conversation that can be talked over,** or questions while functions run, add `duplex=True`. Read `python`, under "Talk over it".
 - **Leave out the model's name** to get the server's first one. If the app listens, that one has to hear: look for `audio` under `input_modalities` in `GET /v1/models`, and otherwise name one that does.
 - **One program for each session.** A second one that opens the same session cuts the first one off. Give a web page a session of its own.
 - **Keep keys out of code, commits and web pages.** The client reads `OPENPERSIST_KEY`. A web page gets a short-lived key from its backend: `openpersist.short_key()`.

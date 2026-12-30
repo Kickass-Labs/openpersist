@@ -503,6 +503,18 @@ AGENTS = {
         ],
         tls=True,
     ),
+    "spacelaunch": Agent(
+        "RitvikDayal/spacelaunch",
+        "cb542d8",
+        (*CARGO, "run", "--manifest-path", "{repo}/Cargo.toml", "--example", "openpersist"),
+        [
+            [call("act", app="Editor", lines=["click Export", "wait 1"])],
+            ["Exported."],
+            ["One ", 2, "two."],
+            ["Hello."],
+        ],
+        copy_to="examples/openpersist.rs",
+    ),
     "tiptour": mac(
         "milind-soni/tiptour-macos",
         "f2740fc",

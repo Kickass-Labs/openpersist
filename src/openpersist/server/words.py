@@ -184,17 +184,17 @@ class Following:
 
 
 class Resampler:
-    """Brings sound to the rate of the speech models, piece by piece. sherpa-onnx could do that too, but it prints
+    """Brings sound to another rate, by itself that of the speech models, piece by piece. sherpa-onnx could do that too, but it prints
     four lines for each recording."""
 
     WIDTH = 16  # zero crossings on each side
 
-    def __init__(self, rate: int):
+    def __init__(self, rate: int, to: int = RATE):
         import numpy
 
-        common = math.gcd(rate, RATE)
-        self._up, self._down = RATE // common, rate // common
-        cutoff = min(1, RATE / rate) * 0.95  # of what both rates can hold
+        common = math.gcd(rate, to)
+        self._up, self._down = to // common, rate // common
+        cutoff = min(1, to / rate) * 0.95  # of what both rates can hold
         self._half = math.ceil(self.WIDTH / cutoff)
         away = numpy.arange(1 - self._half, self._half + 1) - numpy.arange(self._up)[:, None] / self._up
         window = numpy.cos(numpy.pi / 2 * numpy.clip(away / self._half, -1, 1)) ** 2

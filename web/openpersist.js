@@ -58,7 +58,9 @@ export class SessionError extends Error {}
  * `language`, such as "de", helps to write speech down; without it, the server finds out which one is spoken.
  * With `background: true`, the model doesn't wait for a tool, and is told once it has ended. `oneAtATime` lets the model
  * call one function and see what came of it before the next; `screens: 1` shows it only the newest screen. `rate` is the
- * sample rate of what you give to `hear`.
+ * sample rate of what you give to `hear`. With `duplex: true`, speaking or `say` doesn't stop the model: what was said
+ * joins the answer that is being written, and is answered while your functions still run. With a `voice`, answers come as
+ * speech, which `speak` plays: "F1" to "F5" are higher ones, and "M1" to "M5" lower ones.
  *
  * It also runs in Node 22 or newer. There, `watch` and `see` take JPEGs or PNGs as bytes, and
  * `hear` takes the sound.
@@ -117,6 +119,7 @@ class LiveSession {
   #calledOnce = false;
   #film = null; // what is watched, as a video track for WebRTC
   #microphone = null;
+  #player = null; // what plays the answers aloud
   #heard = false; // whether sound went out over the WebSocket since the last `answer`
   #onItsWay = ""; // the frame that the server has not confirmed yet
   #arrival;
@@ -135,6 +138,8 @@ class LiveSession {
     rate = RATE,
     oneAtATime = false,
     screens,
+    duplex = false,
+    voice = "",
   }) {
     if (!["websocket", "webrtc"].includes(transport)) throw new SessionError('transport must be "websocket" or "webrtc"');
     if (early !== null && pause === null) throw new SessionError("early needs a pause, because something has to end what is said");
@@ -143,7 +148,7 @@ class LiveSession {
     this.transport = transport; // the one in use: "webrtc" becomes "websocket" where it can't connect
     this.id = session;
     this.model = model;
-    this.#options = { server: server.replace(/\/$/, ""), key, pause, early, rate };
+    this.#options = { server: server.replace(/\/$/, ""), key, pause, early, rate, duplex };
     this.#hearing = new Hearing(rate, pause !== null);
     this.#tools = new Map(tools.map((tool) => [tool.name, tool.aims ? aiming(tool) : tool]));
     this.#settings = {
@@ -164,6 +169,11 @@ class LiveSession {
     };
     if (oneAtATime) this.#settings.parallel_tool_calls = false;
     if (screens !== undefined) this.#settings.screens = screens;
+    if (duplex) this.#settings.duplex = true;
+    if (voice) {
+      this.#settings.output_modalities = ["audio"];
+      this.#settings.audio.output = { voice };
+    }
     if (language) this.#settings.audio.input.transcription = { language };
     if (instructions !== undefined) this.#settings.instructions = instructions;
   }
@@ -309,6 +319,34 @@ class LiveSession {
     return stop;
   }
 
+  /** Plays the answers aloud. Browsers only allow it after the user pressed something. It stops as soon as someone speaks,
+   * and the model is told how much was heard. Returns a function that stops it for good. */
+  async speak() {
+    if (this.#failure) throw this.#failure;
+    if (!this.#settings.output_modalities) throw new SessionError('to have answers spoken, connect with a voice, such as voice: "F1"');
+    if (this.#player) throw new SessionError("this session is speaking already");
+    const player = (this.#player = new Player());
+    const stop = this.#keep(() => {
+      this.#player = null;
+      player.close();
+    });
+    await player.goOn();
+    return stop;
+  }
+
+  /** Someone speaks, so what is playing stops. With `duplex` only until the server knows whether that was words. */
+  #listenUp() {
+    if (!this.#player) return;
+    if (!this.#options.duplex) return this.#beQuiet();
+    const [id, ms] = this.#player.hold() ?? [null, 0];
+    this.#sendNow("output_audio_buffer.paused", { item_id: id, audio_end_ms: ms });
+  }
+
+  #beQuiet() {
+    const where = this.#player?.clear();
+    if (where) this.#sendNow("conversation.item.truncate", { item_id: where[0], content_index: 0, audio_end_ms: where[1] });
+  }
+
   /** Over WebRTC, the microphone is a track of its own. What was kept from before goes ahead of it. */
   #listenOverCall() {
     if (!this.#line?.hear) return;
@@ -343,6 +381,7 @@ class LiveSession {
     }
     this.#stopping = this.#line !== null;
     await this.#send("response.cancel");
+    this.#beQuiet();
   }
 
   /** Gives it a new job partway through. */
@@ -469,6 +508,7 @@ class LiveSession {
           if (missed) this.#complete(missed);
           this.#catchUp(session.unconfirmed_calls, speaking);
           this.#began = true;
+          this.#player?.goOn(); // it may have been held on the old connection
           this.#waiting.splice(0).forEach(({ resolve }) => resolve());
           this.#tell("connected", { type: "connected" });
         };
@@ -499,7 +539,7 @@ class LiveSession {
 
   /** Passes on an answer that the line swallowed, or the rest of it. */
   #complete(item) {
-    const text = item.content.map((part) => part.text).join("");
+    const text = item.content.map(wordsOf).join("");
     const soFar = this.#text.id === item.id ? this.#text.soFar : "";
     for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
     const about = { item_id: item.id, content_index: 0 };
@@ -556,6 +596,7 @@ class LiveSession {
   }
 
   async #say(item) {
+    if (this.#options.duplex && item.role === "user") this.#callOff(TALKED_OVER);
     this.#unsaved.set(item.id, item); // sent again after a lost connection, until the server confirms it
     await this.#send("conversation.item.create", { item, event_id: item.id });
   }
@@ -585,7 +626,10 @@ class LiveSession {
 
   #take(event) {
     this.#wordAt = Date.now();
-    if (event.type === "response.output_text.delta") {
+    if (event.type === "response.output_audio.delta") this.#player?.add(event.item_id, event.delta);
+    if (event.type === "conversation.item.truncated") this.#player?.drop(event.item_id);
+    if (event.type === "output_audio_buffer.resume") this.#player?.goOn();
+    if (["response.output_text.delta", "response.output_audio_transcript.delta"].includes(event.type)) {
       this.#text = { id: event.item_id, soFar: (this.#text.id === event.item_id ? this.#text.soFar : "") + event.delta };
     }
     if (event.type === "conversation.item.done") {
@@ -595,11 +639,17 @@ class LiveSession {
     if (event.type === "response.created") {
       this.#answering = true;
       this.#decidedOn = this.#newest;
-      for (const ask of this.#asks) ask.heard = !this.#unsaved.has(ask.id);
+      for (const ask of this.#asks) [ask.heard, ask.since] = [!this.#unsaved.has(ask.id), 0];
+    }
+    if (event.type === "response.joined") {
+      for (const ask of this.#asks) {
+        if (event.item_ids.includes(ask.id) && !ask.heard) [ask.heard, ask.since] = [true, event.output_from];
+      }
     }
     if (event.type === "input_audio_buffer.speech_started") {
       this.#hearing.started(event.item_id);
-      if (this.#options.early === null) {
+      this.#listenUp();
+      if (this.#options.early === null && !this.#options.duplex) {
         // It may be "stop", so what waits for its turn doesn't begin any more.
         this.#talking = true;
         this.#callOff(TALKED_OVER);
@@ -609,6 +659,7 @@ class LiveSession {
     if (event.type === "input_audio_buffer.committed") {
       this.#hearing.committed(event.item_id);
       this.#owed = true;
+      if (this.#options.duplex) this.#callOff(TALKED_OVER);
       if (this.#talking) this.#talking = this.#mustGoOn = false; // the server answers by itself now
     }
     if (event.type === "input_image_buffer.appended" && event.client_event_id === this.#onItsWay) this.#arrived();
@@ -665,7 +716,8 @@ class LiveSession {
       this.#mustGoOn = false;
     }
     if (details?.reason === "turn_detected") return; // someone spoke, and gets an answer once they stop
-    const text = output.flatMap((item) => (item.content ?? []).map((part) => part.text)).join("");
+    const words = (items) => items.flatMap((item) => (item.content ?? []).map(wordsOf)).join("");
+    const text = words(output);
     // It keeps watching, and an answer is still to come. With nothing to watch, that was all.
     if (!text && status === "completed" && (this.#seen || this.#source)) return;
     this.#owed = false;
@@ -673,7 +725,7 @@ class LiveSession {
       if (!ask.heard) continue;
       this.#asks.delete(ask);
       if (status === "failed") ask.reject(new SessionError(details.error.message));
-      else ask.resolve(text);
+      else ask.resolve(words(output.slice(ask.since)));
     }
   }
 
@@ -846,6 +898,77 @@ class LiveSession {
     } catch (error) {
       console.warn("no picture this time:", error);
     }
+  }
+}
+
+/** Of a part of an answer, written or spoken. */
+const wordsOf = (part) => part.text ?? part.transcript ?? "";
+
+/** Plays the answers, and knows at every moment how much of them was heard. */
+class Player {
+  #context = new AudioContext();
+  #pieces = []; // what is planned or playing, in order
+  #dropped = []; // items of which more may be on its way
+  #newest = null;
+  #lengths = new Map(); // seconds of each item that were planned
+
+  add(id, base64Text) {
+    this.#newest = id;
+    if (this.#dropped.includes(id)) return;
+    const bytes = Uint8Array.from(atob(base64Text), (c) => c.charCodeAt());
+    const samples = Float32Array.from(new Int16Array(bytes.buffer), (sample) => sample / 32768);
+    if (!samples.length) return;
+    const buffer = this.#context.createBuffer(1, samples.length, RATE);
+    buffer.copyToChannel(samples, 0);
+    const from = this.#lengths.get(id) ?? 0;
+    this.#lengths.set(id, from + buffer.duration);
+    this.#plan({ id, buffer, from });
+  }
+
+  #plan(piece) {
+    const now = this.#context.currentTime;
+    this.#pieces = this.#pieces.filter((earlier) => earlier.at + earlier.buffer.duration > now);
+    const last = this.#pieces.at(-1);
+    piece.at = Math.max(now, last ? last.at + last.buffer.duration : 0);
+    piece.node = Object.assign(this.#context.createBufferSource(), { buffer: piece.buffer });
+    piece.node.connect(this.#context.destination);
+    piece.node.start(piece.at);
+    this.#pieces.push(piece);
+  }
+
+  /** Stops for now. Returns what was playing, and how many milliseconds of it were heard, or null if nothing was. */
+  hold() {
+    const now = this.#context.currentTime;
+    this.#context.suspend();
+    const piece = this.#pieces.find((piece) => piece.at + piece.buffer.duration > now);
+    return piece ? [piece.id, Math.round(1000 * (piece.from + Math.max(0, now - piece.at)))] : null;
+  }
+
+  goOn() {
+    return this.#context.resume();
+  }
+
+  /** Forgets what is waiting, and plays what comes next. Returns the same as `hold`. */
+  clear() {
+    const where = this.hold();
+    for (const id of new Set([this.#newest, ...this.#pieces.map((piece) => piece.id)])) this.drop(id);
+    this.goOn();
+    return where;
+  }
+
+  /** Forgets the rest of one item. What comes behind it moves up. */
+  drop(id) {
+    this.#dropped = [...this.#dropped.slice(-19), id];
+    this.#lengths.delete(id);
+    const pieces = this.#pieces;
+    if (!pieces.some((piece) => piece.id === id)) return;
+    this.#pieces = [];
+    for (const piece of pieces) piece.node.stop();
+    for (const { id: other, buffer, from } of pieces) if (other !== id) this.#plan({ id: other, buffer, from });
+  }
+
+  close() {
+    this.#context.close();
   }
 }
 
