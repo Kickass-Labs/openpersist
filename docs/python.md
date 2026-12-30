@@ -59,7 +59,7 @@ async def press(
 - **What you return is what the model learns.** Return a short text that says what happened. Anything else becomes JSON, and nothing becomes `ok`. The model gets at most 20,000 characters, and is told if yours was longer.
 - **An error is told to the model** as `failed: ...`, so it can try something else. Your program goes on.
 - **`async` or not:** both work. An ordinary function runs in a thread, so slow code doesn't hold up the session.
-- **One at a time:** calls run one after another, in the order the model made them.
+- **One at a time:** calls run one after another, in the order the model made them. One that takes long can [run in the background](#functions-that-take-long).
 
 Do you need your own JSON Schema, or a function that you only know while the program runs? Use a `Tool`:
 
@@ -77,6 +77,24 @@ press = openpersist.Tool(
 ```
 
 The model asks and your code acts, so put your checks in the function. If something can't be undone, ask the person there, and return `refused by the user` if they say no. The function may wait for them. [Read what they type](#read-what-someone-types) without `input()`, which holds up Ctrl+C.
+
+### Functions that take long
+
+While a function runs, what the user says waits. If yours takes more than a few seconds, mark it with `background`:
+
+```python
+@openpersist.background
+async def write_report(topic: str) -> str:
+    """Writes a report about a topic."""
+    path = await reports.write(topic)
+    return f"The report is at {path}."
+```
+
+The model says that it has started, and the user can go on talking, also about something else. When your function returns, the model tells them by itself, once nobody has said anything for a second.
+
+- **Several can run at the same time,** also the same function twice. If yours can't do that, wait in it, such as with an `asyncio.Lock`.
+- **It goes on while the connection is broken,** and is not started twice. If your program ends, the model is told that nobody knows whether it was finished.
+- **The model can't stop it.** Give it a second function for that, if yours can be stopped.
 
 ### Click where the model says
 

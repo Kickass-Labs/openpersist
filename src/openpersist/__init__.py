@@ -10,6 +10,16 @@ The documentation is in this package: `openpersist docs` lists the pages, `openp
 
 from openpersist.client.devices import DeviceError, screen
 from openpersist.client.session import LiveSession, SessionError, connect
-from openpersist.client.tools import Tool, aims, once
+from openpersist.client.tools import Tool, aims, background, once
 
-__all__ = ["DeviceError", "LiveSession", "SessionError", "Tool", "aims", "connect", "once", "screen"]
+__all__ = [
+    "DeviceError",
+    "LiveSession",
+    "SessionError",
+    "Tool",
+    "aims",
+    "background",
+    "connect",
+    "once",
+    "screen",
+]

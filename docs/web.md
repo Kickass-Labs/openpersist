@@ -38,7 +38,7 @@ console.log(await live.ask("Who is there?"));
 
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
-Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time).
+Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time). One with `background: true` may take long: the user can go on talking, and the model says when it is done. [How it works](python.md#functions-that-take-long) Computing that keeps the page itself busy belongs in a worker, because the session runs in the page too.
 
 The server finds out by itself which language is spoken. If you know it, say so with `language: "de"`. That helps if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` does, and is ignored otherwise.
 
@@ -117,5 +117,7 @@ python examples/web.py      # in a second window, from a copy of the repository
 ```
 
 Then open http://localhost:8000. The page shows the model your camera, and the model can change the colour of a lamp. With a model that hears, such as Gemma 4 12B, you can also speak to it. `examples/web.py` shows the backend's part.
+
+http://localhost:8000/listings has a function that takes 20 seconds. Hold something up, say "List this", and go on talking. A switch turns `background` off, so that you see the difference.
 
 Our tests pass in Chromium and Firefox. In WebKit, which Safari is built on, all pass but one: its Linux version garbles silence over WebRTC. Safari itself is not tested yet.

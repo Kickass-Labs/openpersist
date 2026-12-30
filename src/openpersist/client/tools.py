@@ -24,9 +24,14 @@ class Tool:
     description: str = ""
     parameters: dict = field(default_factory=lambda: {"type": "object", "properties": {}})
     once: bool = False  # for each time that what it reports becomes true, see `once`
+    background: bool = False  # whether the session goes on while it runs, see `background`
     aims: tuple[float, float] | None = (
         None  # the right and lower edge of the screen in its x and y, see `aims`
     )
+
+    def __post_init__(self):
+        if self.once and self.background:
+            raise TypeError(f"{self.name} can't be both once and background")
 
     def describe(self) -> dict:
         return {
@@ -35,6 +40,7 @@ class Tool:
             "description": self.description,
             "parameters": self.parameters,
             **({"once": True} if self.once else {}),
+            **({"background": True} if self.background else {}),
         }
 
     async def call(self, arguments: str) -> str:
@@ -95,6 +101,14 @@ def once(function: Callable | Tool) -> Tool:
     It is called once each time that becomes true, and again only after it was not true for a second.
     """
     return replace(tool(function), once=True)
+
+
+def background(function: Callable | Tool) -> Tool:
+    """For a function that takes long, such as one that writes a report.
+
+    The user can go on talking while it runs, also with other functions. When it is done, the model says so by itself.
+    """
+    return replace(tool(function), background=True)
 
 
 def aims(function: Callable | Tool | None = None, *, size: tuple[float, float] = (1000, 1000)):

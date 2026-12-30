@@ -3,6 +3,8 @@
     openpersist up --origin http://localhost:8000              # lets this page connect to a server without keys
     python examples/web.py --model gemma-4-12b                 # then open http://localhost:8000
 
+http://localhost:8000/listings shows a function that runs in the background while you go on talking.
+
 With OPENPERSIST_SERVER and OPENPERSIST_KEY set, it uses that server instead, and gives the page short-lived keys.
 Your own backend needs to do no more than `access` below, for people who have signed in.
 """
@@ -19,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 FILES = {
     "/": (ROOT / "examples" / "web.html", "text/html; charset=utf-8"),
+    "/listings": (ROOT / "examples" / "listings.html", "text/html; charset=utf-8"),
     "/openpersist.js": (ROOT / "web" / "openpersist.js", "text/javascript"),
 }
 

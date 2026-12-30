@@ -36,7 +36,8 @@ export class SessionError extends Error {}
  * `key` is a function that gets a fresh short-lived key from your own server, because each connection needs one.
  * Leave it out for a server without keys. A tool is `{name, description, parameters, run}`, where `parameters` is
  * a JSON Schema and `run` takes the arguments as one object. One with `once: true` reports something that the model
- * sees, and is called once each time that becomes true. With `transport: "webrtc"`, video and sound take less of
+ * sees, and is called once each time that becomes true. One with `background: true` may take long: the session goes on
+ * meanwhile, and the model tells the user when it is done. With `transport: "webrtc"`, video and sound take less of
  * the line and cope with a bad one; where that can't connect, it goes on over a WebSocket by itself. A `pause` in
  * speech of this many seconds starts an answer; with null, only `answer` does. With `early`, the model can also call
  * your functions while someone is still speaking: it is asked again after this many seconds of new speech, such as 0.3.
@@ -108,12 +109,13 @@ class LiveSession {
     this.#tools = new Map(tools.map((tool) => [tool.name, tool]));
     this.#settings = {
       type: "realtime",
-      tools: tools.map(({ name, description = "", parameters = { type: "object", properties: {} }, once }) => ({
+      tools: tools.map(({ name, description = "", parameters = { type: "object", properties: {} }, once, background }) => ({
         type: "function",
         name,
         description,
         parameters,
         ...(once && { once }),
+        ...(background && { background }),
       })),
       audio: {
         input: {
@@ -323,6 +325,7 @@ class LiveSession {
     const query = new URLSearchParams({ ...(this.model && { model: this.model }), ...(this.id && { session: this.id }) });
     let line;
     let calls;
+    let running;
     let timeout;
     try {
       return await new Promise((resolve, reject) => {
@@ -336,6 +339,7 @@ class LiveSession {
               this.id = event.session.id;
               this.model = event.session.model;
               calls = event.session.unconfirmed_calls;
+              running = event.session.running_calls ?? [];
               line.send(JSON.stringify({ type: "session.update", session: this.#settings }));
             } else if (event.type === "error") {
               reject(new SessionError(event.error.message));
@@ -347,6 +351,7 @@ class LiveSession {
               line.show?.(this.#film?.track);
               line.hear?.(this.#microphone);
               this.#catchUp(calls);
+              this.#catchUpAside(running);
               this.#began = true;
               this.#waiting.splice(0).forEach(({ resolve }) => resolve());
               this.#tell("connected", { type: "connected" });
@@ -381,6 +386,16 @@ class LiveSession {
     } else if (this.#owed || calls.length) {
       this.#owed = this.#mustGoOn = true;
       if (calls.every((call) => this.#results.get(call.call_id) != null)) this.#goOn();
+    }
+  }
+
+  /** The same for what runs in the background, which no answer waits for. */
+  #catchUpAside(calls) {
+    for (const call of calls) {
+      const known = this.#results.has(call.call_id); // it may still be running here
+      if (!known && this.#began) this.#runAside(call); // it never got here
+      else if (!known) this.#results.set(call.call_id, UNKNOWN); // given to a page that is gone
+      this.#report(call.call_id);
     }
   }
 
@@ -495,11 +510,15 @@ class LiveSession {
     }
   }
 
-  // Your functions, one after another
+  // Your functions: one after another, and those in the background beside them
 
   #queue(calls) {
     this.#owed = this.#mustGoOn = true;
     for (const call of calls.filter((call) => !this.#results.has(call.call_id))) {
+      if (this.#tools.get(call.name)?.background) {
+        this.#runAside(call);
+        continue;
+      }
       this.#results.set(call.call_id, null);
       this.#queued++;
       this.#working = this.#working.then(async () => {
@@ -511,6 +530,13 @@ class LiveSession {
     this.#working = this.#working.then(() => {
       if (this.#queued === 0 && !this.#moreToCome) return this.#goOn();
     });
+  }
+
+  /** Nothing waits for it, and the server sees to it that the model tells the result. */
+  async #runAside(call) {
+    this.#results.set(call.call_id, null);
+    this.#results.set(call.call_id, await this.#run(call));
+    this.#report(call.call_id);
   }
 
   /** What the model is told. A failure is told too, so that it can try something else. */

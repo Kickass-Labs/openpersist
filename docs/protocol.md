@@ -111,7 +111,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 
 | You send | Meaning |
 | --- | --- |
-| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, and `screens`, which is ours: how many of the last screens the model sees |
+| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. One with `"background": true`, also ours, [runs while the session goes on](#functions-that-take-long). Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, and `screens`, which is ours: how many of the last screens the model sees |
 | `input_image_buffer.append` with `image`, a JPEG or PNG data URL | A new frame. The model is shown the newest one. While it works through several steps for one request, it also sees the last two to five it acted on, or fewer if you set `screens`. Of older frames it knows what was said and done about them. With an `event_id`, you get `input_image_buffer.appended` with that id as `client_event_id` once it has arrived: wait for that before you send the next one, or frames pile up on a slow line and hold up everything behind them |
 | `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says 8, 16 or 48. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself. For calls before the pause, see [acting while someone speaks](#acting-while-someone-speaks) |
 | `conversation.item.create` | A `message` with `input_text` and `input_image` parts, or the `function_call_output` of a call, with at most 20,000 characters. A message with an `id` you sent before is not added twice. To load an earlier conversation, send its `user` and `assistant` messages in order. A `system` message reaches the model as a note from the app |
@@ -123,7 +123,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 
 | You receive | Meaning |
 | --- | --- |
-| `session.created`, `session.updated` | The session with all its settings. `unconfirmed_calls` are calls still waiting for a result after a break: send the results you have |
+| `session.created`, `session.updated` | The session with all its settings. `unconfirmed_calls` are calls still waiting for a result after a break: send the results you have. `running_calls`, which is ours, are those that run in the background, and is only there if there are any |
 | `conversation.item.added` and `.done` | An item is saved: yours, what was said out loud, or the model's. `previous_item_id` is the one before it |
 | `conversation.item.deleted`, `.retrieved` | The answers to those two requests |
 | `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. `item_id` is the item that it will be. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
@@ -137,7 +137,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 | `response.done` | The end of an answer, with everything in `output`, and its tokens in `usage`. `status` is `incomplete` when it hit `max_output_tokens`. An empty one means the model chose to keep watching. It looks again by itself when the screen changes, or after 5 seconds. If you never showed a frame, there is nothing to watch: the model had nothing to add, and no more follows. If your app sends its screen as picture messages, it looks again less and less often while none comes, down to once a minute, and if the same call has changed nothing 5 times, the model must stop and tell the user what is in the way |
 | `error` | Something was wrong with an event, or the model server has been away for 20 seconds. The session stays open, and an answer that waits for the model server comes once it is back |
 
-The server closes with code 4001 when the session was opened on another connection, and the session is saved. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
+The server closes with code 4001 when the session was opened on another connection, and the session is saved. After any other break, connect again with the session's id. Then send, in this order: the results you have for `unconfirmed_calls` and `running_calls`, anything you said that was not confirmed, and the newest frame, because frames are not saved. Keep that frame up to date while you are disconnected.
 
 ## Over WebRTC
 
@@ -185,6 +185,22 @@ It needs functions, `tool_choice` `auto` and `create_response`. The model is ask
 **What it costs:** more requests. With 300 ms, a request of two seconds with four more words behind it took 8 answers and 8 transcripts instead of 2 and 1. The model server still knows the start of the prompt, so most of each is not read again, but a company that hosts the model may charge for it.
 
 **How well it works depends on the model.** It has to know when half a sentence is enough. Of 24 spoken requests, Gemma 4 12B got [22 right](evals.md#check-speech) with a speech model of its own beside it, and 6 when it wrote the speech down itself. Waiting for the pause, it got all 24 right either way. The mistakes were calls that came too soon, such as a light in a room that nobody had named yet. So use [a speech model](models.md#write-speech-down-while-it-is-spoken) for this mode. It also helps to have `instructions` that say what must be certain first. With `transcription` null it goes by the sound alone, which is faster, but Gemma 4 12B then mostly failed on half sentences in a small test.
+
+## Functions that take long
+
+While a call has no result, what someone says gets no answer. For a function that takes more than a few seconds, add `"background": true` to it, beside its name. It is ours, not OpenAI's:
+
+```json
+{"type": "function", "name": "write_report", "description": "Writes a report.", "background": true, "parameters": {"type": "object", "properties": {"topic": {"type": "string"}}}}
+```
+
+- **Its call comes as always.** Start the function, and send `response.create` after `response.done` without waiting for it. The model has been told that it runs, and says so.
+- **The session goes on.** The user can speak, type and have other functions called, also this one again.
+- **Send the result when you have it,** as the `function_call_output` of the call, and no `response.create`. The server sees to it that the model tells the user: once what they said is answered, and nothing was said or done for a second. The result reaches the model as a note from the app, a `system` message that you get as `conversation.item.added`.
+- **After a break,** `running_calls` in `session.created` are those without a result. Send the ones you have. Don't start a function again that already runs.
+- **Deleting the call** with `conversation.item.delete` means that its result is no longer told. It doesn't stop your function.
+
+A function can't have both `once` and `background`.
 
 ## Long sessions
 

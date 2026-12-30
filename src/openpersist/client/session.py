@@ -186,7 +186,9 @@ class LiveSession:
         self._heard = False  # whether there was sound since the last `answer`
         self._must_go_on = False  # whether the model still has to be told that our functions are done
         self._results: dict[str, str | None] = {}  # by call id; None while the function runs
-        self._aside: set[str] = set()  # calls that only report something, so it keeps looking while they run
+        self._aside: set[str] = (
+            set()
+        )  # calls that it keeps looking beside: they only report, or run in the background
         self._reported: set[str] = set()  # call ids whose results went out on this connection
         self._calls: asyncio.Queue[list[dict]] = asyncio.Queue()
         self._more_to_come = False  # whether the answer that these are from has not ended yet
@@ -377,6 +379,7 @@ class LiveSession:
         if self.transport == "webrtc":
             self._failed_calls, self._called_once = 0, True
         self._reported.clear()
+        await self._catch_up_aside(socket, session.get("running_calls", []))
         await self._catch_up(socket, session["unconfirmed_calls"])
         self._began = True
         self._connected.set()
@@ -404,6 +407,15 @@ class LiveSession:
             self._owed = self._must_go_on = True
             if all(self._results.get(call["call_id"]) is not None for call in calls):
                 await self._go_on(socket)
+
+    async def _catch_up_aside(self, socket, calls: list[dict]) -> None:
+        """The same for what runs in the background, which no answer waits for."""
+        for call in calls:
+            id = call["call_id"]
+            if id not in self._results and self._began:
+                self._run_aside(call)  # it never got here
+            elif self._results.setdefault(id, None if self._began else UNKNOWN) is not None:
+                await self._report(socket, id)
 
     async def _send(self, type: str, **fields) -> None:
         """Waits while the connection is being made again."""
@@ -482,26 +494,42 @@ class LiveSession:
         ]
         self._results |= {call["call_id"]: None for call in new}
         self._aside |= {c["call_id"] for c in new if c["name"] in self._tools and self._tools[c["name"]].once}
+        for call in filter(self._is_background, new):
+            self._run_aside(call)
         self._owed = self._must_go_on = True
-        self._calls.put_nowait(new)  # also if there are none, because the model may be waiting to go on
+        self._calls.put_nowait(
+            [call for call in new if not self._is_background(call)]
+        )  # also if there are none, because the model may be waiting to go on
+
+    def _is_background(self, call: dict) -> bool:
+        return call["name"] in self._tools and self._tools[call["name"]].background
+
+    def _run_aside(self, call: dict) -> None:
+        """Nothing waits for it, and the server sees to it that the model tells the result."""
+        self._results[call["call_id"]] = None
+        self._aside.add(call["call_id"])
+        self._start(self._carry_out(call))
 
     async def _work(self) -> None:
         """Carries out calls one after another, then asks for the next answer."""
         while True:
             for call in await self._calls.get():
-                known = self._tools.get(call["name"])
-                if call["call_id"] in self._called_off:
-                    output = CALLED_OFF
-                elif not known:
-                    output = "failed: there is no such function"
-                elif known.aims and await self._has_changed(known.aims, call):
-                    output = CHANGED_THERE
-                else:
-                    output = await known.call(call["arguments"])
-                self._results[call["call_id"]] = output
-                await self._try(lambda socket, id=call["call_id"]: self._report(socket, id))
+                await self._carry_out(call)
             if self._calls.empty() and not self._more_to_come:
                 await self._try(self._go_on)
+
+    async def _carry_out(self, call: dict) -> None:
+        known = self._tools.get(call["name"])
+        if call["call_id"] in self._called_off:
+            output = CALLED_OFF
+        elif not known:
+            output = "failed: there is no such function"
+        elif known.aims and await self._has_changed(known.aims, call):
+            output = CHANGED_THERE
+        else:
+            output = await known.call(call["arguments"])
+        self._results[call["call_id"]] = output
+        await self._try(lambda socket: self._report(socket, call["call_id"]))
 
     async def _has_changed(self, size: tuple[float, float], call: dict) -> bool:
         """Whether the screen is not the same any more where a call aims."""

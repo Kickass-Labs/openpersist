@@ -96,6 +96,7 @@ Inside the session:
 - **Give the person a way to ask** for whatever the model must not start by itself: `live.listen()`, or `live.say(text)` with what they type. Read that as in `python`, under "Read what someone types": `input()` holds up Ctrl+C.
 - **An agent that watches on its own** goes on with `await live.answer()` after it has said something. Never send it another message for that: it replies to each one, without end. Tell it to act "each time" something happens and to stay silent in between, and try that with your model: some then stay silent all the time.
 - **To act once for each event,** such as ringing a phone when someone comes, mark the function with `@openpersist.once`, or `once: true` in JavaScript. The model then goes on watching by itself. Read `python`, under "Once for each time".
+- **A function that takes more than a few seconds** gets `@openpersist.background`, or `background: true` in JavaScript. Otherwise nobody gets an answer while it runs. The model then says by itself when it is done, so don't build that. Read `python`, under "Functions that take long".
 - **Don't write what the client does already:** connecting again, sending results back, taking a fresh picture after a call.
 - **There is no speech out.** Take out code that plays the model's voice, or add a text-to-speech of your own.
 - **Leave out the model's name** to get the server's first one. If the app listens, that one has to hear: look for `audio` under `input_modalities` in `GET /v1/models`, and otherwise name one that does.

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sell my stuff</title>
+<style>
+  :root { color-scheme: light dark; --you: #2f6fde; --model: #c2571a; --job: #2c8a57; --line: #8883; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 52rem; margin: 0 auto; padding: 1rem; background: Canvas; color: CanvasText; }
+  header { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-bottom: 0.75rem; }
+  h1 { font-size: 1.4rem; margin: 0; flex: 1; }
+  h2 { font-size: 1rem; margin: 0 0 0.5rem; }
+  button { font: inherit; padding: 0.4rem 1rem; }
+  main { display: grid; grid-template-columns: 3fr 2fr; gap: 1rem; }
+  video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: #8883; }
+  #said { margin: 0.75rem 0 0; min-height: 8.8rem; }
+  #said p { margin: 0 0 0.35rem; }
+  #said b { display: inline-block; min-width: 3.6rem; }
+  .you b { color: var(--you); }
+  .model b { color: var(--model); }
+  #listings { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+  #listings li { display: grid; grid-template-columns: 6rem 1fr; gap: 0.7rem; padding: 0.5rem; border: 1px solid var(--line); border-radius: 10px; }
+  #listings img { width: 100%; border-radius: 6px; }
+  #listings p { margin: 0; font-size: 0.875rem; }
+  progress { width: 100%; accent-color: var(--job); }
+  figure { margin: 0.5rem 0 0; }
+  svg { display: block; width: 100%; height: 9rem; font: 12px system-ui, sans-serif; }
+  svg text { fill: CanvasText; }
+  svg line { stroke: var(--line); }
+  #hearing { display: flex; gap: 0.6rem; align-items: center; margin-top: 0.5rem; font-size: 0.875rem; }
+  #hearing select { font: inherit; min-width: 0; flex: 1; }
+  #hearing meter { width: 7rem; }
+  footer { font-size: 0.875rem; opacity: 0.75; }
+  @media (max-width: 40rem) { main { grid-template-columns: 1fr; } }
+</style>
+<header>
+  <h1>Sell my stuff</h1>
+  <label><input id="background" type="checkbox" checked /> Keep talking while it works</label>
+  <button id="start">Start</button>
+</header>
+<main>
+  <section>
+    <video id="camera" autoplay muted playsinline></video>
+    <div id="hearing" hidden>
+      <label for="microphone">Microphone</label><select id="microphone"></select>
+      <meter id="level" max="0.15" aria-label="How loud it is"></meter>
+    </div>
+    <div id="said" aria-live="polite"><p>Hold something up and say "List this". Then go on talking.</p></div>
+  </section>
+  <section>
+    <h2>Listings</h2>
+    <ul id="listings"></ul>
+  </section>
+</main>
+<figure>
+  <h2>Who did what, and when</h2>
+  <svg id="timeline" viewBox="0 0 800 144" role="img" aria-label="Timeline of you, the model and the listings"></svg>
+</figure>
+<footer>Under each answer is how long you waited for it after you stopped speaking. Making a listing is made up here: it only waits for 20 seconds. Your own function would write to your shop.</footer>
+
+<script type="module">
+  import { connect } from "./openpersist.js";
+
+  const TAKES = 20; // seconds for a listing
+  const SHOWN = 60; // seconds in the timeline
+  const LANES = { you: ["You", 8], model: ["Model", 44], job: ["Listings", 80] };
+
+  const FAINT = 0.0005; // the loudness below which there is no sound at all. Even a quiet room makes some
+
+  const [background, start, camera, hearing, microphone, level, said, listings, timeline] = [
+    "background", "start", "camera", "hearing", "microphone", "level", "said", "listings", "timeline",
+  ].map((id) => document.getElementById(id));
+  let sound = null; // from the microphone
+  let stopSound = () => {}; // to the session
+  let stopMeasuring = () => {};
+  let live = null;
+  let began = 0;
+  let bars = []; // {lane, from, to, text}; `to` is missing while it goes on
+
+  const now = () => (performance.now() - began) / 1000;
+  const make = (name, fields = {}, ...children) => {
+    const element = Object.assign(document.createElement(name), fields);
+    element.append(...children);
+    return element;
+  };
+
+  // What the model can do in this page. With `background`, the user can go on talking while it runs.
+  const makeListing = () => ({
+    name: "make_listing",
+    description: "Puts the thing that the user holds up now for sale. Takes about 20 seconds.",
+    background: background.checked,
+    parameters: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "What it is, in two or three words" },
+        description: { type: "string", description: "One short sentence about how it looks" },
+      },
+      required: ["item", "description"],
+      additionalProperties: false,
+    },
+    async run({ item, description }) {
+      const progress = make("progress", { max: TAKES, value: 0 });
+      const state = make("p", {}, progress);
+      const about = make("div", {}, make("strong", { textContent: item }), make("p", { textContent: description }), state);
+      listings.append(make("li", {}, make("img", { src: photo(), alt: item }), about));
+      const bar = { lane: "job", from: now(), text: item };
+      bars.push(bar);
+      for (; progress.value < TAKES; progress.value = now() - bar.from) await new Promise((resolve) => setTimeout(resolve, 100));
+      bar.to = now();
+      state.textContent = "For sale";
+      return `The listing for "${item}" is online.`;
+    },
+  });
+
+  function photo() {
+    const canvas = make("canvas", { width: 320, height: 240 });
+    canvas.getContext("2d").drawImage(camera, 0, 0, 320, 240);
+    return canvas.toDataURL("image/jpeg");
+  }
+
+  function note(who, text) {
+    const line = make("p", { className: who.toLowerCase() }, make("b", { textContent: who }), text);
+    said.append(line);
+    while (said.children.length > 5) said.firstChild.remove();
+    return line;
+  }
+
+  /** Shows what is said and done, as text and in the timeline. */
+  function follow(live) {
+    let answer = null;
+    let speech = null;
+    let waits = null; // since when the user has been waiting for an answer
+    live
+      .on("input_audio_buffer.speech_started", () => bars.push((speech = { lane: "you", from: now(), text: "" })))
+      .on("input_audio_buffer.speech_stopped", () => speech && (waits = speech.to = now()))
+      .on("conversation.item.input_audio_transcription.completed", ({ transcript }) => note("You", transcript))
+      .on("response.output_text.delta", ({ delta }) => {
+        if (!answer) {
+          answer = { line: note("Model", ""), bar: { lane: "model", from: now(), text: waits === null ? "by itself" : `${(now() - waits).toFixed(1)} s` } };
+          bars.push(answer.bar);
+          waits = null;
+        }
+        answer.line.append(delta);
+      })
+      .on("response.done", () => {
+        if (answer) answer.bar.to = Math.max(now(), answer.bar.from + 0.5);
+        answer = null;
+      })
+      .on("error", ({ error }) => note("Server", error.message))
+      .on("closed", ({ error }) => note("Ended", error.message));
+  }
+
+  function draw() {
+    if (live) {
+      const until = Math.max(SHOWN, now());
+      const x = (second) => 70 + ((second - until + SHOWN) / SHOWN) * 725;
+      const shape = (name, fields, text = "") => {
+        const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+        for (const [key, value] of Object.entries(fields)) element.setAttribute(key, value);
+        element.textContent = text;
+        return element;
+      };
+      const shapes = bars.flatMap(({ lane, from, to = now(), text }, i) => {
+        if (x(to) < 70) return [];
+        const y = LANES[lane][1] + (lane === "job" ? 26 * (bars.slice(0, i).filter((bar) => bar.lane === "job").length % 2) : 0);
+        const left = Math.max(70, x(from));
+        const bar = shape("rect", { x: left, y, width: Math.max(3, x(to) - left), height: lane === "job" ? 22 : 14, rx: 3, fill: `var(--${lane})` });
+        const label = lane === "job" ? { x: left + 6, y: y + 15, style: "fill: #fff" } : { x: left, y: y + 27 };
+        return [bar, shape("text", label, text)];
+      });
+      const names = Object.values(LANES).map(([name, y]) => shape("text", { x: 0, y: y + 12 }, name));
+      const at = shape("line", { x1: x(now()), x2: x(now()), y1: 0, y2: 144 });
+      timeline.replaceChildren(...names, at, ...shapes);
+    }
+    requestAnimationFrame(draw);
+  }
+
+  /** Shows how loud the microphone is, and says so if it stays silent: many computers have some that never hear anything. */
+  function measure() {
+    stopMeasuring();
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(sound).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let silent = 0;
+    const timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      level.value = Math.hypot(...samples) / Math.sqrt(samples.length);
+      silent = level.value > FAINT ? 0 : silent + 1;
+      if (silent === 40) note("Sound", `Nothing comes from "${sound.getAudioTracks()[0].label}". Pick another microphone.`);
+    }, 100);
+    stopMeasuring = () => (clearInterval(timer), context.close());
+  }
+
+  async function showMicrophones() {
+    const inUse = sound.getAudioTracks()[0].getSettings().deviceId;
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === "audioinput");
+    microphone.replaceChildren(...devices.map(({ deviceId, label }) => new Option(label, deviceId, false, deviceId === inUse)));
+    hearing.hidden = false;
+  }
+
+  async function pick() {
+    try {
+      const picked = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: microphone.value } } });
+      sound.getTracks().forEach((track) => track.stop());
+      sound = picked;
+      measure();
+      stopSound();
+      if (live) stopSound = await live.listen(sound);
+    } catch (error) {
+      note("Error", error.message);
+    }
+  }
+
+  // examples/web.py answers this. It says where to connect, and makes a short-lived key if one is needed.
+  const access = async () => {
+    const answer = await fetch("access", { method: "POST" });
+    if (!answer.ok) throw new Error(await answer.text());
+    return answer.json();
+  };
+
+  async function begin() {
+    start.disabled = background.disabled = true;
+    try {
+      live?.close();
+      live = null;
+      said.replaceChildren();
+      listings.replaceChildren();
+      const { server, model, hears } = await access();
+      if (!hears) throw new Error("this model can't hear");
+      camera.srcObject ??= await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      sound ??= new MediaStream(camera.srcObject.getAudioTracks());
+      await showMicrophones();
+      measure();
+      const session = await connect({
+        server,
+        model,
+        key: async () => (await access()).key,
+        instructions:
+          "You help the user sell things. You see them through their camera. When they ask you to list something, " +
+          "call make_listing for what they hold up now. Answer everything else yourself, in one short sentence.",
+        tools: [makeListing()],
+      });
+      bars = [];
+      began = performance.now();
+      follow(session);
+      session.watch(camera);
+      stopSound = await session.listen(sound);
+      live = session;
+    } catch (error) {
+      note("Error", error.message);
+    }
+    start.textContent = "Start again";
+    start.disabled = background.disabled = false;
+  }
+
+  start.onclick = begin;
+  microphone.onchange = pick;
+  background.onchange = () => live && begin(); // a new session with the other kind of function
+  draw();
+</script>
+</html>

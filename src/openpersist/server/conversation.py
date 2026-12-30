@@ -43,6 +43,7 @@ from PIL import Image
 from openpersist.server import older
 from openpersist.server.ahead import Ahead, Start
 from openpersist.server.audio import LEAD_MS, Ear
+from openpersist.server.background import Background
 from openpersist.server.engine import (
     MAX_REPLY,
     EngineError,
@@ -76,6 +77,8 @@ WAIT_FOR_WORDS = 3  # seconds that an answer waits for a recording to be written
 WAIT_FOR_PICTURE = 1  # second after a result in which an answer waits for a picture that came later
 WAIT_FOR_MORE = 0.3  # the same if one came while the call was still being carried out
 LOOKS_ANEW = 2  # times that an answer begins again because a newer picture came
+QUIET = 1  # second without anything from the client before the model is told what ran in the background
+LOOK_EVERY = 0.1  # seconds between two looks whether it is quiet, while there is something to tell
 BY_ITSELF = 1  # second after which a picture in a message was not sent together with a request for an answer
 MAX_CLIPS, KEEP_CLIPS = 6, 2  # recordings in the prompt before older ones are dropped, and how many then stay
 STEPS = 3  # frames that stay while the model works on one request: the newest, and those it last acted on
@@ -181,6 +184,12 @@ TAKE_NOTE = (
 )
 OLD_FRAME = "(An older frame of the screen.)"
 LEFT = "Unknown: the user said something new before this had a result."
+STARTED = (  # Gemma 4 E4B called it again and again when this only said that it was not finished
+    "Started, and running in the background now. Do not call it again for this. Tell the user that it has started. "
+    "The app says when it is finished."
+)
+IN_BACKGROUND = "Runs in the background. Its result comes later, in a note from the app."
+FROM_APP = "(From the app, not from the user:)"
 FORGOTTEN = {
     "input_audio": "(The user said something here. The recording is no longer kept.)",
     "image_url": "(The user sent a picture here. It is no longer kept.)",
@@ -240,6 +249,7 @@ class Part(dict):
     """A part of what the user said, or a whole message, that remembers which item it came from."""
 
     item_id = ""
+    told: str | None = None  # the call in the background whose result this is
 
 
 class Frame(Part):
@@ -449,6 +459,9 @@ class Conversation:
         self._left: dict[
             str, dict
         ] = {}  # what stands for the results of calls that the client was talked out of
+        self._background = Background()
+        self._finished_one = asyncio.Event()  # whether something that ran in the background may be untold
+        self._stirred_at = time.monotonic()  # when the client last said or did something
         self._live = False  # whether the client shows a screen, also as messages with only a picture
         self._moves: set[str] = set()  # functions that have changed what an app shows in messages
         self._result_at: float | None = None  # when the last result came, until a picture comes after it
@@ -486,7 +499,11 @@ class Conversation:
         await self._send("session.created", session=self._describe())
         answering = asyncio.create_task(self._answer_forever())
         receiving = asyncio.create_task(self._receive_forever())
-        tasks = {answering, receiving, asyncio.create_task(self._write_down_forever())}
+        tasks = {
+            answering,
+            receiving,
+            *map(asyncio.create_task, (self._write_down_forever(), self._tell_forever())),
+        }
         if self._ahead:
             tasks.add(asyncio.create_task(self._ahead.run()))
         if self._reflexes:
@@ -549,7 +566,7 @@ class Conversation:
             "output_modalities": ["text"],
             "audio": {"input": listening},
             "unconfirmed_calls": [*self._calls.values(), *self._reports.values()],
-        }
+        } | ({"running_calls": [*self._background.running.values()]} if self._background.running else {})
 
     # Saving, and picking up a saved session. Frames and recordings are never saved.
 
@@ -570,9 +587,10 @@ class Conversation:
                     self._language = (data["listening"]["transcription"] or {}).get("language", "")
                 case "said":
                     id, texts = data["id"], data["texts"]
+                    self._background.drop(data.get("told"))
                     if heard := self._heard.get(id):  # as many parts as before, because replies count them
                         texts = [heard] + [GOES_ON] * (len(texts) - 1)
-                    self._said += [_words(text, id) for text in texts]
+                    self._said += [_words(text, id, data.get("told")) for text in texts]
                     self._items[id] = (data.get("item") or _user_item(id, _typed(texts))) | {
                         "status": "completed"  # it was still being said when an early answer began
                     }
@@ -596,12 +614,14 @@ class Conversation:
                 case "deleted":
                     self._remove(data["id"], data.get("was_screen", False))
 
-    async def _say(self, item: dict, parts: list[Part]) -> None:
-        """Saved at once, so that nothing that was confirmed is lost, even if no answer has come yet."""
+    async def _say(self, item: dict, parts: list[Part], told: str | None = None) -> None:
+        """Saved at once, so that nothing that was confirmed is lost, even if no answer has come yet. `told` is the call
+        in the background whose result this is."""
         for part in parts:
-            part.item_id = item["id"]
+            part.item_id, part.told = item["id"], told
         texts = [part.get("text") or FORGOTTEN[part["type"]] for part in parts]
-        await self._save("said", {"id": item["id"], "texts": texts, "item": item})
+        about = {"told": told} if told else {}
+        await self._save("said", {"id": item["id"], "texts": texts, "item": item} | about)
         self._said += parts
         self._items[item["id"]] = item
 
@@ -647,7 +667,30 @@ class Conversation:
         if calls:
             message["tool_calls"] = [_told_to_model(call) for call in calls]
         self._history.append(message)
-        self._calls = {call["call_id"]: call for call in calls}
+        self._calls = {}
+        for call in calls:
+            self._wait_for(call)
+
+    def _wait_for(self, call: dict) -> None:
+        """Holds up the next answer until this call has a result, unless it runs in the background."""
+        if self.options.tools.get(call["name"], {}).get("background"):
+            self._background.start(call)
+            self._put_result(_whole("", role="tool", tool_call_id=call["call_id"], content=STARTED))
+        else:
+            self._calls[call["call_id"]] = call
+
+    def _put_result(self, result: Part) -> None:
+        """Puts a result behind its call, in the order of the calls, whichever comes first. Some chat templates don't
+        look at the ids."""
+        id = result["tool_call_id"]
+        for i in reversed(range(len(self._history))):
+            ids = [call["id"] for call in self._history[i].get("tool_calls", ())]
+            if id in ids:
+                before = ids[: ids.index(id)]
+                behind = (m.get("tool_call_id") in before for m in self._history[i + 1 :])
+                self._history.insert(i + 1 + sum(behind), result)
+                return
+        self._history.append(result)
 
     def _add_call(self, reply: str, call: dict) -> None:
         """One more call of an answer that is in the history already, perhaps with results of its earlier calls."""
@@ -657,7 +700,7 @@ class Conversation:
         message.setdefault("tool_calls", []).append(_told_to_model(call))
         item = _call_item(call)
         self._items[item["id"]] = item
-        self._calls[call["call_id"]] = call
+        self._wait_for(call)
         # What the client has shown since the first call is from before this one.
         self._meanwhile |= {part.item_id for part in self._said} & self._pictures
 
@@ -681,15 +724,19 @@ class Conversation:
             message["content"] = output
             self._items[id] = _result_item(id, call_id, output)
             return
-        self._history.append(_whole(id, role="tool", tool_call_id=call_id, content=output))
         self._items[id] = _result_item(id, call_id, output)
+        if call_id in self._background.running:
+            self._background.finish(call_id, output)
+            self._finished_one.set()
+            return
+        self._put_result(_whole(id, role="tool", tool_call_id=call_id, content=output))
         del self._calls[call_id]
 
     def _leave_calls(self) -> None:
         """Goes on without the results that are still missing."""
         for call_id in self._calls:
             self._left[call_id] = _whole("", role="tool", tool_call_id=call_id, content=LEFT)
-            self._history.append(self._left[call_id])
+            self._put_result(self._left[call_id])
         self._calls = {}
 
     def _remove(self, id: str, was_screen: bool = False) -> None:
@@ -710,6 +757,7 @@ class Conversation:
             self._items = {i: item for i, item in self._items.items() if item.get("call_id") != call_id}
             self._reports.pop(call_id, None)
             self._left.pop(call_id, None)
+            self._background.drop(call_id)
             if self._calls.pop(call_id, None):
                 self._changed.set()  # an answer may have been waiting for it
         elif item["role"] == "assistant":
@@ -755,6 +803,7 @@ class Conversation:
                     event = {}
                     raise BadEvent("an event must be a JSON object")
                 await self._receive(event)
+                self._stir(event)
                 if self._ahead and event.get("type") != "input_audio_buffer.append":
                     self._ahead.look()
             except TooLate as e:
@@ -762,6 +811,17 @@ class Conversation:
                 await self._send_error("invalid_request_error", str(e), event.get("event_id"), code)
             except BadEvent as e:
                 await self._send_error("invalid_request_error", str(e), event.get("event_id"))
+
+    def _stir(self, event: dict) -> None:
+        """Notes that the client said or did something, but not that it goes on showing and hearing what is around it."""
+        match event:
+            case {"type": "input_image_buffer.append"} | {"item": {"content": [{"type": "input_image"}]}}:
+                return
+            case {"type": "input_audio_buffer.append"} if (
+                self._ear.silence_ms is not None and not self._ear.speaking
+            ):
+                return
+        self._stirred_at = time.monotonic()
 
     async def _receive(self, event: dict) -> None:
         match event.get("type"):
@@ -1157,6 +1217,7 @@ class Conversation:
                 **self._calls,
                 **self._reports,
                 **self._left,
+                **self._background.running,
             }:
                 raise BadEvent("no call with this call_id is waiting for a result")
             if not isinstance(output, str) or len(output) > MAX_TEXT_CHARS:
@@ -1183,9 +1244,7 @@ class Conversation:
         if role != "user":
             text = _text_of(content, "output_text" if role == "assistant" else "input_text")
             if role == "system":
-                shown = _user_item(id, content) | {"role": "system"}
-                # Chat templates take a system message only at the very start.
-                await self._say(shown, [_words(f"(From the app, not from the user:)\n{text}")])
+                return await self._note(id, text)
             elif self._calls or self._now and self._now.released:
                 raise BadEvent("send the results of all calls before you add what the assistant said")
             else:
@@ -1221,6 +1280,12 @@ class Conversation:
             if self._watching:
                 self._want_answer()
         await self._send_item(shown, before)
+
+    async def _note(self, id: str, text: str, told: str | None = None) -> None:
+        """Something that the app says. Chat templates take a system message only at the very start."""
+        item, before = _user_item(id, _typed([text])) | {"role": "system"}, self._last_item()
+        await self._say(item, [_words(f"{FROM_APP}\n{text}")], told)
+        await self._send_item(item, before)
 
     def _notice_streams(self) -> None:
         """Opensky only sends its screen together with a request for an answer. A model that waited would wait forever."""
@@ -1360,6 +1425,33 @@ class Conversation:
                 await self._answer(early=True)
             if self._ahead:
                 self._ahead.answered()
+
+    async def _tell_forever(self) -> None:
+        """Has the model tell what ran in the background, in an answer of its own. Told together with something that the
+        user had just said, Gemma 4 E4B did one and forgot the other."""
+        # An answer that told of something may have been cut off by a break, and nobody else would ask for it.
+        cut_off = any(part.told for part in self._said)
+        while True:
+            if not cut_off:
+                await self._finished_one.wait()
+            self._finished_one.clear()
+            await self._until_quiet()
+            for call_id, text in self._background.take().items():
+                await self._note(_id("item"), text, told=call_id)
+            if any(part.told for part in self._said):  # and no other answer took it along
+                self._want_answer()
+            cut_off = False
+
+    async def _until_quiet(self) -> None:
+        """Until nobody speaks, nothing is being answered, and the client had time to ask for the next answer itself. A
+        microphone that is switched off in the middle of a word sends nothing more, and that is quiet too."""
+        since = time.monotonic()
+        while time.monotonic() - max(since, self._stirred_at) < QUIET:
+            await asyncio.sleep(LOOK_EVERY)
+            writing = self._writing and not self._writing.done()
+            answers = writing and not (self._now and self._now.again)  # a look at the screen doesn't count
+            if self._calls or self._growing or self._due or answers:
+                since = time.monotonic()
 
     async def _answer_nothing(self) -> None:
         """Ends an answer that was asked for while the model server was away. The one before it already saw everything.
@@ -1722,7 +1814,7 @@ class Conversation:
                     raise
                 log.warning("session %s: asked again: %s", self.id, e)
                 text = (
-                    "(From the app, not from the user:)\n"
+                    f"{FROM_APP}\n"
                     f"Your last call was not carried out: {e}. "
                     "Try again, or say that you are done if nothing is left to do."
                 )
@@ -2025,7 +2117,7 @@ class Conversation:
                         "additionalProperties": False,
                     }
                     wait = [LOOK_TOOL | {"parameters": parameters}]
-        return [{k: v for k, v in tool.items() if k != "once"} for tool in tools] + wait, must_call
+        return [_shown_to_model(tool) for tool in tools] + wait, must_call
 
     async def _stream(self, answer: "Answer", messages: list[dict], anew: bool = False) -> None:
         """If anything goes wrong after a call was released, the answer ends with what was released. The model is asked
@@ -2256,9 +2348,9 @@ def _seconds(recording: Part) -> float:
         return file.getnframes() / file.getframerate()
 
 
-def _words(text: str, item_id: str = "") -> Part:
+def _words(text: str, item_id: str = "", told: str | None = None) -> Part:
     part = Part(type="text", text=text)
-    part.item_id = item_id
+    part.item_id, part.told = item_id, told
     return part
 
 
@@ -2432,15 +2524,24 @@ def _tool(tool) -> dict:
         raise BadEvent(f"{name} is built in; give your tool another name")
     if not isinstance(description, str) or not isinstance(parameters, dict):
         raise BadEvent(f"the description of {name} must be text, and its parameters a JSON Schema")
-    if type(once := tool.get("once") or False) is not bool:
-        raise BadEvent(f"once of {name} must be true or false")
+    ours = {k: tool[k] for k in ("once", "background") if tool.get(k)}
+    if any(value is not True for value in ours.values()):
+        raise BadEvent(f"{' and '.join(ours)} of {name} must be true or false")
+    if len(ours) > 1:
+        raise BadEvent(f"{name} can't have both once and background")
     try:
         Draft202012Validator.check_schema(parameters)
     except SchemaError as e:
         raise BadEvent(f"the parameters of {name} are not a JSON Schema: {e.message[:200]}") from e
-    return {"name": name, "description": description, "parameters": parameters} | (
-        {"once": True} if once else {}
-    )
+    return {"name": name, "description": description, "parameters": parameters} | ours
+
+
+def _shown_to_model(tool: dict) -> dict:
+    """Without what is only for us, and with what the model must know before it calls a function in the background."""
+    shown = {k: v for k, v in tool.items() if k not in ("once", "background")}
+    if tool.get("background"):
+        shown["description"] = f"{tool['description']} {IN_BACKGROUND}".strip()
+    return shown
 
 
 def _choice(choice, tools: dict) -> str | dict:

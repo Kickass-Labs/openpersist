@@ -179,6 +179,60 @@ async def test_a_new_page_does_not_repeat_a_call_it_knows_nothing_about(store, t
         assert engine.prompts[1][-1]["content"].startswith("unknown")
 
 
+ASIDE = """() => {
+    window.exported = [];
+    window.said = [];
+    const held = new Promise((resolve) => (window.finish = resolve));
+    const run = async ({ button }) => { exported.push(button); await held; return "Saved as a.pdf"; };
+    const parameters = { type: "object", properties: { button: { type: "string" } } };
+    window.next = { name: "export", background: true, parameters, run };
+}"""
+HEAR = "live.on('response.output_text.done', (event) => said.push(event.text)); 0"
+
+
+def _export(button):
+    return [{"name": "export", "arguments": json.dumps({"button": button})}]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+async def test_the_page_goes_on_while_a_function_runs_in_the_background(store, transport, gone):
+    engine = Talker([_export("A")], ["Started."], ["Four."], ["It is saved."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url:
+        port = int(url.split("/v1/")[0].rsplit(":")[-1])
+        opened = page_for(url)
+        page = await opened.__aenter__()
+        await page.evaluate(ASIDE)
+        await page.evaluate(CONNECT, options(url, transport=transport))
+        await page.evaluate(HEAR)
+        assert await page.evaluate("live.ask('Export A')") == "Started."
+        assert await page.evaluate("live.ask('What is 2 + 2?')") == "Four."
+        if not gone:
+            await page.evaluate("finish()")
+            await page.wait_for_function("said.includes('It is saved.')")
+    if gone:
+        await page.evaluate("finish()")  # it finishes while there is no server
+        async with serving(engine, store=store, port=port, app="", origins=Anyone()):
+            await page.wait_for_function("said.includes('It is saved.')")
+            await asyncio.sleep(1.5)
+    assert await page.evaluate("exported") == ["A"] and len(engine.prompts) == 4
+    assert "Saved as a.pdf" in json.dumps(engine.prompts[3])
+    await opened.__aexit__(None, None, None)
+
+
+async def test_a_new_page_does_not_repeat_what_ran_in_the_background(store):
+    engine = Talker([_export("A")], ["Started."], ["I don't know."])
+    async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:
+        await page.evaluate(ASIDE)
+        id = await page.evaluate(CONNECT, options(url))
+        assert await page.evaluate("live.ask('Export A')") == "Started."
+        await page.reload()
+        await page.evaluate(ASIDE)
+        await page.evaluate(CONNECT, options(url, session=id))
+        while len(engine.prompts) < 3:
+            await asyncio.sleep(0.01)
+        assert await page.evaluate("exported") == [] and "unknown: the app" in json.dumps(engine.prompts[2])
+
+
 async def test_a_model_that_says_nothing_does_not_keep_the_page_waiting(store):
     engine = Talker([])
     async with serving(engine, store=store, app="", origins=Anyone()) as url, page_for(url) as page:

@@ -202,6 +202,86 @@ async def test_a_model_that_says_nothing_after_a_call_does_not_keep_the_program_
         assert await asyncio.wait_for(live.ask("Export it"), 5) == ""
 
 
+async def test_the_session_goes_on_while_a_function_runs_in_the_background(store):
+    exported, shown, go = [], [], asyncio.Event()
+
+    @openpersist.background
+    async def export(button: str):
+        exported.append(button)
+        await go.wait()
+        return "Saved as a.pdf"
+
+    def press(button: str):
+        return "pressed"
+
+    async def look():
+        shown.append(1)
+        return b"screen %d" % len(shown)
+
+    slow = [[{"name": "export", "arguments": '{"button": "A"}'}]]
+    engine = Talker(slow, ["Started."], _calls("B"), ["Pressed."], ["It is saved."])
+    async with (
+        serving(engine, store=store, app="") as url,
+        openpersist.connect("test", server=place(url), tools=[export, press]) as live,
+    ):
+        live.watch(look, every=0.05)
+        assert await asyncio.wait_for(live.ask("Export A"), 5) == "Started."
+        assert await asyncio.wait_for(live.ask("Press B"), 5) == "Pressed."
+        before = len(shown)
+        await asyncio.sleep(0.3)
+        assert len(shown) > before and exported == ["A"]
+        go.set()
+        await _says(live, "It is saved.")
+    assert "Saved as a.pdf" in json.dumps(engine.prompts[4])
+
+
+async def _says(live, text):
+    async with asyncio.timeout(10):
+        async for event in live:
+            if event["type"] == "response.output_text.done" and event["text"] == text:
+                return
+
+
+async def test_a_function_in_the_background_goes_on_while_the_server_is_gone(store):
+    exported, go = [], asyncio.Event()
+
+    @openpersist.background
+    async def press(button: str):
+        exported.append(button)
+        await go.wait()
+
+    engine = Talker(_calls("A"), ["Started."], ["It is saved."])
+    async with serving(engine, store=store, app="") as url:
+        port = int(place(url).rsplit(":")[-1])
+        entered = openpersist.connect("test", server=place(url), tools=[press])
+        live = await entered.__aenter__()
+        assert await live.ask("Export A") == "Started."
+    go.set()
+    await asyncio.sleep(0.05)
+    async with serving(engine, store=store, port=port, app=""):
+        await _says(live, "It is saved.")
+        await asyncio.sleep(1.5)
+        await entered.__aexit__(None, None, None)
+    assert exported == ["A"] and len(engine.prompts) == 3
+
+
+async def test_a_new_program_does_not_repeat_what_ran_in_the_background(store):
+    exported, engine = [], Talker(_calls("A"), ["Started."], ["I don't know whether it is saved."])
+
+    @openpersist.background
+    async def press(button: str):
+        exported.append(button)
+        await asyncio.sleep(60)
+
+    async with serving(engine, store=store, app="") as url:
+        async with openpersist.connect("test", server=place(url), tools=[press]) as live:
+            assert await live.ask("Export A") == "Started."
+            id = live.id
+        async with openpersist.connect("test", server=place(url), tools=[press], session=id) as live:
+            await _says(live, "I don't know whether it is saved.")
+    assert exported == ["A"] and client.UNKNOWN in json.dumps(engine.prompts[2])
+
+
 async def test_what_is_said_while_the_server_is_gone_arrives_once_it_is_back(store):
     engine = Talker(["Hi."], ["Yes, still here."])
     async with serving(engine, store=store, app="") as url:
