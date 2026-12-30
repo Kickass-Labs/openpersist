@@ -198,8 +198,8 @@ Every model gets speech as text. A small speech model writes it down while someo
 
 | Option | |
 | --- | --- |
-| `openpersist up` | Nemotron 3.5 ASR, 475 MB |
-| `openpersist up --ears fastconformer` | A lighter one for slow computers, 100 MB. English only, without capitals and punctuation |
+| `openpersist up` | Nemotron 3.5 ASR, 680 MB |
+| `openpersist up --ears fastconformer` | A lighter one for slow computers, 140 MB. English only, without capitals and punctuation |
 | `openpersist up --ears tinyasr-en` | The smallest, 36 MB, for one language. Also `tinyasr-es`, `tinyasr-fr` and `tinyasr-de` |
 | `openpersist up --ears none` | The model hears by itself, if it can |
 
