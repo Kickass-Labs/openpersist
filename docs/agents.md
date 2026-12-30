@@ -312,7 +312,7 @@ On Linux, first run `sudo apt install $(cat scripts/linux-packages.txt)`. On Win
 
 ## Open Skydive, by Valen-Team
 
-You talk to it. It has no typed requests over the live connection.
+You can type to it or talk to it.
 
 ```
 git clone https://github.com/Valen-Team/open-skydive
@@ -320,9 +320,13 @@ cd open-skydive
 openpersist connect openskydive
 npm ci
 npx install-electron
+npm start
 ```
 
-Then run the line that `connect` printed, and start the live voice with OpenAI Realtime.
+Where it asks for a model:
+
+1. Choose Third-party Proxy, and Chat Completions beside API Base.
+2. Fill in the address, model and key that `connect` printed.
 
 ## Echo
 

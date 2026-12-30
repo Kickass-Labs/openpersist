@@ -196,16 +196,15 @@ AGENTS = {
     "opendive": Agent("elreco/opendive", "5ba041b", NODE, OPENSKY),
     "open-skydive": Agent(
         "Valen-Team/open-skydive",
-        "6d3e44b",
+        "37304d7",
         ("node", "valen.mjs", "{repo}"),
-        typed_then_spoken(
-            call(
-                "propose_desktop_actions",
-                goal="export",
-                frameId="$FRAME",
-                actions=[{"name": "click", "x": 530, "y": 506}],
-            )
-        ),
+        [
+            ['{"color":', ' "blue"}'],
+            ['{"actions":[{"name":"click","x":530,"y":506}', ',{"name":"type","text":"report"}', "]}"],
+            ['{"actions":[{"name":"done","text":"Exported"}]}'],
+            ["word ", 60],
+            ['{"actions":[{"name":"done","text":"Welcome"}]}'],
+        ],
     ),
     "openskydive": Agent(
         "ThinkFlowLab/openSkydive",

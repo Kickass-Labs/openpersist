@@ -45,9 +45,7 @@ class Server:
     def fill(self, text: str | bool | int) -> str | bool | int:
         if not isinstance(text, str):
             return text
-        host = urlsplit(self.ws).hostname
-        given = (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model), ("HOST", host))
-        for name, value in given:
+        for name, value in (("WS", self.ws), ("HTTP", self.http), ("MODEL", self.model)):
             text = text.replace(f"<{name}>", value)
         return text
 
@@ -1252,19 +1250,28 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
         "Valen-Team/open-skydive",
         (
             Change(
-                "desktop/openai-realtime.mjs",
-                rf"OPENAI_REALTIME_ENDPOINT = '{ADDRESS}/v1/realtime[^']*'",
-                "OPENAI_REALTIME_ENDPOINT = '<WS>/v1/realtime?model=<MODEL>'",
+                "desktop/chat-vision.mjs",
+                r"import \{ isLoopbackUrl \} from '\.\./src/key-detect\.mjs'(\r?\nimport .* from '\./openpersist\.mjs')?",
+                "import { isLoopbackUrl } from '../src/key-detect.mjs'\n"
+                "import { fetch as live, ours } from './openpersist.mjs'",
+            ),
+            # It brings a client of its own for every request.
+            Change(
+                "desktop/chat-vision.mjs",
+                r"const url = provider\.chatUrl instanceof URL \? .*(\r?\n  if \(ours\(url\)\) send = live)?",
+                "const url = provider.chatUrl instanceof URL ? provider.chatUrl : new URL(String(provider.chatUrl))\n"
+                "  if (ours(url)) send = live",
             ),
             Change(
-                "desktop/openai-realtime.mjs",
-                r"url\.protocol === 'wss:' && url\.hostname === '[^']+'",
-                "url.protocol === 'wss:' && url.hostname === '<HOST>'",
+                "desktop/probe.mjs",
+                r"import \{ probeCodex \} from '\./codex-planner\.mjs'(\r?\nimport .* from '\./openpersist\.mjs')?",
+                "import { probeCodex } from './codex-planner.mjs'\nimport { fetch } from './openpersist.mjs'",
             ),
         ),
-        build=(*NPM, "npx install-electron"),
-        start="npm start",
-        then="Then start the live voice, with OpenAI Realtime as its provider.",
+        adds=(("chat.mjs", "desktop/openpersist.mjs"),),
+        build=(*NPM, "npx install-electron", "npm start"),
+        then="Where it asks for a model, choose Third-party Proxy and Chat Completions, with <HTTP>/v1 as the address, "
+        "<MODEL> as the model, and your key.",
     ),
 )
 
