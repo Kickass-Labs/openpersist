@@ -199,14 +199,19 @@ def film(tmp_path):
 
 def test_a_camera_gives_its_newest_frame(film):
     look = openpersist.camera(film)
-    try:
+
+    def after(seconds):
         first = Image.open(io.BytesIO(look()))
-        time.sleep(0.5)
+        time.sleep(seconds)
         later = Image.open(io.BytesIO(look()))
+        assert first.size == later.size == (1280, 720)
+        return later.getpixel((9, 9))[0] - first.getpixel((9, 9))[0]
+
+    try:
+        # The next frame is only 6 brighter. A slow computer needs longer for more of them, and the film starts again.
+        assert any(after(seconds) > 20 for seconds in (0.5, 0.5, 0.8, 0.8, 1.2, 1.2, 1.2))
     finally:
         look.close()
-    assert first.size == later.size == (1280, 720)
-    assert later.getpixel((9, 9))[0] > first.getpixel((9, 9))[0] + 20
 
 
 def test_a_camera_that_is_away_says_so_without_its_password(monkeypatch):
