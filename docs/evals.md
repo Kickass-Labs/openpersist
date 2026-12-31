@@ -4,6 +4,10 @@ These need a copy of the repository and the `dev` packages: `pip install -e '.[d
 
 `load.py` and `flights.py` ask for the model `qwen3.5-9b`. If your server has another one, name it with `--model`.
 
+## Check whether a model keeps up
+
+`evals/live` has 300 pages that change while the model works, a runner for a model alone and one through openpersist, and the rules by which we call one better. [How to run it](../evals/live/README.md)
+
 ## Check load
 
 This needs nothing else using the GPU, and a server with `MAX_SESSIONS=8`.

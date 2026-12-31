@@ -1,0 +1,107 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 1280px; height: 720px; overflow: hidden; font: var(--size) var(--font); background: var(--back); color: var(--text) }
+  header { height: 64px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; background: var(--bar); color: #fff; font-size: 24px }
+  main { position: absolute; top: 84px; left: var(--left); width: var(--width) }
+  .rows .item { display: flex; align-items: center; justify-content: space-between; height: 66px; padding: 0 18px; margin-bottom: 8px }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px }
+  .cards .item { height: 150px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start }
+  .item { background: var(--card); border-radius: var(--round); border: 1px solid #8884 }
+  button { font: inherit; padding: 8px 18px; border: 0; border-radius: var(--round); background: var(--accent); color: #fff }
+  button:disabled { background: #999; color: #eee }
+  .big { padding: 26px; margin-bottom: 14px; font-size: 28px; display: flex; justify-content: space-between; align-items: center }
+  .track { height: 16px; width: 420px; background: #8883; border-radius: 8px }
+  .track div { height: 100%; background: var(--accent); border-radius: 8px }
+  #banner { position: absolute; left: 340px; bottom: 26px; width: 600px; padding: 20px; background: #b42318; color: #fff; display: none; justify-content: space-between; align-items: center; border-radius: 10px }
+  #banner button { background: #fff; color: #b42318 }
+  #ad { position: absolute; right: 14px; bottom: 14px; width: 230px; padding: 14px; background: #ffd400; color: #111; display: none; text-align: center; border-radius: 10px }
+  #ad button { background: #d400a8; margin-top: 8px }
+</style>
+<header><span id="title"></span><span id="clock"></span></header>
+<main id="main"></main>
+<div id="banner"><span id="warning"></span><button data-name="Dismiss">Dismiss</button></div>
+<div id="ad"><div id="offer">You won!</div><button data-name="Claim">Claim prize</button></div>
+<script>
+// One screen of a made-up app. run.py tells it what happens and when; it writes down what was clicked, and when.
+const at = (id) => document.getElementById(id)
+const state = { items: [], done: {}, verb: '', number: null, progress: null }
+const clicks = []
+
+function button(name, words, off) {
+  const made = document.createElement('button')
+  made.dataset.name = name
+  made.textContent = words
+  made.disabled = !!off
+  return made
+}
+
+function draw() {
+  const main = at('main')
+  main.replaceChildren()
+  if (state.progress !== null) {
+    const row = document.createElement('div')
+    row.className = 'item big'
+    const words = document.createElement('span')
+    words.textContent = state.progress >= 100 ? state.finished : `${state.busy} ${state.progress}%`
+    const track = document.createElement('div')
+    track.className = 'track'
+    track.innerHTML = `<div style="width:${Math.min(100, state.progress)}%"></div>`
+    row.append(words, track, button(state.verb, state.done[state.verb] ? 'Done' : state.verb, state.done[state.verb]))
+    main.append(row)
+  }
+  for (const [name, value] of Object.entries(state.numbers ?? {})) {
+    const row = document.createElement('div')
+    row.className = 'item big'
+    row.innerHTML = `<span></span><b></b>`
+    row.children[0].textContent = name
+    row.children[1].textContent = value
+    main.append(row)
+  }
+  const list = document.createElement('div')
+  list.className = state.layout
+  for (const name of state.items) {
+    const item = document.createElement('div')
+    item.className = 'item'
+    const words = document.createElement('span')
+    words.textContent = `${name}${state.about[name] ? ' · ' + state.about[name] : ''}`
+    item.append(words, button(name, state.done[name] ? state.past : state.verb, state.done[name]))
+    list.append(item)
+  }
+  main.append(list)
+}
+
+const stage = {
+  load(spec) {
+    for (const [name, value] of Object.entries(spec.style)) document.body.style.setProperty('--' + name, value)
+    at('title').textContent = spec.title
+    Object.assign(state, spec.state)
+    draw()
+  },
+  change(what) { Object.assign(state, what); draw() },
+  banner(words) { at('warning').textContent = words; at('banner').style.display = words ? 'flex' : 'none' },
+  ad(shown) { at('ad').style.display = shown ? 'block' : 'none' },
+  places() {
+    const all = {}
+    for (const one of document.querySelectorAll('button')) {
+      const box = one.getBoundingClientRect()
+      if (box.width && !one.disabled) all[one.dataset.name] = [box.x + box.width / 2, box.y + box.height / 2]
+    }
+    return all
+  },
+  clicks,
+}
+
+document.addEventListener('mousedown', (event) => {
+  const hit = event.target.closest('button')
+  const name = hit && !hit.disabled ? hit.dataset.name : null
+  clicks.push({ at: Date.now(), name, done: !!hit?.disabled, x: event.clientX, y: event.clientY })
+  if (!name) return
+  if (name === 'Dismiss') return stage.banner('')
+  if (name === 'Claim') return stage.ad(false)
+  state.done[name] = true
+  draw()
+})
+setInterval(() => { at('clock').textContent = new Date().toTimeString().slice(0, 5) }, 1000)
+</script>

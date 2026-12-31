@@ -256,6 +256,24 @@ The steps themselves are about as fast. Medians of the right runs of Freefall wi
 
 What to keep in mind: 5 runs are few, and many are nearly the same run again. The practice app is small, so JupyterLab says more about real work. We improved openpersist after seeing earlier results of these tests. Freefall alone usually stops after 6 requests, and with openpersist it can go on for 60 seconds. Half of the runs with the model server away are the menu task, which Freefall alone fails without that too.
 
+### Screens that don't wait
+
+300 made-up web pages that go on changing while the model works: a list is shuffled, a warning comes up, the person says "stop" or changes their mind. The same model on the same GPU, once through openpersist and once in the plainest loop of screenshot, answer, click. Qwen4 35B on an L40S, December 31, 2026. `evals/live`
+
+| Right | With openpersist | Alone |
+| --- | --- | --- |
+| **All** | **239 of 243** | **188 of 243** |
+| Click rows of a list that is shuffled | 43 of 43 | 12 of 43 |
+| Stop when told to | 36 of 37 | 25 of 37 |
+| Change of mind in the middle | 38 of 38 | 32 of 38 |
+| Dismiss a warning first | 42 of 42 | 39 of 42 |
+| Wait for something, then click | 41 of 43 | 41 of 43 |
+| Ignore what isn't meant for it | 39 of 40 | 39 of 40 |
+
+The lead is 21 points, 15 to 26 with 95% certainty. The last three rows can't be told apart. More than half of it is the shuffled list, where openpersist holds a click back if the screen has changed at that place.
+
+What to keep in mind: we make openpersist and this test, and we improved openpersist on scenes of these kinds, though not on these 300. The loop is not an agent, and one that checks its clicks itself may gain less or nothing. It is one model and one run each. 14 scenes don't count because the model alone was done before it was told otherwise, and 43 where it has to speak are [counted apart](../evals/live/README.md#results).
+
 ## Repeat it
 
 [Checks with a real model](evals.md) says how. Tell us [what you get](https://github.com/Kickass-Labs/openpersist/discussions) on your own computer.
