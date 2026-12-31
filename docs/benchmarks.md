@@ -24,7 +24,7 @@ Gemma 4 12B on an RTX 4080 is typed to in the middle of an answer or a job, with
 | "Leave out button 6." | 10 | 10 | 0.17 s | 0.48 s |
 | "Stop, that is enough." | 10 | 4 | 0.12 s | 0.24 s |
 
-The two counts for the question and for "stop" with duplex are from a second run, after a fix. Everything else is from before it, so part of the lead may be the fix. Spoken, 3 to 5 tries each, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+The two counts for the question and for "stop" with duplex are from a second run, after a fix. Everything else is from before it, so part of the lead may be the fix. All of it was measured on December 30, 2026, before we shortened what the model is told with `duplex` for version 0.16.0. Spoken, 3 to 5 tries each, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
 
 ### Without the model
 
