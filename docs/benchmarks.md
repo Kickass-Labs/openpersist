@@ -32,7 +32,7 @@ Smaller models, right of 10 with duplex and without:
 | --- | --- | --- |
 | "Make that Lisbon, not Rome." | 10, 10 | 7, 10 |
 | "Mm-hm." | 10, 10 | 10, 10 |
-| "What is 17 plus 25?" | 10, 0 | 9, 1 |
+| "What is 17 plus 25?" | 10, 0 | 25 of 40, 1 |
 | "Leave out button 6." | 10, 10 | 10, 10 |
 | "Stop, that is enough." | 10, 10 | 22 of 40, 30 of 40 |
 
