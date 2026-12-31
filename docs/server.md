@@ -14,7 +14,8 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | --- | --- |
 | `--model NAME` | [One of these](models.md#which-one-to-take), another one that `openpersist models` lists, or the path of a `.gguf` file. Without it, [the one that suits your computer](models.md#on-your-own-computer) |
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key. With a `wss://` address, [the openpersist there](#an-agent-that-stops-when-the-line-breaks) |
-| `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
+| `--voice NAME` | [What says answers aloud](models.md#say-the-answers-aloud): `supertonic-3` if left out, or `none` |
+| `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, `tinyasr-en`, `-es`, `-fr` or `-de`, or `none` |
 | `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
 | `--reflexes` | [Acts at once on a screen that the model has judged before](#reactions-without-the-model). An experiment |
 | `--port 8080` | Where programs connect |
@@ -181,6 +182,7 @@ MODELS=models.toml openpersist-server
 | `url` | The address of the model server, without `/v1`. Not for `sherpa-onnx` |
 | `key` | The name of the environment variable with its key |
 | `hears` | Whether the model takes sound |
+| `voice` | Another table in the file, of [what says the answers aloud](#give-a-model-a-voice) |
 | `ears` | Another table in the file, whose model writes speech down for this one |
 | `max_sessions` | Sessions at once on this model |
 | `company` | Who else gets the pictures and words, if it isn't you. Apps see it under `sent_to` in `/v1/models` |
@@ -218,7 +220,33 @@ url = "http://127.0.0.1:9000"
 ears = "speech"
 ```
 
+For [TinyASR](https://github.com/dkaraush/tinyasr), install `openpersist[tinyasr]`. Its folder needs three files from there, under the same names: `web/tinyasr-relaxed.wasm`, `models/silero_vad.onnx.gz` and one of the `models/*.tzf.gz`.
+
+```toml
+[speech]
+engine = "tinyasr"
+folder = "/models/tinyasr"
+language = "de"            # what is spoken if the app doesn't say; the model's first language if left out
+```
+
 Apps can't pick `speech`. With `hears = true` as well, the model that answers gets the recording and the words.
+
+### Give a model a voice
+
+For [speech out](protocol.md#speech-out), unpack [Supertonic 3 for sherpa-onnx](https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11) and name its table under `voice`:
+
+```toml
+[aloud]
+engine = "sherpa-onnx-voice"
+folder = "/models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+threads = 2                # processor threads for one sentence; 2 if left out
+at_once = 4                # sentences at the same time; half the processors if left out, and at most 4
+
+["gemma-4-12b"]
+engine = "llama.cpp"
+url = "http://127.0.0.1:9000"
+voice = "aloud"
+```
 
 ## Addresses
 

@@ -12,6 +12,7 @@ from urllib.request import urlopen
 import pytest
 from service import IMAGE, answer, receive, send, serving
 from test_conversation import FOREVER, PRESS, Talker, press, sound
+from test_voice import with_voice
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -158,6 +159,26 @@ async def test_words_that_the_line_swallowed_arrive_and_are_not_asked_for_again(
         events = await until(agent, "response.done")
         assert "".join(e["delta"] for e in events if e["type"] == "response.output_text.delta") == "All done."
         await asyncio.sleep(0.2)
+    assert len(engine.prompts) == 1
+
+
+async def test_the_words_of_a_spoken_answer_that_the_line_swallowed_arrive(store):
+    engine = Talker(["All done."])
+    with_voice(engine)
+    async with beside(engine, store) as here, connect(here.url) as agent:
+        await start(agent)
+        await send(agent, "session.update", session={"output_modalities": ["audio"]})
+        await until(agent, "session.updated")
+        here.line.silent = True
+        await say(agent, "Are you done?")
+        await asyncio.sleep(0.5)
+        here.line.cut()
+        here.line.mend()
+        events = await until(agent, "response.done")
+    begun = next(e for e in events if e["type"] == "response.created")["response"]
+    assert begun["output_modalities"] == ["audio"]
+    words = [e["delta"] for e in events if e["type"] == "response.output_audio_transcript.delta"]
+    assert "".join(words) == "All done." and "response.output_text.delta" not in kinds(events)
     assert len(engine.prompts) == 1
 
 

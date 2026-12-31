@@ -51,6 +51,17 @@ python evals/survives.py
 python evals/survives.py --clients beside --only speech
 ```
 
+## Check talking over it
+
+`joining.py` types to a model in the middle of an answer or a job: a changed wish, a question, "stop". It needs no running server, only the address of llama.cpp or vLLM, and tries everything with and without `duplex`.
+
+`talkover.py` does the same aloud, over the voice of a running `openpersist up`, and also says "mm-hm" and coughs.
+
+```
+python evals/joining.py --engine http://127.0.0.1:8081 --model gemma-4-12b
+python evals/talkover.py --times 5
+```
+
 ## Check speed
 
 This measures one session on a server that already runs, such as `openpersist up`: how soon a function call begins and is whole, and how soon the answer to speech is. Nothing else should use the computer meanwhile.
@@ -134,9 +145,26 @@ With eight people speaking at once, half of them had their words at once and all
 
 Measured on 60 English recordings from LibriSpeech, people reading aloud with little noise, on an i5-13600K with two threads (`evals/writing.py`). "Processor time" is how long those two threads were busy. The English models were trained on LibriSpeech too, though not on these recordings, so count on more mistakes with other voices and in a noisy room. In 50 harder recordings for each language (FLEURS), Nemotron 3.5 ASR got 6.6% of the words wrong in Portuguese, 6.8% in Spanish, 8.8% in German and 14.1% in French. In a Japanese sample the first word was missing. [NVIDIA has measured](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) the others, with the most mistakes in Hungarian. The step in the name is how much sound a model waits for: with 560 ms, most sentences had no words yet after the first second, so an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks) may do better with a shorter step.
 
+### TinyASR
+
+`--ears tinyasr-en` and the others, against the default. 60 recordings per language (FLEURS), all made equally loud, on a 2.1 GHz cloud server with one thread:
+
+| | TinyASR | Nemotron 3.5 ASR |
+| --- | --- | --- |
+| Wrong words: English | 8.8% | 9.3% |
+| Spanish | 6.7% | 7.6% |
+| French | 9.1% | 12.5% |
+| German | 8.1% | 11.3% |
+| Words are there after 2 s of speech | 0.65 s | 0.74 s |
+| after 4 s | 0.96 s | 0.71 s |
+| after 8 s | 1.52 s | 0.72 s |
+| Memory | about 0.3 GB | 1.0 GB |
+
+The times count from the last sound, and include the half second of silence that ends speech. English and Spanish are too close to call. TinyASR reads its last sentence again in the pause, so a long one takes longer. Until then it has more words wrong than Nemotron and takes some of them back, so keep the default for an app that [acts while someone speaks](protocol.md#acting-while-someone-speaks).
+
 ## Check that other people's agents still connect
 
-This needs no model and no GPU. It runs the model clients of 56 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
+This needs no model and no GPU. It runs the model clients of 57 open source agents, such as Freefall and DeskDive, against the session service. How, and which agents work: [evals/agents](https://github.com/Kickass-Labs/openpersist/blob/main/evals/agents/README.md).
 
 ## Check it on a camera
 

@@ -583,6 +583,11 @@ CLIENTS = {
         "crates/model/src/transport.rs": "        read(request.send(body), url)\n",
         "crates/model/Cargo.toml": '\nureq = "3"\n',
     },
+    "spacelaunch": {
+        "src/lib.rs": "\npub mod mcp;\n",
+        "src/agent.rs": "                request.send(body.to_string())\n",
+        "Cargo.toml": '\nureq = "=3.6.0"\n',
+    },
     "charlie": {
         "app/src-tauri/src/lib.rs": "\nmod onboarding;\n",
         "app/src-tauri/Cargo.toml": '\nflate2 = "1"\n',

@@ -669,6 +669,24 @@ async def test_an_answer_that_ends_like_a_thought_is_none():
     assert not engine.shows_thoughts
 
 
+async def test_gemma_is_asked_again_when_only_empty_thoughts_came():
+    asked = []
+
+    def gemma(request):
+        asked.append(json.loads(request.content))
+        words = [delta(content="42.")] if "logit_bias" in asked[-1] else []
+        used = {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 5}}
+        return httpx.Response(200, text=lines(*words, delta("stop"), used))
+
+    engine = answered_by(LlamaCpp("http://127.0.0.1:1", "m"), gemma)
+    question = [{"role": "user", "content": [{"type": "text", "text": "What is 17 plus 25?"}]}]
+    assert [part async for part in engine.stream(question, [])] == ["42.", Usage(18, 0, 10)]
+    asked.clear()
+    picture = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:,A"}}]}]
+    assert [part async for part in engine.stream(picture, [])] == [Usage(9, 0, 5)]  # there it means something
+    assert len(asked) == 1
+
+
 async def test_gemma_is_stopped_when_it_writes_nothing_but_empty_thoughts():
     asked = []
 

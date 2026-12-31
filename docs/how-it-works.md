@@ -19,9 +19,11 @@ All three can be on one computer, or each somewhere else.
 3. **The model gets a short prompt:** your instructions, your functions, what was said and done so far, and the newest frame. The model server still remembers the beginning, so it only reads what is new.
 4. **The answer streams back** while the model writes it: words, or a call to one of your functions. The arguments of a finished call always fit your function's schema.
 5. **Your app carries out the call** and sends back the result with a fresh frame. The model doesn't wait for functions that you mark to run [in the background](python.md#let-something-run-in-the-background).
-6. **The model goes on** from there, until the job is done. If there is nothing to do yet, it can choose to keep watching. It then looks again when the screen changes.
+6. **The model goes on** from there, until the job is done. If there is nothing to do yet, it can choose to keep watching. It then looks again when the screen changes, and reads [a note](protocol.md#notes-to-the-model) that it does.
 
-Speaking stops an answer that is being written, so you can interrupt it.
+Speaking stops an answer that is being written, so you can interrupt it. If you turn on [`duplex`](protocol.md#talking-over-the-model), it joins the answer instead.
+
+If you ask for [speech](protocol.md#speech-out), a small voice model says each sentence as soon as the model has written it.
 
 ## Why not a screenshot loop?
 
@@ -68,7 +70,6 @@ A model can only take in so much. When a session gets long, the older half drops
 ## What it doesn't do
 
 - **It is not an agent.** It has no opinion about what your app does. You bring the functions.
-- **It doesn't speak.** Answers are text and calls. Give the text to a speech program if you want a voice.
 - **It doesn't train or change models.**
 
 ## Where things are in the code

@@ -6,9 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from service import serving
+from service import receive, serving
 from test_conversation import Talker, sound
 from test_web import CONNECT, Anyone, options, page_for
+from websockets.asyncio.client import connect
 
 import openpersist
 from openpersist.client import session
@@ -236,7 +237,7 @@ async def test_a_page_goes_on_while_a_slow_function_runs(store):
 NODE = """
 import { connect } from %s;
 const tools = [{ name: "press", description: "Press it", run: () => "pressed" }];
-const live = await connect({ server: process.argv[1], tools, rate: 16000, pause: 0.2, screens: 1, oneAtATime: true });
+const live = await connect({ server: process.argv[1], tools, rate: 16000, pause: 0.2, screens: 1, notes: false, oneAtATime: true });
 let shown = 0;
 live.watch(() => Uint8Array.from([0xff, 0xd8, ++shown]), { every: 0.02 });
 const heard = new Promise((resolve) => live.on("conversation.item.input_audio_transcription.completed", resolve));
@@ -246,6 +247,7 @@ await live.hear(loud);
 await live.hear(new Int16Array(16000));
 console.log((await heard).transcript);
 await live.listen().catch((error) => console.log(error.message));
+console.log(live.id);
 live.close();
 """
 
@@ -261,7 +263,10 @@ async def test_the_javascript_client_runs_without_a_browser(store):
             text=True,
             timeout=20,
         )
-    assert done.stdout.splitlines() == [
+        *printed, id = done.stdout.splitlines()
+        async with connect(f"{url}{'&' if '?' in url else '?'}session={id}") as socket:
+            assert (await receive(socket))["session"]["notes"] is False
+    assert printed == [
         "It is pressed.",
         "Words 1",
         "there is no microphone here; send the sound with `hear`",

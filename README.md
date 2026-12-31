@@ -100,6 +100,7 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Mikuda](https://github.com/ferdousmikdad/Mikuda) | Windows, Mac | `openpersist connect mikuda` | [Steps](docs/agents.md#mikuda) |
 | [OpenDive, by sourabhsinha396](https://github.com/sourabhsinha396/opendive) | Windows, Mac | `openpersist connect opendive-sourabh` | [Steps](docs/agents.md#opendive-by-sourabhsinha396) |
 | [Charlie](https://github.com/ItisPhoenix/Charlie) | Windows | `openpersist connect charlie` | [Steps](docs/agents.md#charlie) |
+| [SpaceLaunch](https://github.com/RitvikDayal/spacelaunch) | Windows, Mac | `openpersist connect spacelaunch` | [Steps](docs/agents.md#spacelaunch) |
 | [Hermes Talk](https://github.com/TheSmokeDev/hermes-talk) | Windows, Mac, Linux | Its own settings | [Steps](docs/agents.md#hermes-talk) |
 
 **Built on a framework?** [Pipecat, LiveKit, Strands, LangChain and OpenAI's Agents SDK](docs/frameworks.md) work with a changed address.
@@ -196,7 +197,6 @@ It is early, and the connection may still change. Next:
 
 - [ ] **A hosted version:** deploy your agent fast, without a GPU of your own
 - [ ] **More agents:** a live mode for those that only send screenshots today
-- [ ] **Speech out:** the agent talks back
 - [ ] **OpenAI's newer live protocol,** beside Realtime
 - [ ] **Models made for live video,** which take in a stream and not single pictures
 - [ ] **Version 1.0:** a connection that no longer changes

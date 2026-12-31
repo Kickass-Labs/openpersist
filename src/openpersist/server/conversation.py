@@ -59,6 +59,7 @@ from openpersist.server.guess import Asked, Guess
 from openpersist.server.metrics import metrics
 from openpersist.server.reflex import Known, Likely, Reflexes, read
 from openpersist.server.store import SavedSession
+from openpersist.server.voice import RATE, VOICES, Aloud, Style
 from openpersist.server.words import Following
 
 log = logging.getLogger(__name__)
@@ -133,10 +134,27 @@ REPORTS = (
 GONE = 1  # second that something must not have been so before it counts as new
 # When the app asks for an answer and nothing came since the last one. Without a user's turn at the end, llama.cpp goes on
 # with the model's own sentence, and refuses a prompt that ends with two of them.
-NOTHING_NEW = (
-    f"(Nothing is new since your last answer. If there is nothing more to do or say yet, call {WAIT}.)"
+GO_ON = "(The app asks for an answer. Nothing is new since your last one.)"
+NOTHING_NEW = f"{GO_ON[:-1]} You can act, answer or wait.)"
+# With `duplex`, behind what came while the model was writing. Without it, small models begin their answer anew.
+CUT = (
+    "(This came while you were giving the answer above. The user already has all of that answer, and what you write now "
+    "comes right after its last word.)"
 )
-GO_ON = "(Go on.)"
+# The same between two calls. When this only said that the work is not finished, Gemma 4 12B often went on with it and left
+# the question for later.
+WORKING = (
+    "(This came while you were still working on what the user asked for before. You are asked again for the rest of that "
+    "work once you have answered.)"
+)
+# When someone spoke while an answer was being said aloud, and the app stopped playing it. In front of their words: behind
+# them, Gemma 4 E4B went on with its answer after "stop". It also did so when the hint repeated what was not spoken, and
+# began anew after an "mm-hm".
+UNHEARD = (
+    "(You were speaking when the user said what follows. They had heard the answer above up to its last word, and the "
+    "rest was not spoken.)"
+)
+JOINED = "joined"  # why an answer is stopped: there is something new, and it goes on with that
 RECALLED = "recalled"  # why an answer is stopped: something was seen before, and is to be reported at once
 MAX_EARLY_TEXT = 200  # letters after which a model that talks instead of calling something is not listened to
 OPTIONS = (
@@ -158,6 +176,15 @@ KEEP_WORDS = 10  # things the user said that stay when the turns around them are
 KEEP_LETTERS = 4_000  # in all of these together
 OLD_FRAME = "(An older frame of the screen.)"
 LEFT = "Unknown: the user said something new before this had a result."
+RUNNING = "It is still running. You are told when it has ended."  # the same with `duplex`
+# When it has answered that in words alone. Whether the work from before is finished is for the model to tell: the server
+# doesn't know.
+RESUMES = "(Your answer has reached the user, and they have said nothing since. You can act, answer or wait.)"
+STILL = "(The user has said nothing since. You can act, answer or wait.)"  # when it ended without a word
+# Models write the space with the word behind it, so there is none yet. "3." may become "3.5".
+SENTENCE_ENDS = re.compile(r"(?<!\d)[.!?…:;][^\w\s]*$|[.!?…:;]\W*\s$|\n$|[。！？]$")
+MAY_FINISH = 2.0  # seconds that something new waits for the end of a sentence, with `duplex`
+MAY_END = 0.5  # seconds that something new waits for a call that is being carried out, with `duplex`
 FORGOTTEN = {
     "input_audio": "(The user said something here. The recording is no longer kept.)",
     "image_url": "(The user sent a picture here. It is no longer kept.)",
@@ -187,6 +214,7 @@ OPENAIS = {
         "voice",
     ),
     "audio.input.noise_reduction",
+    "audio.output.voice",
     *(
         f"audio.input.transcription.{name}"
         for name in ("delay", "keywords", "language", "languages", "prompt")
@@ -220,6 +248,7 @@ class Part(Media):
     """A part of what the user said, or a whole message, that remembers which item it came from."""
 
     item_id = ""
+    name = ""  # of the function that a result is still to come from
     beside_result = False  # written right after the result of a call
 
 
@@ -242,6 +271,12 @@ class Options:
     effort: str | None = None  # how much the model thinks; None is as little as it can
     metadata: dict | None = None
     screens: int | None = None  # how many of the last screens the model sees; None leaves it to us
+    notes: bool = (
+        True  # whether the model reads ours while it watches or listens, on when to act and when to wait
+    )
+    duplex: bool = False  # whether what is said joins the answer that is being given, instead of stopping it
+    aloud: bool = False  # whether answers are spoken
+    style: Style = field(default_factory=Style)
 
     def usable(self) -> tuple[list[dict], bool]:
         """The tools that the model may call now, and whether it must."""
@@ -258,6 +293,10 @@ class Answer:
     def __init__(self, options: Options, early: bool = False):
         self.id, self.item_id, self.options = _id("resp"), _id("item"), options
         self.early = early  # while someone is still speaking
+        self.beside_work = False  # whether it is about something that was said between two calls
+        self.resumes = ""  # what it is told, if it is there to go on with those
+        self.sentence_over = asyncio.Event()  # whether its text ends with a whole sentence so far
+        self.cut = False  # whether something new came while it was being written, and it goes on with that
         self.again = False  # whether the model chose to wait, and only the screen is new
         self.still = 0  # seconds that not even that has changed
         self.unchanged = False  # whether the screen that an app sends shows the same as before the last step
@@ -325,7 +364,7 @@ class Answer:
             "status": status,
             "status_details": details,
             "output": self.output,
-            "output_modalities": ["text"],
+            "output_modalities": ["audio" if self.options.aloud else "text"],
             "max_output_tokens": self.options.most or "inf",
             "metadata": self.options.metadata,
             "usage": usage,
@@ -399,6 +438,10 @@ class Conversation:
             Part
         ] = []  # the recording of what is being said, once an early answer may need it
         self._more = False  # whether enough was said for another early answer
+        self._resumes = (
+            ""  # what the next answer is told, to go on with the work beside which the last one came
+        )
+        self._resumed = False  # whether it went on, and may stop once more before the work is done
         self._postponed = (
             False  # whether the client asked for an answer, which comes after what is being said
         )
@@ -414,9 +457,18 @@ class Conversation:
         self._heard: dict[str, str] = {}  # what was said in a recording, by item id
         self._saving = asyncio.Lock()  # so that things are saved in the order in which they happened
         self._now: Answer | None = None  # the answer that is being given
+        self._joining: asyncio.Task | None = None  # waits until what is new is written down and can join that
+        self._news_at: float | None = None  # when something was said while a call was being carried out
         self._writing: asyncio.Task | None = None  # the model writing an answer
         self._stopped = ""  # why that was stopped
         self._starting = False  # the client is being told of an answer that the model is about to write
+        self._aloud = Aloud(engine.voice, self._send) if engine.voice else None
+        self._saying = False  # whether an answer is complete, and still being said
+        self._paused: tuple[str | None, float] | None = None  # what the client stopped playing, and where
+        self._counted = False  # whether what was said last had words
+        self._cut_due = False  # whether it was for words, so that the rest won't be heard
+        self._unheard = False  # whether there is such a rest, until the model was told
+        self._taking_in: set[asyncio.Task] = set()  # things said that are being written down, with `duplex`
         self._once: Options | None = None  # for the next answer only
         self._history: list[
             dict
@@ -469,12 +521,17 @@ class Conversation:
             tasks.add(asyncio.create_task(self._ahead.run()))
         if self._reflexes:
             tasks.add(asyncio.create_task(self._recall_forever()))
+        if self._aloud:
+            tasks.add(asyncio.create_task(self._aloud.run()))
         try:
             finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in finished:
                 task.result()
         finally:
             self._drop_guess()
+            if self._joining:
+                tasks.add(self._joining)
+            tasks |= self._taking_in
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -521,6 +578,11 @@ class Conversation:
             "turn_detection": turns,
             "transcription": self._transcription() if self._writes_down else None,
         }
+        speaking = {
+            "format": {"type": "audio/pcm", "rate": RATE},
+            "voice": self.options.style.voice,
+            "speed": self.options.style.speed,
+        }
         return {
             "id": self.id,
             "type": "realtime",
@@ -533,10 +595,12 @@ class Conversation:
             "temperature": self.options.temperature or 0,
             "reasoning": {"effort": self.options.effort} if self.options.effort else None,
             "screens": self.options.screens,
+            "notes": self.options.notes,
+            "duplex": self.options.duplex,
             "takes_bare_pictures": True,
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
-            "output_modalities": ["text"],
-            "audio": {"input": listening},
+            "output_modalities": ["audio" if self.options.aloud else "text"],
+            "audio": {"input": listening} | ({"output": speaking} if self._aloud else {}),
             "unconfirmed_calls": [*self._calls.values(), *self._reports.values()],
             "last_item_id": self._last_item(),
         }
@@ -552,6 +616,9 @@ class Conversation:
                     choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
                     parallel = data.get("parallel_tool_calls", True)
                     asked = {name: data.get(name) for name in ("temperature", "effort", "screens")}
+                    asked |= {"notes": data.get("notes", True), "duplex": data.get("duplex", False)}
+                    if self._aloud and "voice" in data:
+                        asked |= {"aloud": data["aloud"], "style": Style(data["voice"], data["speed"])}
                     self.options = Options(data["instructions"], tools, choice, most, parallel, **asked)
                     self._ear, self._turns = _listening(data["listening"], self._ear, self._turns, [])
                     self._writes_down = data["listening"]["transcription"] is not None
@@ -570,17 +637,22 @@ class Conversation:
                     self._add_loaded(data["id"], data["text"])
                 case "reply":
                     self._add_said(data["said"], [])
-                    self._add_reply(data.get("id") or _id("item"), data["text"], data["calls"])
+                    aloud = data.get("aloud", False)
+                    self._add_reply(data.get("id") or _id("item"), data["text"], data["calls"], aloud=aloud)
                 case "call":
                     self._add_call(data["reply"], data["call"])
                 case "more_text":
-                    self._add_more_text(data["reply"], data["id"], data["text"], "completed")
+                    aloud = data.get("aloud", False)
+                    self._add_more_text(data["reply"], data["id"], data["text"], "completed", aloud)
                 case "report":
                     self._add_report(data)
                 case "result":
                     self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
+                case "cut":
+                    if data["id"] in self._items:
+                        self._shorten(data["id"], data["text"])
                 case "left":
-                    self._leave_calls()
+                    self._leave_calls(data.get("running", False))
                 case "deleted":
                     self._remove(data["id"], data.get("was_screen", False))
 
@@ -629,10 +701,12 @@ class Conversation:
         shown = _whole("", role="user", content=early)
         return [*before, shown, *after], [part for part in said if part.item_id not in self._meanwhile]
 
-    def _add_reply(self, id: str, text: str, calls: list[dict], status: str = "completed") -> None:
+    def _add_reply(
+        self, id: str, text: str, calls: list[dict], status: str = "completed", aloud: bool = False
+    ) -> None:
         message = _whole(id, role="assistant", content=text)
         if text:
-            self._items[id] = _message(id, status, text)
+            self._items[id] = _message(id, status, text, aloud)
         for call in calls:
             item = _call_item(call)
             self._items[item["id"]] = item
@@ -653,11 +727,11 @@ class Conversation:
         # What the client has shown since the first call is from before this one.
         self._meanwhile |= {part.item_id for part in self._said} & self._pictures
 
-    def _add_more_text(self, reply: str, id: str, text: str, status: str) -> None:
+    def _add_more_text(self, reply: str, id: str, text: str, status: str, aloud: bool) -> None:
         """What the model said behind its calls. It goes in front of them, because only results may follow a call."""
         places = (i for i, m in enumerate(self._history) if m.item_id == reply)
         self._history.insert(next(places, len(self._history)), _whole(id, role="assistant", content=text))
-        self._items[id] = _message(id, status, text)
+        self._items[id] = _message(id, status, text, aloud)
 
     def _add_report(self, call: dict) -> None:
         """The model isn't shown it, so that it judges each picture by itself."""
@@ -670,17 +744,23 @@ class Conversation:
             self._items[id] = _result_item(id, call_id, output)
             return
         if message := self._left.pop(call_id, None):  # it comes after all
-            message["content"] = output
+            if message["content"] == RUNNING:  # the model was told so, and has gone on since
+                text = f"(From the app, not from the user:)\n{message.name} has ended, and this came of it:\n{output}"
+                self._said.append(_words(text))
+            else:
+                message["content"] = output
             self._items[id] = _result_item(id, call_id, output)
             return
         self._history.append(_whole(id, role="tool", tool_call_id=call_id, content=output))
         self._items[id] = _result_item(id, call_id, output)
         del self._calls[call_id]
 
-    def _leave_calls(self) -> None:
+    def _leave_calls(self, running: bool = False) -> None:
         """Goes on without the results that are still missing."""
-        for call_id in self._calls:
-            self._left[call_id] = _whole("", role="tool", tool_call_id=call_id, content=LEFT)
+        for call_id, call in self._calls.items():
+            content = RUNNING if running else LEFT
+            self._left[call_id] = _whole("", role="tool", tool_call_id=call_id, content=content)
+            self._left[call_id].name = call["name"]
             self._history.append(self._left[call_id])
         self._calls = {}
 
@@ -712,6 +792,17 @@ class Conversation:
             self._take_out(id, [_words(OLD_FRAME, id)] if was_screen else [])
         self._history = [
             m for m in self._history if m["content"] or m.get("tool_calls") or m["role"] == "tool"
+        ]
+
+    def _shorten(self, id: str, text: str) -> None:
+        """Leaves only this of an answer: what was heard."""
+        self._items[id] |= {"status": "incomplete"}
+        self._items[id]["content"] = [{"type": "output_audio", "transcript": text}]
+        for message in self._history:
+            if message.item_id == id and message["role"] == "assistant":
+                message["content"] = text
+        self._history = [
+            m for m in self._history if m["content"] or m["role"] != "assistant" or m.get("tool_calls")
         ]
 
     def _take_out(self, id: str, left: list[Part]) -> None:
@@ -776,6 +867,7 @@ class Conversation:
                 self._ear.clear()
                 self._following = None
                 await self._send("input_audio_buffer.cleared")
+                await self._play_on()
             case "conversation.item.create":
                 await self._add_item(_dict(event.get("item"), "item"), event.get("previous_item_id"))
             case "conversation.item.retrieve":
@@ -794,6 +886,10 @@ class Conversation:
                     self._remove(id, was_screen)
                 await self._save("deleted", {"id": id, "was_screen": was_screen})
                 await self._send("conversation.item.deleted", item_id=id)
+            case "conversation.item.truncate":
+                await self._truncate(event)
+            case "output_audio_buffer.paused":
+                await self._pause(event)
             case "response.create":
                 if "frame_after" in event:  # the client took care that the model gets a fresh look
                     self._show_result()
@@ -806,7 +902,7 @@ class Conversation:
 
     async def _configure(self, session: dict) -> None:
         """Checks everything before it changes anything. What we don't have is named, and the rest still applies."""
-        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio", "screens"})
+        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio", "screens", "notes", "duplex"})
         if session.get("model", self.model) != self.model:
             ignored.append("model")
         options = self._changed_options(session, ignored)
@@ -815,9 +911,14 @@ class Conversation:
             if screens is not None and (type(screens) is not int or screens < 1):
                 raise BadEvent("screens must be a whole number from 1, or null")
             options = replace(options, screens=screens)
+        for name in ("notes", "duplex"):
+            if name in session:
+                if type(session[name]) is not bool:
+                    raise BadEvent(f"{name} must be true or false")
+                options = replace(options, **{name: session[name]})
         ear, turns, writes_down, language = self._ear, self._turns, self._writes_down, self._language
         audio = _dict(session.get("audio") or {}, "audio")
-        if audio.get("input"):  # audio.output is about speech out, which there is none of
+        if audio.get("input"):
             listening = _dict(audio["input"], "audio.input")
             ignored += _unknown(listening, "audio.input.", {"format", "turn_detection", "transcription"})
             ear, turns = _listening(listening, ear, turns, ignored)
@@ -847,6 +948,11 @@ class Conversation:
             "temperature": options.temperature,
             "effort": options.effort,
             "screens": options.screens,
+            "notes": options.notes,
+            "duplex": options.duplex,
+            "aloud": options.aloud,
+            "voice": options.style.voice,
+            "speed": options.style.speed,
         }
         await self._save("settings", settings | {"listening": described["audio"]["input"]})
         known = [name for name in ignored if name.split(",")[0] in OPENAIS]
@@ -868,11 +974,13 @@ class Conversation:
         instructions = asked.get("instructions", now.instructions)
         if not isinstance(instructions, str) or len(instructions) > MAX_TEXT_CHARS:
             raise BadEvent(f"instructions must be text of at most {MAX_TEXT_CHARS} characters")
-        speak = asked.get("output_modalities") or [
-            "text"
-        ]  # asked for speech, it answers in text, and says so
+        speak = asked.get("output_modalities") or ["audio" if now.aloud else "text"]
         if not isinstance(speak, list) or not all(kind in ("text", "audio") for kind in speak):
             raise BadEvent('output_modalities must be ["text"] or ["audio"]')
+        aloud = (
+            "audio" in speak and self._aloud is not None
+        )  # without a voice it answers in text, and says so
+        style = self._changed_style(asked, now.style, ignored) if self._aloud else now.style
         tools = now.tools
         if asked.get("tools") is not None:
             if not isinstance(asked["tools"], list):
@@ -913,7 +1021,28 @@ class Conversation:
             if effort and not self.engine.takes_effort:
                 effort = None
                 ignored.append("reasoning")
-        return Options(instructions, tools, choice, most, parallel, temperature, effort, screens=now.screens)
+        kept = {
+            "screens": now.screens,
+            "notes": now.notes,
+            "duplex": now.duplex,
+            "aloud": aloud,
+            "style": style,
+        }
+        return Options(instructions, tools, choice, most, parallel, temperature, effort, **kept)
+
+    def _changed_style(self, asked: dict, now: Style, ignored: list[str]) -> Style:
+        about = _dict(_dict(asked.get("audio") or {}, "audio").get("output") or {}, "audio.output")
+        ignored += _unknown(about, "audio.output.", {"format", "voice", "speed"})
+        form = about.get("format")
+        if form is not None and form not in ({"type": "audio/pcm"}, {"type": "audio/pcm", "rate": RATE}):
+            raise BadEvent(f"audio.output.format must be audio/pcm at a rate of {RATE}")
+        voice, speed = about.get("voice") or now.voice, about.get("speed") or now.speed
+        if voice not in VOICES:  # such as those of OpenAI, which apps name without being asked
+            ignored.append("audio.output.voice")
+            voice = now.voice
+        if type(speed) not in (int, float) or not 0.25 <= speed <= 2:
+            raise BadEvent("audio.output.speed must be 0.25 to 2")
+        return Style(voice, speed)
 
     def _see(self, image) -> None:
         frame = Frame(_image(image))
@@ -951,11 +1080,15 @@ class Conversation:
             await self._send(f"input_audio_buffer.speech_{what}", item_id=self._speech, **when)
             if what == "started":
                 self._notice_streams()
-            if what == "started" and self._turns["interrupt_response"]:
+            if what == "started" and self._turns["interrupt_response"] and not self.options.duplex:
                 self._stop("turn_detected")
             if what == "stopped":
-                await self._commit()
-                if self._turns["create_response"]:
+                id = await self._commit()
+                if self.options.duplex:
+                    task = asyncio.create_task(self._take_in(id), name="take in")
+                    self._taking_in.add(task)
+                    task.add_done_callback(self._taking_in.discard)
+                elif self._turns["create_response"]:
                     self._want_answer()
         if self._ear.speaking or self._ear.silence_ms is None:
             self._follow()
@@ -966,6 +1099,83 @@ class Conversation:
                 await self._begin_speech()
             self._more = True
             self._changed.set()
+
+    async def _take_in(self, id: str) -> None:
+        """With `duplex`, what was said counts once it is in words. A cough has none, and changes nothing."""
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
+        self._counted = id in self._items
+        if not self._counted:
+            return
+        if self._aloud:
+            self._aloud.interrupted()
+        if self._paused:
+            self._cut_due = True
+            self._aloud.stop()
+        if self._turns["create_response"]:
+            self._want_answer()
+            self._join()
+        elif self._paused:
+            await self._cut_aloud()
+
+    # Speaking
+
+    async def _pause(self, event: dict) -> None:
+        """The client stopped playing because someone speaks. Whether for good, only their words can tell."""
+        if not (self.options.duplex and self._aloud):
+            raise BadEvent("output_audio_buffer.paused needs a session with duplex, and a voice")
+        id, ms = event.get("item_id"), event.get("audio_end_ms", 0)
+        if type(ms) not in (int, float) or ms < 0:
+            raise BadEvent("audio_end_ms must be a number from 0")
+        last = self._aloud.last()
+        if id is None or not self._aloud.knows(id):  # nothing was playing: all that it got was heard
+            self._paused = last
+        else:
+            self._paused = id, ms
+        if not (self._ear.speaking or self._taking_in):  # it took so long to get here
+            await (self._cut_aloud() if self._counted else self._play_on())
+
+    async def _play_on(self) -> None:
+        if self._paused:
+            self._paused, self._cut_due = None, False
+            await self._send("output_audio_buffer.resume")
+
+    async def _cut_aloud(self) -> None:
+        """What was not heard when someone began to speak is taken out of the conversation."""
+        id, ms = self._paused
+        self._paused, self._cut_due = None, False
+        await self._forget_unheard(self._aloud.cut(id, ms) if id else self._aloud.cut_all(), ms)
+        await self._send("output_audio_buffer.resume")
+
+    async def _forget_unheard(self, cut: list[tuple[str, str, str]], ms: float) -> None:
+        for id, heard, rest in cut:
+            if not rest or id not in self._items:
+                continue
+            self._shorten(id, heard)
+            await self._save("cut", {"id": id, "text": heard})
+            end = round(ms) if id == cut[0][0] and heard else 0
+            await self._send("conversation.item.truncated", item_id=id, content_index=0, audio_end_ms=end)
+        if self.options.duplex:
+            above = self._history and self._history[-1]["role"] == "assistant"
+            self._unheard = bool(above and any(rest for *_, rest in cut))
+
+    async def _truncate(self, event: dict) -> None:
+        """A client that follows OpenAI says itself how much of an item was heard, once it stopped playing."""
+        id, ms = event.get("item_id"), event.get("audio_end_ms")
+        if not self._aloud or not isinstance(id, str) or not self._aloud.knows(id):
+            raise BadEvent("there is no spoken item with this item_id")
+        if type(ms) not in (int, float) or ms < 0:
+            raise BadEvent("audio_end_ms must be a number from 0")
+        with suppress(TimeoutError):
+            async with asyncio.timeout(1):  # an answer that was only just stopped is about to be an item
+                while id not in self._items:
+                    await asyncio.sleep(0.01)
+        cut = self._aloud.cut(id, ms, later=False)
+        await self._forget_unheard(cut, ms)
+        if not cut[0][2]:  # all of it was heard, and that is what it asked for
+            await self._send(
+                "conversation.item.truncated", item_id=id, content_index=0, audio_end_ms=round(ms)
+            )
 
     def _follow(self) -> Following | None:
         """Passes on the sound that is new to what writes it down while someone speaks, if there is such a thing."""
@@ -984,6 +1194,7 @@ class Conversation:
         if not (following and following.over):
             return self._drop_guess()  # they go on
         busy = self._calls or self._due or self._growing or self._once
+        busy = busy or self._paused or self._writing and not self._writing.done()
         if (
             self._guess
             or busy
@@ -1091,7 +1302,8 @@ class Conversation:
             for server in {self._ears} | ({self.engine} if self.engine.hears else set()):
                 server.get_ready(part, self.id)
 
-    async def _commit(self) -> None:
+    async def _commit(self) -> str:
+        """Gives the id of the item that it is now."""
         following, self._following = self._follow(), None
         if following:
             following.end(self._ear.quiet_ms / 1000)
@@ -1103,7 +1315,7 @@ class Conversation:
             await self._send("input_audio_buffer.committed", item_id=id, previous_item_id=self._before(id))
             if id in self._items:
                 await self._finish_item(id, parts, following)
-            return
+            return id
         id, before = self._speech or _id("item"), self._last_item()
         self._speech = None
         parts = [_recording(wav) for wav in self._ear.take()]
@@ -1116,6 +1328,7 @@ class Conversation:
             self._unwritten.put_nowait((id, parts, following))
         if self._ahead:
             self._ahead.look()
+        return id
 
     async def _write_down_forever(self) -> None:
         """Keeps in words what was said out loud, because recordings are not saved and names are easier to read."""
@@ -1160,6 +1373,11 @@ class Conversation:
             pause = min(2 * pause, 5)
         self.used += reply.used
         text = reply.strip()
+        if not text and self.options.duplex and any(part.item_id == id for part in self._said):
+            self._remove(id)
+            await self._save("deleted", {"id": id})
+            await self._send("conversation.item.deleted", item_id=id)
+            await self._play_on()
         if text and id in self._items:  # unless it was deleted in the meantime
             await self._save("heard", {"id": id, "text": text})
             self._heard[id] = text
@@ -1312,13 +1530,15 @@ class Conversation:
             raise BadEvent("metadata must be at most 16 names with text of at most 512 characters")
         # An agent that the user talks to while it carries out a call drops that call and asks anew. Opensky never says
         # how it went, and waiting for that would leave it without an answer for good.
-        if self._calls and any(part.item_id not in self._pictures for part in self._said):
+        news = any(part.item_id not in self._pictures for part in self._said)
+        if self._calls and news and not self.options.duplex:
             await self._save("left", {})
             self._leave_calls()
         self._once = replace(once, metadata=metadata) if options else None
         self._asked = True
         self._notice_streams()
         self._want_answer()
+        self._join()
         await self._name([name for name in ignored if name not in OPENAIS])
 
     def _stop(self, why: str) -> bool:
@@ -1326,10 +1546,64 @@ class Conversation:
         if self._starting and not self._stopped:
             self._stopped = why
             return True
+        if self._aloud and why not in (JOINED, RECALLED) and self._aloud.stop() and self._saying:
+            self._stopped = why
+            return True
         if self._stop_listening() or self._writing is None or self._writing.done() or self._stopped:
             return False
         self._stopped = why
         self._writing.cancel()
+        return True
+
+    def _join(self) -> None:
+        """With `duplex`, what is new joins the answer that is being written, once it is in words."""
+        answer = self._now
+        if not (self.options.duplex and answer and not (answer.early or answer.known or self._once)):
+            return
+
+        async def join() -> None:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._unwritten.join(), WAIT_FOR_WORDS if self.engine.hears else None)
+            if answer.text and not self._paused:  # half a sentence is begun anew by most models
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(answer.sentence_over.wait(), MAY_FINISH)
+            if self._now is answer and answer.asked and len(self._said) > answer.said and not self._once:
+                self._stop(JOINED)
+
+        if self._joining:
+            self._joining.cancel()
+        self._joining = asyncio.create_task(join(), name="join")
+
+    async def _go_on_with_news(self, answer: Answer) -> None:
+        """What the model has written stays, and it writes on after what came in the meantime."""
+        self._stopped = ""
+        answer.again, answer.still, answer.check = False, 0, None
+        if answer.text.strip():
+            before = self._last_item()
+            await self._keep(answer, [], "incomplete")
+            await self._end_text(answer, "incomplete", before)
+            answer.item_id, answer.cut = _id("item"), True
+        answer.text = ""
+        self._now, answer.asked = answer, False
+
+    async def _tell_joined(self, answer: Answer, items: list[str]) -> None:
+        """Nothing else says that no answer of its own will come to these."""
+        where = {"response_id": answer.id, "output_from": len(answer.output)}
+        await self._send("response.joined", **where, item_ids=list(dict.fromkeys(filter(None, items))))
+
+    async def _leave_running(self) -> bool:
+        """With `duplex`, what someone says is answered while a function still runs. False if it is to wait."""
+        if not (self.options.duplex and self._due and any(map(self._is_new, self._said))):
+            self._news_at = None
+            return False
+        if self._news_at is None:
+            self._news_at = time.monotonic()
+        if (left := self._news_at + MAY_END - time.monotonic()) > 0:  # most are done by then
+            asyncio.get_running_loop().call_later(left, self._changed.set)
+            return False
+        self._news_at = None
+        await self._save("left", {"running": True})
+        self._leave_calls(running=True)
         return True
 
     async def _drop_asked(self, why: str) -> bool:
@@ -1368,7 +1642,9 @@ class Conversation:
                 self._patience = min(2 * self._patience, SELDOM)
                 self._due = bool(still or self._frame or not self._reporting(self.options))
             self._changed.clear()
-            if self._calls:  # it answers once it knows how its last actions went
+            if (
+                self._calls and not await self._leave_running()
+            ):  # it answers once it knows how its last actions went
                 continue
             if self._due and self._growing and not self._once and not self._has_typed():
                 self._due, self._postponed, self._more, self._last_words = False, True, True, ""
@@ -1490,6 +1766,7 @@ class Conversation:
         """An early answer comes while someone is still speaking. The client only hears of it once it begins a call."""
         answer = self._now = Answer(self._once or self.options, early)
         answer.again, answer.still = again, still
+        answer.resumes, self._resumes = "" if early or self._said else self._resumes, ""
         if known:
             answer.frames, answer.known = [known[0]], known[1]
         elif check:
@@ -1502,18 +1779,23 @@ class Conversation:
                 await self._begin(answer)
             finally:
                 self._starting = False
-        self._writing = asyncio.create_task(self._write(answer))
-        if self._stopped:
-            self._writing.cancel()
-        try:
-            await asyncio.wait({self._writing})
-        finally:
-            self._writing.cancel()
-        answer.asked = True
-        self._let_go()
+        while True:
+            self._writing = asyncio.create_task(self._write(answer))
+            if self._stopped:
+                self._writing.cancel()
+            try:
+                await asyncio.wait({self._writing})
+            finally:
+                self._writing.cancel()
+            answer.asked = True
+            self._let_go()
+            if self._writing.cancelled() or self._writing.exception():
+                await self._take_back(answer)
+            joined = self._writing.cancelled() and self._stopped == JOINED
+            if not joined or answer.released:
+                break
+            await self._go_on_with_news(answer)
         status, details = "completed", None
-        if self._writing.cancelled() or self._writing.exception():
-            await self._take_back(answer)
         if self._writing.cancelled() or self._writing.exception():
             answer.calls = list(answer.released)
         if (
@@ -1526,7 +1808,9 @@ class Conversation:
             )
         ):
             return await self._end_early(answer)
-        if self._writing.cancelled():
+        if joined:
+            pass  # what came is answered together with the results of the calls that are out
+        elif self._writing.cancelled():
             reason = "turn_detected" if self._stopped == RECALLED else self._stopped
             status, details = "cancelled", {"type": "cancelled", "reason": reason}
         elif isinstance(error := self._writing.exception(), TooLong):
@@ -1552,6 +1836,13 @@ class Conversation:
         silent = status != "cancelled" and not answer.text and not answer.calls
         free = answer.options.choice == "auto"
         # Whatever else it says or does, and also if the first picture is still to come.
+        still_runs = any(
+            message["content"] == RUNNING for message in self._left.values()
+        )  # its result comes later
+        stops = status == "completed" and not answer.calls
+        goes_on = answer.beside_work and stops and not still_runs
+        self._resumes = (RESUMES if answer.text else STILL) if goes_on else ""
+        self._resumed = bool(actions) and bool(answer.resumes or answer.beside_work)
         reports_later = any(tool.get("once") for tool in answer.options.usable()[0])
         on_watch = reports_later and free and status != "cancelled"
         waits = answer.calls and self._may_wait(answer) or silent and free and self._shown
@@ -1570,8 +1861,9 @@ class Conversation:
         if answer.released:
             if answer.text:
                 more = {"reply": answer.reply_id, "id": answer.item_id, "text": answer.text}
-                self._add_more_text(*more.values(), "completed" if status == "completed" else "incomplete")
-                await self._save("more_text", more)
+                done, aloud = "completed" if status == "completed" else "incomplete", answer.options.aloud
+                self._add_more_text(*more.values(), done, aloud)
+                await self._save("more_text", more | {"aloud": True} if aloud else more)
                 await self._end_text(answer, status, before)
             for call in actions:
                 if call not in answer.released:
@@ -1602,18 +1894,51 @@ class Conversation:
             await self._learn(answer)
         for call in actions + reports:
             before = await self._send_call(answer, call, before)
+        if self._aloud:
+            status, details = await self._say_the_rest(status, details)
         await self._send("response.done", response=answer.end(self.model, status, details))
+        self._unheard = False
+        if self._resumes:
+            self._want_answer()
 
     async def _end_text(self, answer: Answer, status: str, before: str | None) -> str:
         """Returns the id of the item that it is, for the one after it."""
-        item = _message(answer.item_id, "completed" if status == "completed" else "incomplete", answer.text)
+        done, aloud = "completed" if status == "completed" else "incomplete", answer.options.aloud
+        item = _message(answer.item_id, done, answer.text, aloud)
         answer.output.append(item)
         at = answer.at(answer.text_at) | {"item_id": item["id"], "content_index": 0}
+        if aloud:
+            of_answer = answer.at(answer.text_at)
+
+            async def said() -> None:
+                await self._send("response.output_audio.done", **at)
+                part = {"type": "audio", "transcript": item["content"][0]["transcript"]}
+                await self._send("response.content_part.done", **at, part=part)
+                await self._send("response.output_item.done", **of_answer, item=item)
+
+            await self._send("response.output_audio_transcript.done", **at, transcript=answer.text)
+            self._aloud.end(item["id"], said)
+            await self._send_item(item, before)
+            return item["id"]
         await self._send("response.output_text.done", **at, text=answer.text)
         await self._send("response.content_part.done", **at, part={"type": "text", "text": answer.text})
         await self._send("response.output_item.done", **answer.at(answer.text_at), item=item)
         await self._send_item(item, before)
         return item["id"]
+
+    async def _say_the_rest(self, status: str, details: dict | None) -> tuple[str, dict | None]:
+        """Waits until all of an answer was said, or someone stopped it. Its calls went out before."""
+        self._saying, stopped = True, self._stopped
+        try:
+            await self._aloud.finished()
+        finally:
+            self._saying = False
+        if problem := self._aloud.problem:
+            self._aloud.problem = ""
+            await self._send_error("server_error", problem)
+        if self._stopped != stopped:
+            return "cancelled", {"type": "cancelled", "reason": self._stopped}
+        return status, details
 
     async def _send_call(self, answer: Answer, call: dict, before: str | None) -> str:
         item = _call_item(call)
@@ -1731,11 +2056,16 @@ class Conversation:
         answer.unchanged = answer.unchanged or await self._changed_nothing()
         while True:
             self._newer = False
+            if self._cut_due:
+                await self._cut_aloud()
             try:
                 prompt = self._prompt(answer) + wrong_call
                 self._covered = away and self._asked and not self._once
                 answer.asked = True
                 self._let_go()
+                if self.options.duplex and self._due and not self._once:  # all of it is in this prompt
+                    self._due = self._asked = False
+                    await self._tell_joined(answer, [part.item_id for part in self._said[: answer.said]])
                 if self._ahead:
                     await self._ahead.make_way(prompt)
                 return await self._stream(answer, prompt, anew > 0)
@@ -1901,11 +2231,18 @@ class Conversation:
             messages.append(message)
         hint = []
         if answer.early or self._finished:
-            hint = [_words(STILL_SPEAKING if answer.early else FINISHED)]
+            hint = [_words(STILL_SPEAKING if answer.early else FINISHED)] if self.options.notes else []
+        elif answer.cut and answer.said:
+            hint = [] if self._unheard else [_words(CUT)]
+        elif answer.resumes:
+            hint = [_words(answer.resumes)]
+        elif self.options.duplex and history and history[-1]["role"] == "tool" and self._speaks_up(said):
+            answer.beside_work = True
+            hint = [_words(WORKING)]
+        elif self._resumed and history and history[-1]["role"] == "tool":
+            answer.beside_work = True
         elif not (answer.said or answer.frames) and self._has_said_all():
-            looks = any(tool["name"] == LOOK for tool in self._tools(answer)[0])
-            nothing = NOTHING_NEW.replace(WAIT, LOOK) if looks else NOTHING_NEW
-            hint = [_words(nothing if self._may_wait(answer) else GO_ON)]
+            hint = [_words(NOTHING_NEW if self._may_wait(answer) else GO_ON)]
         elif answer.again and self._may_wait(answer):
             hint = [_words(STILL_THE_SAME.format(seconds=answer.still) if answer.still else LOOKS_AGAIN)]
             if any(tool["name"] == LOOK for tool in self._tools(answer)[0]):
@@ -1914,6 +2251,7 @@ class Conversation:
                 ]
                 more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
                 hint = [_words(REPORTS.format(others=more))]
+            hint = hint if self.options.notes else []
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             before = (
@@ -1924,13 +2262,19 @@ class Conversation:
             earlier = []
             if before and answer.frames and before is not answer.frames[0]:
                 earlier = [_words(BEFORE), before, _words(NOW)]
-            content = earlier + answer.frames + self._with_words(said) + hint
+            unheard = [_words(UNHEARD)] if self._unheard and answer.said else []
+            content = earlier + answer.frames + unheard + self._with_words(said) + hint
             messages.append({"role": "user", "content": content})
         return messages
 
     def _reports_now(self, answer: Answer) -> bool:
         """Whether it is asked what is so now, for functions that are called once each time."""
         return any(tool["name"] == LOOK for tool in self._tools(answer)[0])
+
+    def _speaks_up(self, said: list[Part]) -> bool:
+        """Whether the user is in this, and not only the app."""
+        items = (self._items.get(part.item_id) for part in said if self._is_new(part))
+        return any(item and item.get("role") == "user" for item in items)
 
     def _is_new(self, part: Part) -> bool:
         """Whether this came from the user, and is not the screen."""
@@ -1966,7 +2310,7 @@ class Conversation:
         """Whether the model can choose to do nothing yet: there is something to look at, or more to hear."""
         able = self.engine.calls_tools and answer.options.choice == "auto"
         sees = self._shown or self._streams and answer.options.usable()[0]  # a chat may also show a photo
-        return able and bool(sees or self._turns.get(EARLY))
+        return able and bool(sees or self._turns.get(EARLY) or answer.resumes)
 
     def _tools(self, answer: Answer) -> tuple[list[dict], bool]:
         """What the model may call now, and whether it must."""
@@ -2033,22 +2377,34 @@ class Conversation:
                 case str() if answer.released and not (answer.text or part.strip()):
                     pass  # an empty line between two calls
                 case str():
+                    aloud = answer.options.aloud
                     if not answer.text:
                         answer.text_at = answer.place()
+                        self._unheard = False
                         item = _message(answer.item_id, "in_progress")
                         await self._send("response.output_item.added", **answer.at(answer.text_at), item=item)
                         at = answer.at(answer.text_at) | {"item_id": answer.item_id, "content_index": 0}
-                        await self._send(
-                            "response.content_part.added", **at, part={"type": "text", "text": ""}
-                        )
+                        empty = {"type": "audio", "transcript": ""} if aloud else {"type": "text", "text": ""}
+                        await self._send("response.content_part.added", **at, part=empty)
+                        if aloud:
+                            style = replace(answer.options.style, language=self._language)
+                            self._aloud.begin(answer.item_id, style, at)
                     answer.text += part
+                    if SENTENCE_ENDS.search(answer.text[-8:]):
+                        answer.sentence_over.set()
+                    else:
+                        answer.sentence_over.clear()
+                    if aloud:
+                        self._aloud.add(answer.item_id, part)
                     await self._send(
-                        "response.output_text.delta",
+                        f"response.{'output_audio_transcript' if aloud else 'output_text'}.delta",
                         **answer.at(answer.text_at),
                         item_id=answer.item_id,
                         content_index=0,
                         delta=part,
                     )
+                    if answer.sentence_over.is_set():  # what waits for this stops it before the next word
+                        await asyncio.sleep(0)
                 case Piece():
                     seen = part.name not in (LOOK, *reporting)  # that may be nothing new
                     # `_checked` may leave out what the model writes for a function without arguments, and sees to it that
@@ -2093,14 +2449,18 @@ class Conversation:
         words = {"id": self._growing[0].item_id, "text": self._last_words} if self._last_words else None
         self._add_said(answer.said, answer.frames)
         self._add_reply(
-            answer.item_id, answer.text, calls, "completed" if status == "completed" else "incomplete"
+            answer.item_id,
+            answer.text,
+            calls,
+            "completed" if status == "completed" else "incomplete",
+            answer.options.aloud,
         )
         self._waits_for = []
         if self._frame in answer.frames:
             self._frame = None
         if words:  # what it acted on, in case the service stops before all of it is written down
             await self._save("heard", words)
-        await self._save("reply", reply)
+        await self._save("reply", reply | {"aloud": True} if answer.options.aloud else reply)
 
     def _in_words(self, recording: Part) -> str:
         """What stands for a recording that is no longer in the prompt."""
@@ -2208,8 +2568,9 @@ def _id(kind: str) -> str:
     return f"{kind}_{uuid.uuid4().hex[:20]}"
 
 
-def _message(id: str, status: str, text: str = "") -> dict:
-    content = [{"type": "output_text", "text": text}] if text else []
+def _message(id: str, status: str, text: str = "", aloud: bool = False) -> dict:
+    part = {"type": "output_audio", "transcript": text} if aloud else {"type": "output_text", "text": text}
+    content = [part] if text else []
     return {"id": id, "type": "message", "role": "assistant", "status": status, "content": content}
 
 

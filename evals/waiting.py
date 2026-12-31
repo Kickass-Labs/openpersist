@@ -9,6 +9,8 @@ button, which changes every second. `without` leaves out what the service says t
 - each:   the same each time, with green twice
 - press:  it presses the button once that is green
 - ask:    a plain question, which needs no waiting
+- long:   "tell" with 12 seconds of the same colour first, in which it is asked again twice
+- once:   a function that is called once for each time that it is green, with green twice
 """
 
 import argparse
@@ -32,6 +34,8 @@ SCENES = {
     "tell": "Tell me as soon as the button is green. Say nothing before that.",
     "each": "Tell me each time the button turns green, and stay silent in between.",
     "press": "Wait until the button is green, then press it once.",
+    "long": "Tell me as soon as the button is green. Say nothing before that.",
+    "once": "Watch the button.",
     "ask": "Which colour is the button? One word.",
 }
 OTHERS = [colour for colour in COLOURS if colour != "green"]
@@ -46,7 +50,13 @@ async def play(server: str, scene: str, every: float) -> tuple[str, list]:
         done.append((now, "press"))
         return "pressed"
 
-    tools = [press] if scene == "press" else []
+    @openpersist.once
+    async def green() -> str:
+        """The button is green"""
+        done.append((now, "green"))
+        return "noted"
+
+    tools = {"press": [press], "once": [green]}.get(scene, [])
     async with openpersist.connect(server=server, instructions=ABOUT, tools=tools) as live:
 
         async def read() -> None:
@@ -54,15 +64,17 @@ async def play(server: str, scene: str, every: float) -> tuple[str, list]:
                 if event["type"] == "response.done":
                     answers.set()
                 if event["type"] == "response.output_text.done":
-                    if scene != "press":  # there it may well say what it did
+                    if scene not in ("press", "once"):  # there it may well say what it did
                         done.append((now, event["text"]))
                     if scene == "each":
                         await live.answer()  # go on watching
 
         reading = asyncio.create_task(read())
         colours = random.sample(OTHERS, 3) + ["green"]
-        if scene == "each":
+        if scene in ("each", "once"):
             colours += random.sample(OTHERS, 2) + ["green"] + random.sample(OTHERS, 1)
+        if scene == "long":
+            colours = [colours[0], "green"]
         if scene == "ask":
             colours = random.sample([*COLOURS], 4)
         for i, now in enumerate(colours):
@@ -71,7 +83,7 @@ async def play(server: str, scene: str, every: float) -> tuple[str, list]:
                 await live.say(SCENES[scene])
                 async with asyncio.timeout(60):  # the first answer is slow, because everything is new
                     await answers.wait()
-            await asyncio.sleep(every)
+            await asyncio.sleep(12 if scene == "long" and i == 0 else every)
         await asyncio.sleep(2)
         reading.cancel()
         await asyncio.gather(reading, return_exceptions=True)

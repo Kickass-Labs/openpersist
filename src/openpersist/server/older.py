@@ -16,11 +16,15 @@ LISTENING = {
     "input_audio_noise_reduction": "noise_reduction",
 }
 RENAMED = {"modalities": "output_modalities", "max_response_output_tokens": "max_output_tokens"}
-SPEAKING = {"output_audio_format", "voice", "speed"}  # there is no speech out
+SPEAKING = {"output_audio_format": "format", "voice": "voice", "speed": "speed"}
 EVENTS = {
     "conversation.item.added": "conversation.item.created",
     "response.output_text.delta": "response.text.delta",
     "response.output_text.done": "response.text.done",
+    "response.output_audio.delta": "response.audio.delta",
+    "response.output_audio.done": "response.audio.done",
+    "response.output_audio_transcript.delta": "response.audio_transcript.delta",
+    "response.output_audio_transcript.done": "response.audio_transcript.done",
 }
 UNKNOWN_THEN = {"conversation.item.done"}
 
@@ -40,9 +44,13 @@ def settings(asked: dict) -> dict:
     listening = {new: asked[old] for old, new in LISTENING.items() if old in asked}
     if isinstance(form := listening.get("format"), str):
         listening["format"] = FORMATS.get(form, {"type": form})
-    audio = now.get("audio") or {}
-    if listening and isinstance(audio, dict) and isinstance(audio.get("input") or {}, dict):
-        now["audio"] = audio | {"input": listening | (audio.get("input") or {})}
+    speaking = {new: asked[old] for old, new in SPEAKING.items() if asked.get(old) is not None}
+    if isinstance(form := speaking.get("format"), str):
+        speaking["format"] = FORMATS.get(form, {"type": form})
+    for way, then in (("input", listening), ("output", speaking)):
+        audio = now.get("audio") or {}
+        if then and isinstance(audio, dict) and isinstance(audio.get(way) or {}, dict):
+            now["audio"] = audio | {way: then | (audio.get(way) or {})}
     return now
 
 
@@ -63,11 +71,12 @@ def event(type: str, fields: dict) -> tuple[str, dict] | None:
 
 
 def _session(session: dict) -> dict:
-    listening = session["audio"]["input"]
+    listening, speaking = session["audio"]["input"], session["audio"].get("output", {})
     return session | {
         "object": "realtime.session",
-        "modalities": session["output_modalities"],
+        "modalities": ["text", "audio"] if "audio" in session["output_modalities"] else ["text"],
         "input_audio_format": "pcm16",
+        **({"output_audio_format": "pcm16", "voice": speaking["voice"]} if speaking else {}),
         "input_audio_transcription": listening["transcription"],
         "turn_detection": listening["turn_detection"],
         "max_response_output_tokens": session["max_output_tokens"],

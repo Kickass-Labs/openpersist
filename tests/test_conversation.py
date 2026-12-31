@@ -6,6 +6,7 @@ import math
 import time
 import wave
 from array import array
+from pathlib import Path
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from PIL import Image, ImageDraw
 from service import IMAGE, answer, look, receive, send, serving, show
 from websockets.asyncio.client import connect
 
+import openpersist
 from openpersist.server.audio import Ear
 from openpersist.server.conversation import Conversation, _same
 from openpersist.server.engine import (
@@ -95,6 +97,11 @@ async def speak(socket, pcm):
     for i in range(0, len(pcm), 9_600):  # 0.2 s each
         audio = base64.b64encode(pcm[i : i + 9_600]).decode()
         await send(socket, "input_audio_buffer.append", audio=audio)
+
+
+async def speak_at_once(socket, pcm):
+    """In one piece, so that how fast the pieces arrive does not decide how often the model is asked."""
+    await send(socket, "input_audio_buffer.append", audio=base64.b64encode(pcm).decode())
 
 
 async def type_text(socket, text):
@@ -287,8 +294,8 @@ async def test_a_prompt_never_ends_with_the_models_own_words(store):
         await send(socket, "response.create")
         await until(socket, "response.done")
     assert [prompt[-1]["role"] for prompt in engine.prompts] == ["user"] * 4
-    assert "Go on" in json.dumps(engine.prompts[1][-1])
-    assert "Go on" not in json.dumps(engine.prompts[3])  # said once, and not kept
+    assert "Nothing is new" in json.dumps(engine.prompts[1][-1])
+    assert "Nothing is new" not in json.dumps(engine.prompts[3])  # said once, and not kept
 
 
 async def test_a_wrong_choice_to_wait_gets_another_chance(store, monkeypatch):
@@ -1868,3 +1875,63 @@ async def test_an_old_session_comes_back_as_fast_as_a_young_one(store, monkeypat
             await receive(socket)
             assert (await look(socket, "now"))["response"]["output"][0]["content"][0]["text"] == "Still here."
         assert time.monotonic() - began < 2
+
+
+def test_what_a_model_is_told_with_duplex_gives_no_orders():
+    from openpersist.server import conversation as c
+
+    notes = (c.NOTHING_NEW, c.GO_ON, c.CUT, c.WORKING, c.UNHEARD, c.RESUMES, c.STILL)
+    for note in notes:
+        for sentence in note.strip("()").split(". "):
+            first = sentence.split()[0].lower()
+            assert first not in (
+                "act",
+                "answer",
+                "call",
+                "compare",
+                "do",
+                "don't",
+                "go",
+                "if",
+                "otherwise",
+            ), note
+
+
+@pytest.mark.parametrize("notes", [True, False])
+async def test_an_app_can_turn_off_the_notes_on_when_to_act(store, monkeypatch, notes):
+    monkeypatch.setattr("openpersist.server.conversation.BY_ITSELF", 0)
+    monkeypatch.setattr("openpersist.server.conversation.LOOK_AGAIN", 0.1)
+    engine = Talker([WAIT], [WAIT], ["It is ready."])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket)
+        await send(socket, "session.update", session={"notes": notes})
+        assert (await until(socket, "session.updated"))[-1]["session"]["notes"] is notes
+        await show_in_message(socket, IMAGE + "0")
+        await type_text(socket, "Tell me when it is ready.")
+        await send(socket, "response.create")
+        for _ in range(3):
+            await until(socket, "response.done")
+        await send(socket, "session.update", session={"notes": "no"})
+        assert "true or false" in (await until(socket, "error"))[-1]["error"]["message"]
+    told = ["nothing has changed on the screen" in json.dumps(prompt) for prompt in engine.prompts]
+    assert told == [False, notes, notes]
+    assert all("keep_watching" in tools for tools in engine.tools)
+    assert "Tell me when it is ready." in json.dumps(engine.prompts[-1][-1])
+
+
+def test_the_docs_show_the_notes_as_they_are():
+    from openpersist.server import conversation as c
+
+    page = (Path(__file__).parents[1] / "docs" / "protocol.md").read_text(encoding="utf-8")
+    notes = (c.LOOKS_AGAIN, c.STILL_THE_SAME.format(seconds=c.LOOK_AGAIN), c.REPORTS.format(others=""))
+    for note in (*notes, c.STILL_SPEAKING, c.FINISHED):
+        assert note in page
+
+
+async def test_a_client_that_turns_the_notes_off_finds_them_off_when_it_comes_back(store):
+    async with serving(Talker(), store=store) as url:
+        place = url.split("/v1/")[0]
+        async with openpersist.connect("test", server=place, notes=False) as live:
+            id = live.id
+        async with connect(f"{url}{'&' if '?' in url else '?'}session={id}") as socket:
+            assert (await receive(socket))["session"]["notes"] is False

@@ -9,6 +9,8 @@ Any model that `sherpa-onnx` can stream works, such as NVIDIA's Nemotron 3.5 ASR
     [gemma-4-12b]
     ears = "speech"
 
+TinyASR is the small alternative, with the engine "tinyasr"; see tiny.py.
+
 The words are there when someone stops speaking, so an answer doesn't wait for them, and no sound is sent anywhere.
 """
 
@@ -24,6 +26,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
 
+from openpersist.server import tiny
 from openpersist.server.engine import EngineError, ModelServer, Reply, Unavailable
 
 # With one thread for each piece of sound, eight people could speak at once on a PC with 14 cores.
@@ -47,6 +50,8 @@ class Words(ModelServer):
     picked = needs_url = False
     separates_customers = True  # it keeps nothing between two recordings
     calls_tools = False
+    # Whether the speech model reads the last sentence again in a pause, instead of made-up silence behind it.
+    sums_up = False
 
     def __init__(
         self,
@@ -63,14 +68,17 @@ class Words(ModelServer):
         super().__init__(url, model)
         self._recognizer: Future = Future()
         if get:
-            threading.Thread(target=self._bring, args=(get, threads), daemon=True).start()
+            threading.Thread(target=self._bring, args=(get, threads, at_once), daemon=True).start()
         else:
-            self._recognizer.set_result(recognizer or _load(Path(folder), threads))
+            self._recognizer.set_result(recognizer or self._load(Path(folder), threads, at_once))
         self._pool = ThreadPoolExecutor(at_once, "words")
 
-    def _bring(self, get: Callable[[], Path], threads: int) -> None:
+    def _load(self, folder: Path, threads: int, at_once: int):
+        return _load(folder, threads)
+
+    def _bring(self, get: Callable[[], Path], threads: int, at_once: int) -> None:
         try:
-            self._recognizer.set_result(_load(get(), threads))
+            self._recognizer.set_result(self._load(get(), threads, at_once))
         except Exception as e:  # noqa: BLE001 - whatever it is, the sessions have to hear of it
             self._recognizer.set_exception(EngineError(str(e) or type(e).__name__))
 
@@ -87,7 +95,7 @@ class Words(ModelServer):
         self, rate: int, on_words: Callable[[str], Awaitable[None]] | None = None, language: str = ""
     ) -> "Following":
         """`language` such as "de" helps a model that knows several. Without it, the model finds out by itself."""
-        return Following(self._recognizer, self._pool, rate, on_words, language)
+        return Following(self._recognizer, self._pool, rate, on_words, language, self.sums_up)
 
     async def write_down(self, recordings: list[dict], customer: str = "", session: str = "") -> Reply:
         words = []
@@ -104,17 +112,42 @@ class Words(ModelServer):
         await super().close()
 
 
-class Following:
-    """What is being said in one recording. Words are only added, and never changed later."""
+class TinyWords(Words):
+    """The same with TinyASR, from a folder with its files. It has to know the language: this one, if the app names
+    none that it knows."""
 
-    def __init__(self, recognizer: Future, pool: ThreadPoolExecutor, rate: int, on_words, language: str):
+    settings: ClassVar[dict[str, type]] = {"folder": str, "language": str, "at_once": int}
+    sums_up = True
+
+    def __init__(self, *about, language: str = "", **more):
+        self._language = language
+        super().__init__(*about, **more)
+
+    def _load(self, folder: Path, threads: int, at_once: int):
+        return tiny.Recognizer(folder, self._language, at_once)
+
+
+class Following:
+    """What is being said in one recording. `text` only grows. Some speech models also have words that may still
+    change, in `open`. Those are read along by the model that answers, but apps get them once they are settled."""
+
+    def __init__(
+        self,
+        recognizer: Future,
+        pool: ThreadPoolExecutor,
+        rate: int,
+        on_words,
+        language: str,
+        sums_up: bool = False,
+    ):
         self._recognizer, self._pool, self._rate, self._on_words = recognizer, pool, rate, on_words
         self._stream, self._language = None, language
+        self._sums_up, self._last, self._ended = sums_up, False, False
         self._resampler = None if rate == RATE else Resampler(rate)
         self._waiting = bytearray(int(LEAD * rate) * 2)
         self._working: asyncio.Task | None = None
         self.heard = 0  # bytes so far
-        self.text = ""
+        self.text = self.open = ""
         self.over = False  # whether the silence after the last word was made up already
         self._skipped = b""  # the last real sound since then
 
@@ -129,15 +162,18 @@ class Following:
         self._waiting += pcm
         if quiet >= MAYBE_OVER:
             self.over = True
-            self._waiting += self._silence(quiet)
+            self._pause(quiet)
         self._go_on()
 
-    def _silence(self, quiet: float) -> bytes:
-        return bytes(max(0, int((TAIL - quiet) * self._rate)) * 2)
+    def _pause(self, quiet: float) -> None:
+        self._last = self._sums_up
+        if not self._sums_up:
+            self._waiting += bytes(max(0, int((TAIL - quiet) * self._rate)) * 2)
 
     def _go_on(self) -> None:
         ready = self._recognizer.done()  # if not, the sound waits here
-        if ready and self._waiting and (self._working is None or self._working.done()):
+        more = self._waiting or self._last or (self._ended and self.open)
+        if ready and more and (self._working is None or self._working.done()):
             self._working = asyncio.create_task(self._work())
 
     async def now(self) -> str:
@@ -150,24 +186,32 @@ class Following:
                 await asyncio.shield(self._working)
             except (RuntimeError, ValueError) as e:
                 raise EngineError(f"speech was not written down: {e}") from e
-        return self.text.strip()
+        return (self.text + self.open).strip()
 
     def end(self, quiet: float = 0) -> None:
         """Nothing more comes. The last `quiet` seconds were silence already."""
         if not self.over:
-            self._waiting += self._silence(quiet)
-            self._go_on()
+            self._pause(quiet)
+        self._ended = True
+        self._go_on()
 
     async def _work(self) -> None:
-        while self._waiting:
-            pcm = bytes(self._waiting)
+        while self._waiting or self._last:
+            pcm, last = bytes(self._waiting), self._last
             self._waiting.clear()
-            text = await asyncio.get_running_loop().run_in_executor(self._pool, self._decode, pcm)
+            self._last = False
+            text, self.open = await asyncio.get_running_loop().run_in_executor(
+                self._pool, self._decode, pcm, last
+            )
             more, self.text = text[len(self.text) :], text
             if more and self._on_words:
                 await self._on_words(more)
+        if self._ended and self.open:
+            more, self.text, self.open = self.open, self.text + self.open, ""
+            if self._on_words:
+                await self._on_words(more)
 
-    def _decode(self, pcm: bytes) -> str:
+    def _decode(self, pcm: bytes, last: bool) -> tuple[str, str]:
         import numpy
 
         recognizer = self._recognizer.result()
@@ -180,21 +224,23 @@ class Following:
         self._stream.accept_waveform(RATE, samples)
         while recognizer.is_ready(self._stream):
             recognizer.decode_stream(self._stream)
-        return recognizer.get_result(self._stream)
+        if last:
+            self._stream.sum_up()
+        return recognizer.get_result(self._stream), getattr(self._stream, "open", "")
 
 
 class Resampler:
-    """Brings sound to the rate of the speech models, piece by piece. sherpa-onnx could do that too, but it prints
+    """Brings sound to another rate, by itself that of the speech models, piece by piece. sherpa-onnx could do that too, but it prints
     four lines for each recording."""
 
     WIDTH = 16  # zero crossings on each side
 
-    def __init__(self, rate: int):
+    def __init__(self, rate: int, to: int = RATE):
         import numpy
 
-        common = math.gcd(rate, RATE)
-        self._up, self._down = RATE // common, rate // common
-        cutoff = min(1, RATE / rate) * 0.95  # of what both rates can hold
+        common = math.gcd(rate, to)
+        self._up, self._down = to // common, rate // common
+        cutoff = min(1, to / rate) * 0.95  # of what both rates can hold
         self._half = math.ceil(self.WIDTH / cutoff)
         away = numpy.arange(1 - self._half, self._half + 1) - numpy.arange(self._up)[:, None] / self._up
         window = numpy.cos(numpy.pi / 2 * numpy.clip(away / self._half, -1, 1)) ** 2

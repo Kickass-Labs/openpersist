@@ -30,12 +30,19 @@ console.log(await live.ask("Who is there?"));
 | --- | --- |
 | `watch(source)`, `see(picture)` | Show it frames, all the time or one by one: a video, canvas or image element. `watch` also takes a camera or shared screen, or a function, and `see` a data URL or the bytes of a JPEG or PNG. `watch(source, { every: 2 })` looks every 2 seconds |
 | `listen(stream)` | Let it hear a stream, or the microphone if you give none |
+| `speak()` | Play its answers aloud. Needs a `voice` in `connect`, and a click before it, like `listen` |
 | `hear(pcm)` | Let it hear other sound: 16-bit mono samples, 24,000 a second unless you set `rate` in `connect` |
 | `say(text)`, `ask(text)` | Tell it something in writing; `ask` waits for the answer. Both take `{ pictures: [...] }`, and `say` also `{ answer: false }`, which asks for no answer yet |
 | `answer()`, `stop()` | Ask for an answer now, or stop the one being written and all calls that have not begun |
 | `change(instructions)` | Give it a new job partway through |
 | `on(type, listener)` | Hear every event of [the connection](protocol.md); `disconnected` and `connected` are around a break, and `closed`, with an `error`, means the session can't go on |
 | `live.id`, `close()` | Leave, and pick the session up later with `connect({ session: id })` |
+
+With `voice: "F1"` in `connect`, answers come as speech, and `await live.speak()` plays them. It stops when someone talks over it. Browsers filter their own sound out of the microphone, so loudspeakers work. We have not measured how well. [The voices](protocol.md#speech-out)
+
+With `duplex: true`, speaking doesn't stop the model. What is said joins the answer, and is answered while your functions still run. [How it works](protocol.md#talking-over-the-model)
+
+With `notes: false` in `connect`, the model doesn't read [our notes on when to act and when to wait](protocol.md#notes-to-the-model).
 
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
@@ -49,7 +56,7 @@ The server finds out by itself which language is spoken. If you know it, say so 
 
 `run` gets the arguments as one object. What it returns is what the model learns, and if it throws, the model is told `failed: ...`. For something that your backend does, let `run` call it with `fetch`.
 
-Without `model`, you get the server's first one. `watch` and `listen` return a function that stops them. The page connects again by itself after a break of up to a day, and what was said in its last minute is heard then.
+Without `model`, you get the server's first one. `watch`, `listen` and `speak` return a function that stops them. The page connects again by itself after a break of up to a day, and what was said in its last minute is heard then.
 
 ## Without a browser
 

@@ -198,13 +198,31 @@ Every model gets speech as text. A small speech model writes it down while someo
 
 | Option | |
 | --- | --- |
-| `openpersist up` | Nemotron 3.5 ASR, 475 MB |
-| `openpersist up --ears fastconformer` | A lighter one for slow computers, 100 MB. English only, without capitals and punctuation |
+| `openpersist up` | Nemotron 3.5 ASR, 680 MB |
+| `openpersist up --ears fastconformer` | A lighter one for slow computers, 140 MB. English only, without capitals and punctuation |
+| `openpersist up --ears tinyasr-en` | The smallest, 36 MB, for one language. Also `tinyasr-es`, `tinyasr-fr` and `tinyasr-de` |
 | `openpersist up --ears none` | The model hears by itself, if it can |
+
+TinyASR is Telegram's, and needs `uv tool install "openpersist[tinyasr]"`. It takes a third of the memory of Nemotron, and got fewer words wrong in French and German. Its words are there as soon for a request of two seconds, but later after long sentences: [the numbers](evals.md#tinyasr). The language in its name is the one that it expects. If your app names another, the English one also knows `ru` and `uk`, the Spanish one `en`, `it` and `pt`, and the French and German ones each other's.
 
 On a server of your own, [give it one in its settings](server.md#write-speech-down). [How well each one writes](evals.md#how-well-speech-is-written-down) is measured.
 
-Check the licences before you sell something with them. Nemotron 3.5 ASR allows it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
+Check the licences before you sell something with them. Nemotron 3.5 ASR and TinyASR allow it. For FastConformer, NVIDIA [points to its general terms](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_fastconformer_hybrid_large_streaming_80ms).
+
+## Say the answers aloud
+
+Any model can speak. Each sentence it writes goes to a small voice, inside the server and on the processor. Apps get speech only [if they ask for it](protocol.md#speech-out).
+
+`openpersist up` does this by itself, with Supertone's Supertonic 3. It speaks 31 languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. We have only tried English.
+
+| Option | |
+| --- | --- |
+| `openpersist up` | Supertonic 3, 145 MB |
+| `openpersist up --voice none` | Text only |
+
+On a server of your own, [give it one in its settings](server.md#give-a-model-a-voice).
+
+[Its licence](https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, allows commercial use and forbids some harmful uses. Read it before you sell something with it.
 
 ## What makes a model work well
 
