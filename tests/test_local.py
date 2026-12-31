@@ -491,6 +491,15 @@ def test_where_nothing_can_write_speech_down_the_model_hears(monkeypatch, tmp_pa
     assert "text only" in capsys.readouterr().out
 
 
+def test_a_computer_without_pokka_speaks_with_another_voice(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: name == "sherpa_onnx" or None)
+    assert local._best_voice() == "supertonic-3"
+    assert local._speech(Voice, "pokka-mini", tmp_path, None, None) is None
+    assert "text only" in capsys.readouterr().out
+    monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: name == "pokka" or None)
+    assert local._best_voice() == "pokka-mini"
+
+
 async def test_a_speech_model_that_cannot_be_had_stops_nothing(monkeypatch, program, tmp_path, capsys):
     def offline(*_):
         raise httpx.ConnectError("no network")

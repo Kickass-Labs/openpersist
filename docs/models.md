@@ -213,16 +213,21 @@ Check the licences before you sell something with them. Nemotron 3.5 ASR and Tin
 
 Any model can speak. Each sentence it writes goes to a small voice, inside the server and on the processor. Apps get speech only [if they ask for it](protocol.md#speech-out).
 
-`openpersist up` does this by itself, with Supertone's Supertonic 3. It speaks 31 languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. We have only tried English.
+`openpersist up` does this by itself, with [Pokka Mini](https://huggingface.co/bgub/pokka). It speaks 14 languages: Arabic, Chinese, Czech, English, French, German, Hindi, Italian, Korean, Persian, Portuguese, Russian, Spanish and Ukrainian. We have only tried English.
+
+For another language, take Supertone's Supertonic 3. In our tries it said amounts such as "$84.02" wrong. It speaks 31 languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese.
 
 | Option | |
 | --- | --- |
-| `openpersist up` | Supertonic 3, 145 MB |
+| `openpersist up` | Pokka Mini, 162 MB |
+| `openpersist up --voice supertonic-3` | Supertonic 3, 145 MB |
 | `openpersist up --voice none` | Text only |
 
 On a server of your own, [give it one in its settings](server.md#give-a-model-a-voice).
 
-[Its licence](https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, allows commercial use and forbids some harmful uses. Read it before you sell something with it.
+Pokka Mini needs Python 3.12 or newer, and doesn't run on a Mac with an Intel chip or on Windows on ARM. There, `openpersist up` takes Supertonic 3.
+
+Pokka is under the Apache licence, and [its voices](https://github.com/bgub/pokka/blob/main/docs/voice-attribution.md) are CC0, CC BY or Apache, so some want their makers named. [Supertonic's licence](https://huggingface.co/Supertone/supertonic-3), OpenRAIL-M, allows commercial use and forbids some harmful uses. Read it before you sell something with it.
 
 ## What makes a model work well
 
