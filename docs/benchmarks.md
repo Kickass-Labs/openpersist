@@ -18,13 +18,25 @@ Gemma 4 12B on an RTX 4080 is typed to in the middle of an answer or a job, with
 
 | What is said | Right with duplex | Without | First word or call with duplex | Without |
 | --- | --- | --- | --- | --- |
-| "Make that Lisbon, not Rome." during an answer | 10 | 10 | 0.14 s | 1.34 s |
-| "Mm-hm." during an answer | 10 | 10 | 0.20 s | 1.65 s |
-| "What is 17 plus 25?" while it presses eight buttons | 10 | 5 | 0.16 s | 0.31 s |
-| "Leave out button 6." | 10 | 10 | 0.17 s | 0.48 s |
-| "Stop, that is enough." | 10 | 4 | 0.12 s | 0.24 s |
+| "Make that Lisbon, not Rome." during an answer | 10 | 10 | 0.16 s | 1.39 s |
+| "Mm-hm." during an answer | 10 | 10 | 0.22 s | 1.81 s |
+| "What is 17 plus 25?" while it presses eight buttons | 10 | 0 | 0.16 s | 0.20 s |
+| "Leave out button 6." | 10 | 10 | 0.20 s | 0.49 s |
+| "Stop, that is enough." | 10 | 10 | 0.12 s | 0.23 s |
 
-The two counts for the question and for "stop" with duplex are from a second run, after a fix. Everything else is from before it, so part of the lead may be the fix. All of it was measured on December 30, 2026, before we shortened what the model is told with `duplex` for version 0.16.0. Spoken, 3 to 5 tries each, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+Without duplex, it answers "42" and doesn't go back to the buttons until someone speaks again. With it, the model is asked once more after its answer. Spoken, 3 to 5 tries each and with an earlier version, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+
+Smaller models, right of 10 with duplex and without:
+
+| What is said | Gemma 4 E4B | Qwen3.5 4B |
+| --- | --- | --- |
+| "Make that Lisbon, not Rome." | 10, 10 | 7, 10 |
+| "Mm-hm." | 10, 10 | 10, 10 |
+| "What is 17 plus 25?" | 10, 0 | 9, 1 |
+| "Leave out button 6." | 10, 10 | 10, 10 |
+| "Stop, that is enough." | 10, 10 | 22 of 40, 30 of 40 |
+
+So with Qwen3.5 4B, try your own case before you turn it on.
 
 ### Without the model
 

@@ -39,6 +39,7 @@ WORKER = (
     "Answer questions in one short sentence."
 )
 BUTTONS = 8
+ANSWER = re.compile(r"\b(42|forty[- ]two)\b", re.IGNORECASE)
 LISBON = re.compile(r"Lisbon|Alfama|Bel[eé]m|Baixa|Chiado|Bairro Alto|Tagus")  # not every answer names it
 
 
@@ -143,7 +144,7 @@ async def work(connect, kind, dice, rest):
         await run.say(said)
         await run.quiet(rest)
         wanted = [b for b in range(1, BUTTONS + 1) if kind == "question" or b != 6]
-        good = pressed == wanted and (kind == "skip" or "42" in run.text())
+        good = pressed == wanted and (kind == "skip" or bool(ANSWER.search(run.text())))
         if kind == "stop":
             good = len(pressed) <= before + 1
         return good, run.first, {"joined": run.joined(), "pressed": pressed, "text": run.text()}
@@ -160,6 +161,7 @@ async def main():
     parser.add_argument("--times", type=int, default=10)
     parser.add_argument("--rest", type=float, default=3.0, help="seconds of quiet that end a try")
     parser.add_argument("--only", default="")
+    parser.add_argument("--duplex-only", action="store_true", help="leave out the tries without duplex")
     parser.add_argument("--out", default="")
     asked = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
@@ -185,7 +187,7 @@ async def tries(asked, server):
     for kind, how in (("nod", talk), ("change", talk), ("question", work), ("skip", work), ("stop", work)):
         if asked.only and kind not in asked.only.split(","):
             continue
-        for duplex in (True, False):
+        for duplex in (True,) if asked.duplex_only else (True, False):
 
             def connect(duplex=duplex, **more):
                 return openpersist.connect(asked.model, server=server, duplex=duplex, **more)
