@@ -48,6 +48,12 @@ jobs:
           python examples/thermostat.py gemma-4-e2b | tee said.txt
           grep -Eq "now set to (19|2[0-9])" said.txt
       - name: Let its voice speak, and its speech model listen
-        run: python evals/aloud.py --folder "$RUNNER_TEMP/op"
+        run: |
+          # It is still running, and brings both after the model. Two programs must not download the same file.
+          mkdir -p "$RUNNER_TEMP/op/speech"; cd "$RUNNER_TEMP/op/speech"
+          for _ in $(seq 100); do [ "$(ls -d [!u]* 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 6; done
+          ls
+          cd "$GITHUB_WORKSPACE"
+          python evals/aloud.py --folder "$RUNNER_TEMP/op"
       - if: always()
         run: tail -n 60 "$RUNNER_TEMP/op/model.log"
