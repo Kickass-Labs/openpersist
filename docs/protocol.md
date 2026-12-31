@@ -112,7 +112,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 
 | You send | Meaning |
 | --- | --- |
-| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, `temperature` (0 to 2, and 0 if you leave it out), `reasoning` with an `effort` (`minimal` to `xhigh`; without it, the model thinks as little as it can), and `screens`, which is ours: how many of the last screens the model sees. For [speech out](#speech-out), `output_modalities` and `audio.output`, and for [talking over the model](#talking-over-the-model), `duplex`, which is ours too |
+| `session.update` | `instructions`, `tools` (functions with a JSON Schema), and under `audio.input`: `format`, `turn_detection` and `transcription`, which takes a `language` such as `de` if the server has [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) (without it, the server finds out which one is spoken). A tool with `"once": true`, which is ours, [reports something the model sees](python.md#once-for-each-time), once each time that becomes true. Also `tool_choice` (`auto`, `none`, `required` or one function), `parallel_tool_calls` (`false`: one call in each answer, which then comes sooner), `max_output_tokens`, `temperature` (0 to 2, and 0 if you leave it out), `reasoning` with an `effort` (`minimal` to `xhigh`; without it, the model thinks as little as it can), and `screens`, which is ours: how many of the last screens the model sees. `notes`, also ours, turns off [our notes to the model](#notes-to-the-model). For [speech out](#speech-out), `output_modalities` and `audio.output`, and for [talking over the model](#talking-over-the-model), `duplex`, which is ours too |
 | `input_image_buffer.append` with `image`, a JPEG or PNG data URL | A new frame. The model is shown the newest one. While it works through several steps for one request, it also sees the last two to five it acted on, or fewer if you set `screens`. Of older frames it knows what was said and done about them. With an `event_id`, you get `input_image_buffer.appended` with that id as `client_event_id` once it has arrived: wait for that before you send the next one, or frames pile up on a slow line and hold up everything behind them |
 | `input_audio_buffer.append` with `audio`, base64 of 16-bit mono PCM | More sound, at 24 kHz unless `format` says 8, 16 or 48. A pause of half a second ends what was said and starts an answer. With `turn_detection` set to null, send `input_audio_buffer.commit` and `response.create` yourself. For calls before the pause, see [acting while someone speaks](#acting-while-someone-speaks) |
 | `conversation.item.create` | A `message` with `input_text` and `input_image` parts, or the `function_call_output` of a call, with at most 20,000 characters. A message with an `id` you sent before is not added twice. To load an earlier conversation, send its `user` and `assistant` messages in order. A `system` message reaches the model as a note from the app |
@@ -130,7 +130,7 @@ connect to ws://127.0.0.1:8080/v1/realtime?model=gemma-4-12b
 | `conversation.item.added` and `.done` | An item is saved: yours, what was said out loud, or the model's. `previous_item_id` is the one before it |
 | `conversation.item.deleted`, `.retrieved` | The answers to those two requests |
 | `input_audio_buffer.speech_started`, `speech_stopped`, `committed` | What the server heard. `item_id` is the item that it will be. Speaking stops an answer that is being written, unless `turn_detection.interrupt_response` is false |
-| `conversation.item.input_audio_transcription.delta` | The next words, while someone is still speaking. Only from a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) |
+| `conversation.item.input_audio_transcription.delta` | The next words, while someone is still speaking. With TinyASR they come a sentence at a time. Only from a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken) |
 | `conversation.item.input_audio_transcription.completed` | Everything that was said, in words. It comes before the answer, and most models get only these words. With a [speech model of its own](models.md#write-speech-down-while-it-is-spoken) the server has them at once, otherwise this takes about 0.3 s. A model that hears by itself gets the recording too, and types more names right with both; set `transcription` to null for sooner answers from its sound alone. If a recording can't be written down, `.failed` comes instead |
 | `response.created` | An answer has begun |
 | `response.output_text.delta` and `.done` | The answer, as it is written and complete |
@@ -190,7 +190,7 @@ With `duplex`, which is ours, speaking doesn't stop the model. It works with any
 
 - **What is new joins the answer.** While the model writes, someone says "make it Wednesday". The model stops at the end of the sentence, reads those words and the newest screen, and writes on. It stays one answer: `response.joined` names it in `response_id`, says in `item_ids` what joined, and in `output_from` with which item of the `output` the new part begins. The part before it has the status `incomplete`.
 - **Questions are answered while your functions run.** If someone speaks and a call has no result after half a second, the model is told that it is still running, and answers. Send the result as always once you have it. The model then hears of it.
-- **The work goes on.** After it has answered something that was said between two steps, the model is asked once more by itself, to go on with what it was doing.
+- **The work goes on.** After it has answered something that was said between two steps, the model is asked once more by itself, and can go on with what it was doing.
 - **A cough changes nothing.** Only words count. If a recording has none, its item is deleted.
 
 With speech out, say what the user heard:
@@ -200,6 +200,28 @@ With speech out, say what the user heard:
 3. Then, or if there were no words, `output_audio_buffer.resume` comes. Play on.
 
 If the model wrote several calls at once, those that you have not begun when someone speaks should not be carried out. Say so in their results, and the model decides again. Our clients do.
+
+## Notes to the model
+
+While it watches or listens, the model reads a short note after what the user said:
+
+| When | Note |
+| --- | --- |
+| It waits, and the screen changed | (You are already waiting, and this is the screen now. If what the user asked for can be done or answered now, do it at once, without explaining. Otherwise call keep_watching.) |
+| It waits, and no picture came | (You have waited 5 seconds, and nothing has changed on the screen. Compare the screen with what the user asked for. If it is done, say so. If you are waiting for something to appear, call keep_watching.) |
+| It looks for [things to report](python.md#once-for-each-time) | (This is the picture now. Call tell_what_is_so with what is so in it. If the user asked for something else that can be done or answered now, do that. Don't explain.) |
+| [Someone is still speaking](#acting-while-someone-speaks) | (The user is still speaking, and more is coming. Act on what is already clear and not done yet. Otherwise call keep_watching.) |
+| They have stopped | (The user has finished speaking, and what they said is complete now. Do what is left of it. If nothing is left, answer them.) |
+
+To say this in your own words, turn them off and use `instructions`:
+
+```json
+{"type": "session.update", "session": {"type": "realtime", "notes": false}}
+```
+
+The model can still call `keep_watching`. Without the notes, Gemma 4 12B stayed silent when what it waited for appeared.
+
+Other notes only say what happened, such as that a function is still running, and stay.
 
 ## Acting while someone speaks
 

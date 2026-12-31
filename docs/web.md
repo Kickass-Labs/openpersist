@@ -42,6 +42,8 @@ With `voice: "F1"` in `connect`, answers come as speech, and `await live.speak()
 
 With `duplex: true`, speaking doesn't stop the model. What is said joins the answer, and is answered while your functions still run. [How it works](protocol.md#talking-over-the-model)
 
+With `notes: false` in `connect`, the model doesn't read [our notes on when to act and when to wait](protocol.md#notes-to-the-model).
+
 With `early: 0.3` in `connect`, the model can also call your functions while someone is still speaking. [How it works](protocol.md#acting-while-someone-speaks)
 
 Half a second of silence ends what was said. `pause: 1` makes that a second, and with `pause: null` only `answer()` starts an answer. A tool with `once: true` reports something the model sees, [once each time that becomes true](python.md#once-for-each-time). The model doesn't wait for one with `background: true`, and [is told once it has ended](python.md#let-something-run-in-the-background). One with `aims: true` takes a place on the screen as `x` and `y`, from 0 to 1000, and [only runs if the screen hasn't changed there](python.md#click-where-the-model-says). `aims: [1280, 720]` asks for pixels of a picture that large.

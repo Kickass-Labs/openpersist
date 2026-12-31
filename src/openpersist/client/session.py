@@ -106,6 +106,7 @@ async def connect(
     language: str = "",
     one_at_a_time: bool = False,
     screens: int | None = None,
+    notes: bool = True,
     duplex: bool = False,
     voice: str = "",
     temperature: float | None = None,
@@ -124,6 +125,7 @@ async def connect(
     came of it, and only then calls the next. Each call then begins sooner.
     With `screens=1`, it sees only the newest screen, and not the ones before: it clicks more exactly and sooner, but
     forgets what is no longer shown.
+    With `notes=False`, it doesn't read openpersist's notes on when to act and when to wait while it watches or listens.
     With `duplex`, speaking or `say` doesn't stop the model. What was said joins the answer that is being written, and is
     answered while your functions still run.
     With a `voice`, answers come as speech: "F1" to "F5" are higher ones, and "M1" to "M5" lower ones. `speak` plays it,
@@ -155,6 +157,8 @@ async def connect(
         settings["parallel_tool_calls"] = False
     if screens is not None:
         settings["screens"] = screens
+    if not notes:
+        settings["notes"] = False
     if duplex:
         settings["duplex"] = True
     if voice:

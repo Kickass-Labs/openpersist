@@ -134,10 +134,8 @@ REPORTS = (
 GONE = 1  # second that something must not have been so before it counts as new
 # When the app asks for an answer and nothing came since the last one. Without a user's turn at the end, llama.cpp goes on
 # with the model's own sentence, and refuses a prompt that ends with two of them.
-NOTHING_NEW = (
-    f"(Nothing is new since your last answer. If there is nothing more to do or say yet, call {WAIT}.)"
-)
-GO_ON = "(Go on.)"
+GO_ON = "(The app asks for an answer. Nothing is new since your last one.)"
+NOTHING_NEW = f"{GO_ON[:-1]} You can act, answer or wait.)"
 # With `duplex`, behind what came while the model was writing. Without it, small models begin their answer anew.
 CUT = (
     "(This came while you were giving the answer above. The user already has all of that answer, and what you write now "
@@ -179,12 +177,10 @@ KEEP_LETTERS = 4_000  # in all of these together
 OLD_FRAME = "(An older frame of the screen.)"
 LEFT = "Unknown: the user said something new before this had a result."
 RUNNING = "It is still running. You are told when it has ended."  # the same with `duplex`
-# When it has answered that in words alone. Of small models, none went on by itself. Told to go on if the user had not
-# ended the work, Gemma 4 went on after "stop" too, and without the second sentence the 12B forgot the rest in 2 of 10
-# tries. This was right in 40 of 44, with 12B and E4B.
-NOT_FINISHED = "The work from before is not finished, unless they ended it."
-RESUMES = f"(Your answer has reached the user, and they have said nothing since. {NOT_FINISHED})"
-STILL = f"(The user has said nothing since. {NOT_FINISHED})"  # when it ended without a word
+# When it has answered that in words alone. Whether the work from before is finished is for the model to tell: the server
+# doesn't know.
+RESUMES = "(Your answer has reached the user, and they have said nothing since. You can act, answer or wait.)"
+STILL = "(The user has said nothing since. You can act, answer or wait.)"  # when it ended without a word
 # Models write the space with the word behind it, so there is none yet. "3." may become "3.5".
 SENTENCE_ENDS = re.compile(r"(?<!\d)[.!?…:;][^\w\s]*$|[.!?…:;]\W*\s$|\n$|[。！？]$")
 MAY_FINISH = 2.0  # seconds that something new waits for the end of a sentence, with `duplex`
@@ -275,6 +271,9 @@ class Options:
     effort: str | None = None  # how much the model thinks; None is as little as it can
     metadata: dict | None = None
     screens: int | None = None  # how many of the last screens the model sees; None leaves it to us
+    notes: bool = (
+        True  # whether the model reads ours while it watches or listens, on when to act and when to wait
+    )
     duplex: bool = False  # whether what is said joins the answer that is being given, instead of stopping it
     aloud: bool = False  # whether answers are spoken
     style: Style = field(default_factory=Style)
@@ -596,6 +595,7 @@ class Conversation:
             "temperature": self.options.temperature or 0,
             "reasoning": {"effort": self.options.effort} if self.options.effort else None,
             "screens": self.options.screens,
+            "notes": self.options.notes,
             "duplex": self.options.duplex,
             "takes_bare_pictures": True,
             "input_modalities": ["text", "image"] + ["audio"] * bool(self.engine.hears or self.engine.ears),
@@ -616,7 +616,7 @@ class Conversation:
                     choice, most = data.get("tool_choice", "auto"), data.get("max_output_tokens")
                     parallel = data.get("parallel_tool_calls", True)
                     asked = {name: data.get(name) for name in ("temperature", "effort", "screens")}
-                    asked["duplex"] = data.get("duplex", False)
+                    asked |= {"notes": data.get("notes", True), "duplex": data.get("duplex", False)}
                     if self._aloud and "voice" in data:
                         asked |= {"aloud": data["aloud"], "style": Style(data["voice"], data["speed"])}
                     self.options = Options(data["instructions"], tools, choice, most, parallel, **asked)
@@ -902,7 +902,7 @@ class Conversation:
 
     async def _configure(self, session: dict) -> None:
         """Checks everything before it changes anything. What we don't have is named, and the rest still applies."""
-        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio", "screens", "duplex"})
+        ignored = _unknown(session, "", {"type", "model", *OPTIONS, "audio", "screens", "notes", "duplex"})
         if session.get("model", self.model) != self.model:
             ignored.append("model")
         options = self._changed_options(session, ignored)
@@ -911,10 +911,11 @@ class Conversation:
             if screens is not None and (type(screens) is not int or screens < 1):
                 raise BadEvent("screens must be a whole number from 1, or null")
             options = replace(options, screens=screens)
-        if "duplex" in session:
-            if type(session["duplex"]) is not bool:
-                raise BadEvent("duplex must be true or false")
-            options = replace(options, duplex=session["duplex"])
+        for name in ("notes", "duplex"):
+            if name in session:
+                if type(session[name]) is not bool:
+                    raise BadEvent(f"{name} must be true or false")
+                options = replace(options, **{name: session[name]})
         ear, turns, writes_down, language = self._ear, self._turns, self._writes_down, self._language
         audio = _dict(session.get("audio") or {}, "audio")
         if audio.get("input"):
@@ -947,6 +948,7 @@ class Conversation:
             "temperature": options.temperature,
             "effort": options.effort,
             "screens": options.screens,
+            "notes": options.notes,
             "duplex": options.duplex,
             "aloud": options.aloud,
             "voice": options.style.voice,
@@ -1019,7 +1021,13 @@ class Conversation:
             if effort and not self.engine.takes_effort:
                 effort = None
                 ignored.append("reasoning")
-        kept = {"screens": now.screens, "duplex": now.duplex, "aloud": aloud, "style": style}
+        kept = {
+            "screens": now.screens,
+            "notes": now.notes,
+            "duplex": now.duplex,
+            "aloud": aloud,
+            "style": style,
+        }
         return Options(instructions, tools, choice, most, parallel, temperature, effort, **kept)
 
     def _changed_style(self, asked: dict, now: Style, ignored: list[str]) -> Style:
@@ -2223,7 +2231,7 @@ class Conversation:
             messages.append(message)
         hint = []
         if answer.early or self._finished:
-            hint = [_words(STILL_SPEAKING if answer.early else FINISHED)]
+            hint = [_words(STILL_SPEAKING if answer.early else FINISHED)] if self.options.notes else []
         elif answer.cut and answer.said:
             hint = [] if self._unheard else [_words(CUT)]
         elif answer.resumes:
@@ -2234,9 +2242,7 @@ class Conversation:
         elif self._resumed and history and history[-1]["role"] == "tool":
             answer.beside_work = True
         elif not (answer.said or answer.frames) and self._has_said_all():
-            looks = any(tool["name"] == LOOK for tool in self._tools(answer)[0])
-            nothing = NOTHING_NEW.replace(WAIT, LOOK) if looks else NOTHING_NEW
-            hint = [_words(nothing if self._may_wait(answer) else GO_ON)]
+            hint = [_words(NOTHING_NEW if self._may_wait(answer) else GO_ON)]
         elif answer.again and self._may_wait(answer):
             hint = [_words(STILL_THE_SAME.format(seconds=answer.still) if answer.still else LOOKS_AGAIN)]
             if any(tool["name"] == LOOK for tool in self._tools(answer)[0]):
@@ -2245,6 +2251,7 @@ class Conversation:
                 ]
                 more = f", or call {' or '.join(others)} if what it reports is so" if others else ""
                 hint = [_words(REPORTS.format(others=more))]
+            hint = hint if self.options.notes else []
         if answer.said or answer.frames or hint:
             # Frames come first: Gemma 4 E4B missed the button when the words came before the screen.
             before = (

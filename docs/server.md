@@ -15,7 +15,7 @@ There are two ways to run openpersist yourself. Both keep everything on your own
 | `--model NAME` | [One of these](models.md#which-one-to-take), another one that `openpersist models` lists, or the path of a `.gguf` file. Without it, [the one that suits your computer](models.md#on-your-own-computer) |
 | `--at URL` | [A model that runs elsewhere](models.md#a-model-server-that-already-runs). `ENGINE_KEY` is its key. With a `wss://` address, [the openpersist there](#an-agent-that-stops-when-the-line-breaks) |
 | `--voice NAME` | [What says answers aloud](models.md#say-the-answers-aloud): `supertonic-3` if left out, or `none` |
-| `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, or `none` |
+| `--ears NAME` | [What writes speech down](models.md#write-speech-down-while-it-is-spoken): `nemotron-3.5` if left out, `fastconformer`, `tinyasr-en`, `-es`, `-fr` or `-de`, or `none` |
 | `--ahead`, `--no-ahead` | [Reads each picture as it arrives](#answers-that-start-sooner), or not. Without either, it does on an NVIDIA card with 16 GB or more, if there is room |
 | `--reflexes` | [Acts at once on a screen that the model has judged before](#reactions-without-the-model). An experiment |
 | `--port 8080` | Where programs connect |
@@ -218,6 +218,15 @@ at_once = 8                # pieces of sound at the same time; one for each proc
 engine = "llama.cpp"
 url = "http://127.0.0.1:9000"
 ears = "speech"
+```
+
+For [TinyASR](https://github.com/dkaraush/tinyasr), install `openpersist[tinyasr]`. Its folder needs three files from there, under the same names: `web/tinyasr-relaxed.wasm`, `models/silero_vad.onnx.gz` and one of the `models/*.tzf.gz`.
+
+```toml
+[speech]
+engine = "tinyasr"
+folder = "/models/tinyasr"
+language = "de"            # what is spoken if the app doesn't say; the model's first language if left out
 ```
 
 Apps can't pick `speech`. With `hears = true` as well, the model that answers gets the recording and the words.

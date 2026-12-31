@@ -229,6 +229,7 @@ async def test_after_a_question_between_two_calls_the_work_goes_on(store):
         assert "still working" in said(engine.prompts[1][-1])
         for i in (2, 4, 6):  # also when it stops once more on the way
             assert "said nothing since" in said(engine.prompts[i][-1]) and "keep_watching" in engine.tools[i]
+            assert "finished" not in said(engine.prompts[i][-1])  # the server doesn't know that
         assert await live.ask("Thanks") == "You are welcome."  # nothing was going on, so nothing goes on
         await asyncio.sleep(0.2)
     assert len(engine.prompts) == 8

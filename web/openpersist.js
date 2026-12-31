@@ -58,7 +58,8 @@ export class SessionError extends Error {}
  * `language`, such as "de", helps to write speech down; without it, the server finds out which one is spoken.
  * With `background: true`, the model doesn't wait for a tool, and is told once it has ended. `oneAtATime` lets the model
  * call one function and see what came of it before the next; `screens: 1` shows it only the newest screen. `rate` is the
- * sample rate of what you give to `hear`. With `duplex: true`, speaking or `say` doesn't stop the model: what was said
+ * sample rate of what you give to `hear`. With `notes: false`, the model doesn't read openpersist's notes on when to act
+ * and when to wait while it watches or listens. With `duplex: true`, speaking or `say` doesn't stop the model: what was said
  * joins the answer that is being written, and is answered while your functions still run. With a `voice`, answers come as
  * speech, which `speak` plays: "F1" to "F5" are higher ones, and "M1" to "M5" lower ones.
  *
@@ -138,6 +139,7 @@ class LiveSession {
     rate = RATE,
     oneAtATime = false,
     screens,
+    notes = true,
     duplex = false,
     voice = "",
   }) {
@@ -169,6 +171,7 @@ class LiveSession {
     };
     if (oneAtATime) this.#settings.parallel_tool_calls = false;
     if (screens !== undefined) this.#settings.screens = screens;
+    if (!notes) this.#settings.notes = false;
     if (duplex) this.#settings.duplex = true;
     if (voice) {
       this.#settings.output_modalities = ["audio"];

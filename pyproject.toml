@@ -46,8 +46,9 @@ Changelog = "https://github.com/Kickass-Labs/openpersist/releases"
 
 [project.optional-dependencies]
 webrtc = ["aiortc>=1.18"]
+tinyasr = ["wasmtime>=51"]
 camera = ["opencv-python-headless>=4.10"]
-dev = ["openpersist[camera,webrtc]", "playwright>=1.50", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
+dev = ["openpersist[camera,tinyasr,webrtc]", "playwright>=1.50", "openai[realtime]>=3", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
 
 [project.scripts]
 openpersist = "openpersist.main:main"

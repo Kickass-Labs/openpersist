@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from openpersist.server.early import Early
 from openpersist.server.engine import ENGINES, ModelServer
 from openpersist.server.voice import Voice
-from openpersist.server.words import Words
+from openpersist.server.words import TinyWords, Words
 
 SETTINGS = {"engine": str, "url": str, "key": str, "hears": bool, "max_sessions": int, "session_header": str}
 SETTINGS |= {
@@ -40,7 +40,7 @@ SETTINGS |= {
     "sleeps": bool,
     "thoughts": int,
 }
-KINDS = ENGINES | {"sherpa-onnx": Words, "sherpa-onnx-voice": Voice}
+KINDS = ENGINES | {"sherpa-onnx": Words, "tinyasr": TinyWords, "sherpa-onnx-voice": Voice}
 NO = ("", "0", "false")
 
 

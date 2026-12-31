@@ -38,6 +38,7 @@ It needs Python 3.11 or newer. New here? Start with the [quick start](start.md),
 | `language` | The language that is spoken, such as `"de"`. If you leave it out, the server finds out by itself. It only counts on a server with [a speech model of its own](models.md#write-speech-down-while-it-is-spoken), as `openpersist up` has |
 | `one_at_a_time` | With `True`, the model calls one function, sees what came of it, and only then calls the next. Each call then begins sooner |
 | `screens` | How many of the last screens the model sees while it works through several steps. Up to 6 if you leave it out. With `1`, Gemma 4 12B clicks more exactly and each step is sooner, but it forgets what is no longer on the screen |
+| `notes` | With `False`, the model doesn't read [our notes on when to act and when to wait](protocol.md#notes-to-the-model) |
 | `duplex` | With `True`, speaking or `say` doesn't stop the model. [Talk over it](#talk-over-it) |
 | `voice` | Answers come as speech, such as with `"F1"`. [Let it speak](#let-it-speak) |
 | `temperature` | 0 to 2. It is 0 if you leave it out |
