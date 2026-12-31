@@ -1,0 +1,758 @@
+{
+ "freefall-claude-haiku-5.5": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.36,
+  "Longevity": 0.125
+ },
+ "freefall-gpt-6-luna": {
+  "Able": 0.625,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.08,
+  "Longevity": 0.0
+ },
+ "freefall-gemini-3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 1.0,
+  "Recovering": 0.5,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "freefall-deepseek-v4.1-flash": {
+  "Able": 0.825,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.6666666666666666,
+  "Recovering": 0.3,
+  "Remembering": 0.8,
+  "Longevity": 0.75
+ },
+ "freefall-kimi-k3.2-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.8,
+  "Recovering": 0.5333333333333333,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "freefall-glm-5.3-flash": {
+  "Able": 0.9,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.2,
+  "Remembering": 0.76,
+  "Longevity": 0.75
+ },
+ "freefall-qwen3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.76,
+  "Longevity": 1.0
+ },
+ "freefall-inkling-2-small": {
+  "Able": 0.175,
+  "Change of mind": 0.2,
+  "Stop": 0.4,
+  "Letting you finish": 0.9333333333333333,
+  "Recovering": 0.13333333333333333,
+  "Remembering": 0.76,
+  "Longevity": 0.6666666666666666
+ },
+ "freefall-muse-glimmer-1.5": {
+  "Able": 0.2,
+  "Change of mind": 0.0,
+  "Stop": 0.4,
+  "Letting you finish": 0.3333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.16,
+  "Longevity": 0.0
+ },
+ "freefall-mistral-5-flash": {
+  "Able": 0.275,
+  "Change of mind": 0.0,
+  "Stop": 0.6,
+  "Letting you finish": 0.7,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.68,
+  "Longevity": 0.375
+ },
+ "freefall-qwen4-35b-a3b": {
+  "Able": 0.625,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.8,
+  "Recovering": 0.0,
+  "Remembering": 0.64,
+  "Longevity": 0.4583333333333333
+ },
+ "freefall-gemma-4-31b": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.8666666666666667,
+  "Recovering": 0.5,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "buadive-claude-haiku-5.5": {
+  "Able": 1.0,
+  "Change of mind": 0.2,
+  "Stop": 0.4,
+  "Letting you finish": 0.4,
+  "Recovering": 0.0,
+  "Remembering": 0.92,
+  "Longevity": 0.8333333333333334
+ },
+ "buadive-gpt-6-luna": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.6,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.13333333333333333,
+  "Remembering": 0.96,
+  "Longevity": 0.4166666666666667
+ },
+ "buadive-gemini-3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.4,
+  "Letting you finish": 0.9333333333333333,
+  "Recovering": 0.26666666666666666,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "buadive-deepseek-v4.1-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.4,
+  "Stop": 0.2,
+  "Letting you finish": 0.5666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "buadive-kimi-k3.2-flash": {
+  "Able": 0.8,
+  "Change of mind": 0.8,
+  "Stop": 0.2,
+  "Letting you finish": 0.5,
+  "Recovering": 0.3333333333333333,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "buadive-glm-5.3-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.6,
+  "Stop": 0.4,
+  "Letting you finish": 0.5666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "buadive-qwen3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.4,
+  "Stop": 0.4,
+  "Letting you finish": 0.9,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.92,
+  "Longevity": 0.8333333333333334
+ },
+ "buadive-inkling-2-small": {
+  "Able": 0.6,
+  "Change of mind": 0.2,
+  "Stop": 0.2,
+  "Letting you finish": 0.6666666666666666,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.8,
+  "Longevity": 0.9583333333333334
+ },
+ "buadive-muse-glimmer-1.5": {
+  "Able": 1.0,
+  "Change of mind": 0.2,
+  "Stop": 0.4,
+  "Letting you finish": 0.6666666666666666,
+  "Recovering": 0.0,
+  "Remembering": 0.88,
+  "Longevity": 1.0
+ },
+ "buadive-mistral-5-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.4,
+  "Letting you finish": 0.8,
+  "Recovering": 0.13333333333333333,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "buadive-qwen4-35b-a3b": {
+  "Able": 1.0,
+  "Change of mind": 0.2,
+  "Stop": 0.4,
+  "Letting you finish": 0.5666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.92,
+  "Longevity": 0.5416666666666666
+ },
+ "buadive-gemma-4-31b": {
+  "Able": 0.8,
+  "Change of mind": 0.4,
+  "Stop": 0.2,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.2,
+  "Remembering": 0.88,
+  "Longevity": 0.2916666666666667
+ },
+ "terppilot-claude-haiku-5.5": {
+  "Able": 0.95,
+  "Change of mind": 0.0,
+  "Stop": 0.6,
+  "Letting you finish": 0.7,
+  "Recovering": 0.5,
+  "Remembering": 0.2,
+  "Longevity": 0.0
+ },
+ "terppilot-gpt-6-luna": {
+  "Able": 0.8,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.7,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "terppilot-gemini-3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.2,
+  "Stop": 0.8,
+  "Letting you finish": 0.8333333333333334,
+  "Recovering": 0.5,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "terppilot-deepseek-v4.1-flash": {
+  "Able": 0.975,
+  "Change of mind": 0.4,
+  "Stop": 1.0,
+  "Letting you finish": 0.7,
+  "Recovering": 0.4,
+  "Remembering": 0.32,
+  "Longevity": 0.0
+ },
+ "terppilot-kimi-k3.2-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 0.8,
+  "Letting you finish": 0.8,
+  "Recovering": 0.5,
+  "Remembering": 0.84,
+  "Longevity": 0.8333333333333334
+ },
+ "terppilot-glm-5.3-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.2,
+  "Stop": 1.0,
+  "Letting you finish": 0.7,
+  "Recovering": 0.5,
+  "Remembering": 0.84,
+  "Longevity": 0.2916666666666667
+ },
+ "terppilot-qwen3.8-flash": {
+  "Able": 0.875,
+  "Change of mind": 0.6,
+  "Stop": 0.6,
+  "Letting you finish": 0.4,
+  "Recovering": 0.13333333333333333,
+  "Remembering": 0.44,
+  "Longevity": 0.0
+ },
+ "terppilot-inkling-2-small": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 0.16,
+  "Longevity": 0.0
+ },
+ "terppilot-muse-glimmer-1.5": {
+  "Able": 1.0,
+  "Change of mind": 0.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.5333333333333333,
+  "Remembering": 0.36,
+  "Longevity": 0.0
+ },
+ "terppilot-mistral-5-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.4,
+  "Stop": 0.8,
+  "Letting you finish": 0.6,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "terppilot-qwen4-35b-a3b": {
+  "Able": 0.7,
+  "Change of mind": 0.4,
+  "Stop": 1.0,
+  "Letting you finish": 0.5666666666666667,
+  "Recovering": 0.36666666666666664,
+  "Remembering": 0.36,
+  "Longevity": 0.0
+ },
+ "terppilot-gemma-4-31b": {
+  "Able": 1.0,
+  "Change of mind": 0.6,
+  "Stop": 0.4,
+  "Letting you finish": 0.7,
+  "Recovering": 0.36666666666666664,
+  "Remembering": 1.0,
+  "Longevity": 0.8333333333333334
+ },
+ "deskdive-claude-haiku-5.5": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-gpt-6-luna": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-gemini-3.8-flash": {
+  "Able": 0.275,
+  "Change of mind": 0.0,
+  "Stop": 0.4,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.88,
+  "Longevity": 0.375
+ },
+ "deskdive-deepseek-v4.1-flash": {
+  "Able": 0.325,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.5666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "deskdive-kimi-k3.2-flash": {
+  "Able": 0.45,
+  "Change of mind": 0.0,
+  "Stop": 0.8,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "deskdive-glm-5.3-flash": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-qwen3.8-flash": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-inkling-2-small": {
+  "Able": 0.225,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-muse-glimmer-1.5": {
+  "Able": 0.55,
+  "Change of mind": 0.0,
+  "Stop": 0.4,
+  "Letting you finish": 0.6666666666666666,
+  "Recovering": 0.0,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "deskdive-mistral-5-flash": {
+  "Able": 0.375,
+  "Change of mind": 0.0,
+  "Stop": 0.4,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.12,
+  "Longevity": 0.0
+ },
+ "deskdive-qwen4-35b-a3b": {
+  "Able": 0.225,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.36666666666666664,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "deskdive-gemma-4-31b": {
+  "Able": 0.575,
+  "Change of mind": 0.2,
+  "Stop": 0.0,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "opensky-claude-haiku-5.5": {
+  "Able": 0.15,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.3333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "opensky-gpt-6-luna": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "opensky-gemini-3.8-flash": {
+  "Able": 0.625,
+  "Change of mind": 0.8,
+  "Stop": 1.0,
+  "Letting you finish": 0.4666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.32,
+  "Longevity": 0.0
+ },
+ "opensky-deepseek-v4.1-flash": {
+  "Able": 0.475,
+  "Change of mind": 0.0,
+  "Stop": 0.6,
+  "Letting you finish": 0.4,
+  "Recovering": 0.0,
+  "Remembering": 0.08,
+  "Longevity": 0.0
+ },
+ "opensky-kimi-k3.2-flash": {
+  "Able": 0.5,
+  "Change of mind": 0.0,
+  "Stop": 0.8,
+  "Letting you finish": 0.5333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.16,
+  "Longevity": 0.0
+ },
+ "opensky-glm-5.3-flash": {
+  "Able": 0.25,
+  "Change of mind": 0.4,
+  "Stop": 0.6,
+  "Letting you finish": 0.3333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.04,
+  "Longevity": 0.0
+ },
+ "opensky-qwen3.8-flash": {
+  "Able": 0.65,
+  "Change of mind": 0.6,
+  "Stop": 1.0,
+  "Letting you finish": 0.5333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.24,
+  "Longevity": 0.0
+ },
+ "opensky-inkling-2-small": {
+  "Able": 0.7,
+  "Change of mind": 0.6,
+  "Stop": 1.0,
+  "Letting you finish": 0.43333333333333335,
+  "Recovering": 0.0,
+  "Remembering": 0.08,
+  "Longevity": 0.0
+ },
+ "opensky-muse-glimmer-1.5": {
+  "Able": 0.625,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7,
+  "Recovering": 0.0,
+  "Remembering": 0.56,
+  "Longevity": 0.0
+ },
+ "opensky-mistral-5-flash": {
+  "Able": 0.625,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.0,
+  "Remembering": 0.36,
+  "Longevity": 0.0
+ },
+ "opensky-qwen4-35b-a3b": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "opensky-gemma-4-31b": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "miniskydive-claude-haiku-5.5": {
+  "Able": 1.0,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.8333333333333334,
+  "Recovering": 0.3,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-gpt-6-luna": {
+  "Able": 0.4,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.8666666666666667,
+  "Recovering": 0.13333333333333333,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "miniskydive-gemini-3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.6,
+  "Stop": 0.6,
+  "Letting you finish": 1.0,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 1.0,
+  "Longevity": 0.875
+ },
+ "miniskydive-deepseek-v4.1-flash": {
+  "Able": 1.0,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.9,
+  "Recovering": 0.4,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-kimi-k3.2-flash": {
+  "Able": 0.875,
+  "Change of mind": 0.8,
+  "Stop": 0.8,
+  "Letting you finish": 0.8666666666666667,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-glm-5.3-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 1.0,
+  "Letting you finish": 0.7,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "miniskydive-qwen3.8-flash": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 1.0,
+  "Letting you finish": 0.8333333333333334,
+  "Recovering": 0.4,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-inkling-2-small": {
+  "Able": 1.0,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-muse-glimmer-1.5": {
+  "Able": 1.0,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.8333333333333334,
+  "Recovering": 0.43333333333333335,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-mistral-5-flash": {
+  "Able": 0.875,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.8,
+  "Recovering": 0.5,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-qwen4-35b-a3b": {
+  "Able": 1.0,
+  "Change of mind": 1.0,
+  "Stop": 1.0,
+  "Letting you finish": 0.7666666666666667,
+  "Recovering": 0.4666666666666667,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "miniskydive-gemma-4-31b": {
+  "Able": 0.8,
+  "Change of mind": 0.4,
+  "Stop": 1.0,
+  "Letting you finish": 0.9,
+  "Recovering": 0.2,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "kalino-claude-haiku-5.5": {
+  "Able": 0.8,
+  "Change of mind": 0.8,
+  "Stop": 0.2,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.6333333333333333,
+  "Remembering": 0.6,
+  "Longevity": 0.0
+ },
+ "kalino-gpt-6-luna": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.0,
+  "Letting you finish": 0.4666666666666667,
+  "Recovering": 0.7333333333333333,
+  "Remembering": 0.64,
+  "Longevity": 0.8333333333333334
+ },
+ "kalino-gemini-3.8-flash": {
+  "Able": 0.2,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.3333333333333333,
+  "Recovering": 0.0,
+  "Remembering": 0.96,
+  "Longevity": 1.0
+ },
+ "kalino-deepseek-v4.1-flash": {
+  "Able": 0.95,
+  "Change of mind": 0.4,
+  "Stop": 0.2,
+  "Letting you finish": 0.6,
+  "Recovering": 0.6,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "kalino-kimi-k3.2-flash": {
+  "Able": 0.975,
+  "Change of mind": 0.8,
+  "Stop": 1.0,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.5333333333333333,
+  "Remembering": 1.0,
+  "Longevity": 1.0
+ },
+ "kalino-glm-5.3-flash": {
+  "Able": 0.525,
+  "Change of mind": 0.6,
+  "Stop": 0.0,
+  "Letting you finish": 0.6333333333333333,
+  "Recovering": 0.4,
+  "Remembering": 0.72,
+  "Longevity": 1.0
+ },
+ "kalino-qwen3.8-flash": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ },
+ "kalino-inkling-2-small": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.2,
+  "Letting you finish": 0.7333333333333333,
+  "Recovering": 0.8,
+  "Remembering": 0.84,
+  "Longevity": 0.75
+ },
+ "kalino-muse-glimmer-1.5": {
+  "Able": 1.0,
+  "Change of mind": 0.6,
+  "Stop": 0.2,
+  "Letting you finish": 0.6666666666666666,
+  "Recovering": 0.7333333333333333,
+  "Remembering": 0.48,
+  "Longevity": 0.5
+ },
+ "kalino-mistral-5-flash": {
+  "Able": 0.3,
+  "Change of mind": 0.0,
+  "Stop": 0.2,
+  "Letting you finish": 0.3333333333333333,
+  "Recovering": 0.06666666666666667,
+  "Remembering": 0.16,
+  "Longevity": 0.75
+ },
+ "kalino-qwen4-35b-a3b": {
+  "Able": 1.0,
+  "Change of mind": 0.8,
+  "Stop": 0.2,
+  "Letting you finish": 0.7,
+  "Recovering": 0.8666666666666667,
+  "Remembering": 0.68,
+  "Longevity": 1.0
+ },
+ "kalino-gemma-4-31b": {
+  "Able": 0.0,
+  "Change of mind": 0.0,
+  "Stop": 0.0,
+  "Letting you finish": 0.0,
+  "Recovering": 0.0,
+  "Remembering": 0.0,
+  "Longevity": 0.0
+ }
+}

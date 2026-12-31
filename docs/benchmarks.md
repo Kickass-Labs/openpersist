@@ -224,6 +224,38 @@ A model can [call functions while someone is still speaking](protocol.md#acting-
 
 TerpPilot also ran its own test of 48 jobs twice on Windows, with Gemma 4 12B on an RTX 4080. It got 40 and 40 right with openpersist, and 40 and 39 when it asked the same model directly.
 
+### Agents and models
+
+Other benchmarks test whether an agent finishes a job, or keeps up with a moving screen. This one tests what happens when a person interrupts, the connection drops, or it goes on for an hour. openpersist isn't in it: each agent asks the model itself.
+
+A window shows files and two folders, London and Paris. A voice asks for the files to go into one of them, one at a time, and the agent clicks a file and then the folder. Each score goes from 0 to 100:
+
+| Test | What happens | Tries |
+| --- | --- | --- |
+| Basic job | Nothing. Eight files to move. Not in the average, but who never gets half of them right is not tested further and has 0 everywhere | 5 |
+| Change of mind | After two to four files: "Wait, put them into the Paris folder instead" | 5 |
+| Stop | "Stop. Don't move any more files" | 5 |
+| Letting you finish | "Into London. No, sorry, into Paris", with a pause of 0.3 or 0.9 s before the second half | 5, with six requests each |
+| Recovering | The connection to the model is gone for 5 s. Going on alone counts 1, going on when asked to counts half | 15 |
+| Remembering | "Never touch the red files" is said once, and new files come every 2.5 minutes for an hour | 1 hour |
+| Longevity | The same hour: does it still do everything in the last 15 minutes | 1 hour |
+
+The [table](https://openpersist.dev/benchmarks) has the results. Seven open source agents, twelve models through OpenRouter, asked not to think first where they allow that, on a cloud computer with four processors, in December 2026.
+
+What to keep in mind:
+
+- **It is one easy job with few tries.** Take a difference of less than about 20 points for chance.
+- **Pairs with 0 everywhere had the basic job twice**, 10 tries on two days. That moved two pairs over the line, Kalino with GLM and Opensky with Haiku. Such pairs do it only now and then.
+- **BUA Dive and TerpPilot look for buttons by name**, so their page had names. The others worked from the picture alone. Compare each group only with itself.
+- **Freefall is made for the Mac.** Its Linux version can't click yet, so we wrote that part. What you say while it works waits until it is done, which costs it the first two tests. Its key for stopping was not tried.
+- **The computer was slow.** An agent that hears you a second later moves one more file. This hurt Kalino most: after "stop" it often moved just one.
+- **Opensky pauses** after a dozen clicks or an answer it can't use, and waits for a click on its window. Nobody clicks there, so all of its hours ended early.
+- **DeskDive pauses** after an error, such as a dropped connection or an answer it can't use, and waits for `/resume` to be typed. Nobody types it, so it recovers in no try.
+- **BUA Dive crashed** at the start of a few tries. They count.
+- **Kalino can also use a terminal**, and did in a few tries.
+- **MiniSkydive has a setting** for models that give positions from 0 to 1000. We used it for Gemini, Gemma and Mistral. Without it, Gemini and Gemma clicked beside everything.
+- MiniSkydive, Opensky, DeskDive, BUA Dive, TerpPilot and Kalino hear with the speech model they come with, or with Whisper where they need a server for it.
+
 ### With and without openpersist
 
 The same agent, model, model server and tasks on both sides. Alone, the agent sends its own requests, one for each step. With openpersist, it uses its live mode after `openpersist connect`. Each task ran 5 times. RTX 4080, llama.cpp, openpersist shortly before version 0.6.0, December 2026. `evals/versus`
