@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+<theme><name>openpersist</name><titleLayout>LC</titleLayout><font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Normal</weight></font><font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Normal</weight></font></theme>
+<desktops><number>1</number></desktops><focus><focusNew>yes</focusNew></focus>
+<mouse><context name="Client"><mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind></context></mouse>
+</openbox_config>
