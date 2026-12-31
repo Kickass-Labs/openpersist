@@ -40,7 +40,7 @@ SETTINGS |= {
     "sleeps": bool,
     "thoughts": int,
 }
-KINDS = ENGINES | {"sherpa-onnx": Words, "tinyasr": TinyWords, "sherpa-onnx-voice": Voice}
+KINDS = ENGINES | {"sherpa-onnx": Words, "tinyasr": TinyWords, "sherpa-onnx-voice": Voice, "pokka": Voice}
 NO = ("", "0", "false")
 
 
@@ -66,7 +66,7 @@ def load(
                 servers[name].voice = servers.get(voice)
                 if not isinstance(servers[name].voice, Voice):
                     raise ValueError(
-                        f"{name}: voice must name another table, with the engine sherpa-onnx-voice"
+                        f"{name}: voice must name another table, with the engine pokka or sherpa-onnx-voice"
                     )
         if not (models := [server for server in servers.values() if server.picked]):
             raise ValueError(f"{path} lists no models")

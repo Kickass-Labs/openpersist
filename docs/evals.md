@@ -134,6 +134,8 @@ With Gemma 4 12B on an RTX 4080, each request said twice. Times are medians from
 
 `evals/writing.py` checks only the writing down, on recordings of people reading aloud from [LibriSpeech](https://www.openslr.org/12): how many words are wrong, and how soon they are there. It needs `pip install soundfile`, and `python evals/writing.py --help` says how.
 
+`evals/aloud.py` lets the voice of `openpersist up` say a sentence in each of its voices and languages, and the speech model writes down what it hears. It tells whether the voice works on your computer, not whether it sounds good.
+
 ## How well speech is written down
 
 These models are ready to unpack, in [sherpa-onnx's list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). All are from NVIDIA. Gemma is there to compare:

@@ -4,7 +4,7 @@ name: up
 on:
   workflow_dispatch:
   pull_request:
-    paths: [src/openpersist/server/local.py, .github/workflows/up.yml]
+    paths: [src/openpersist/server/local.py, src/openpersist/server/voice.py, .github/workflows/up.yml]
 permissions:
   contents: read
 concurrency:
@@ -47,5 +47,7 @@ jobs:
           grep -q "Ready at" up.log
           python examples/thermostat.py gemma-4-e2b | tee said.txt
           grep -Eq "now set to (19|2[0-9])" said.txt
+      - name: Let its voice speak, and its speech model listen
+        run: python evals/aloud.py --folder "$RUNNER_TEMP/op"
       - if: always()
         run: tail -n 60 "$RUNNER_TEMP/op/model.log"

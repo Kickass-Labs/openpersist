@@ -226,8 +226,192 @@ EARS = {
 }
 
 
-# What says the answers aloud. Made by Supertone. Its license, OpenRAIL-M, allows commercial use and forbids harmful uses.
+# What says the answers aloud. Pokka is Apache 2.0, and its voices are CC0 or CC BY. Supertonic is made by Supertone. Its
+# license, OpenRAIL-M, allows commercial use and forbids harmful uses.
 VOICES = {
+    "pokka-mini": SpeechModel(  # 14 languages
+        "pokka-mini-1.1-q8",
+        "bgub/pokka",
+        "1d01f1defb43f71f35869675f0dd00be3a366ed1",
+        {
+            "pokka-mini-q8/assets/LICENSES.md": (
+                1_729,
+                "d5898d84283c4c819a9fd378bc82f52bda6e7d1181421c2a082b26755b1969c5",
+            ),
+            "pokka-mini-q8/assets/READINGS-LICENSES.txt": (
+                2_691,
+                "8b7ba498bd23943bc21c371ff73086cb40c43b8261a3012d3488975e7a368b53",
+            ),
+            "pokka-mini-q8/assets/en_gb.json.gz": (
+                1_425_942,
+                "d428710d59953a0025471750112ba8c60f2e9c355d6127cc3341d49097242a55",
+            ),
+            "pokka-mini-q8/assets/en_pos.bin.gz": (
+                1_217_674,
+                "bc01b62dbef62ebc5620f0b43671598dd4b2543bba663fc7e4ff4c46a21f5327",
+            ),
+            "pokka-mini-q8/assets/en_us.json.gz": (
+                1_347_651,
+                "321b89f9cb51f374bee52c06d29a12af8bace6319266568d37c61185163f99b0",
+            ),
+            "pokka-mini-q8/assets/fr_ipa.json.gz": (
+                1_087_353,
+                "48d90776a0cbcf27e947a4a48f24c73117ae3a2aba37d53ea1568740a9e3dae9",
+            ),
+            "pokka-mini-q8/assets/ru_stress.json.gz": (
+                2_319_790,
+                "c90d5eb5144d828b1ba92b423ead39d18c765eef3060e3345f5afb5688539901",
+            ),
+            "pokka-mini-q8/assets/zh_phrases.json.gz": (
+                1_803_247,
+                "b96fcd897a3e9c58260b51afbac017f6c9994fb1e1851205fc45f6a199a97837",
+            ),
+            "pokka-mini-q8/config.json": (
+                1_687,
+                "315296e750449ce832c087687698a7d61ffd7b29407d9e45d9b91c1812931cdf",
+            ),
+            "pokka-mini-q8/frontend-pin.json": (
+                22_034,
+                "a3079a793bba5eaf3c02d3e2b0283503d0d7a0dc83861bd37286e7e7d1cd40b1",
+            ),
+            "pokka-mini-q8/model.safetensors": (
+                151_480_484,
+                "67bc4bab4f51d418e4252bb4cdacfe4f68e52df6de38977519cc12731d7d869c",
+            ),
+            "pokka-mini-q8/tokenizer-v5.json": (
+                961_201,
+                "631b948cc618319785a833f1d210b2d4c4278e7a2690cc0d559578e771036b46",
+            ),
+            "pokka-mini-q8/voices/ATTRIBUTION.md": (
+                7_961,
+                "17b1ce618419fe2aa438b66138e4d65997b3bfd3c0bc01f5ea571c72f81e836a",
+            ),
+            "pokka-mini-q8/voices/presets/ar.safetensors": (
+                8_624,
+                "7cd2e8bf1fd64ee7e47c80219743727228f167bb92a3137eaad19eb292c3b87d",
+            ),
+            "pokka-mini-q8/voices/presets/cs.safetensors": (
+                8_600,
+                "5d13434450fb7aec5ecc6e247b5f42595e785e9e1e0914864de981dba593e779",
+            ),
+            "pokka-mini-q8/voices/presets/de.safetensors": (
+                8_064,
+                "ae3b7cd063d6e46017d70959df4f44ddc490850fa3519c76105e3f3490f08949",
+            ),
+            "pokka-mini-q8/voices/presets/en-au-m.safetensors": (
+                8_608,
+                "55945123010e36f855275dfdda94ac04ca15f609497daad2ef555a25b3fef396",
+            ),
+            "pokka-mini-q8/voices/presets/en-gb-f.safetensors": (
+                8_608,
+                "a751f195ef83bce4785d766a00def0a60134a8dc4699115de21ad01098ae3497",
+            ),
+            "pokka-mini-q8/voices/presets/en-gb-m.safetensors": (
+                8_608,
+                "4c4d727291d330dc415f79d0b247a0d00ca6677477eb75eb9fc30677f5159f1f",
+            ),
+            "pokka-mini-q8/voices/presets/en-gb-m2.safetensors": (
+                8_608,
+                "151a3a720d9350896836b28ef1ecafd3e61956b8bc072d43d31fbe1b6c9925b1",
+            ),
+            "pokka-mini-q8/voices/presets/en-gb-m3.safetensors": (
+                6_296,
+                "bf5104d9a2a7984f06797330b73848f049da648324b34b21afc5704e338b7d2c",
+            ),
+            "pokka-mini-q8/voices/presets/en-intl-f.safetensors": (
+                8_608,
+                "46e70765937a0d45d8a5e59133f45fec5f53676e48c603828c97f83a7b5c13b8",
+            ),
+            "pokka-mini-q8/voices/presets/en-intl-m.safetensors": (
+                8_616,
+                "2882f57827e82754390c290779cac03889acde3407a97132f44e582796eab0b5",
+            ),
+            "pokka-mini-q8/voices/presets/en-us-f.safetensors": (
+                8_608,
+                "be449ded6dae9556589dde9accdc56328596982e68df619246ee73a526fd2989",
+            ),
+            "pokka-mini-q8/voices/presets/en-us-f2.safetensors": (
+                8_616,
+                "b47676c4fb205cb32ae8b869f8787d30d54c2ded50cd62e2a0730eb6b257ab5a",
+            ),
+            "pokka-mini-q8/voices/presets/en-us-m.safetensors": (
+                7_112,
+                "c6087d75fbc9541d9a7697be533c83bc1f32cb2960104d879ecab9a6cdc207f5",
+            ),
+            "pokka-mini-q8/voices/presets/en-us-m2.safetensors": (
+                8_616,
+                "602350dde103ab48ba053445220bbbf92c23f1a3854cf4f312ee56c93b738247",
+            ),
+            "pokka-mini-q8/voices/presets/es-m.safetensors": (
+                8_624,
+                "9ab9640f3fac9adf05f9907c8b01f0c81a928f1fac09db6e4378f669cabfc6f1",
+            ),
+            "pokka-mini-q8/voices/presets/es.safetensors": (
+                8_624,
+                "287ce6401fcf41cd360a6396a89200ef327c99a036b8200f37f299bf1df0113c",
+            ),
+            "pokka-mini-q8/voices/presets/fa.safetensors": (
+                8_568,
+                "a833a0831d6aead58444c5a7dd1129a2ea5dec3543ac988719a14bff5df32ee4",
+            ),
+            "pokka-mini-q8/voices/presets/fr.safetensors": (
+                8_056,
+                "a58e1569d61615b6ee6ae48aa056803d665b25b8410e0bbcf7aaa403a100d006",
+            ),
+            "pokka-mini-q8/voices/presets/hi-m.safetensors": (
+                8_584,
+                "e64ce90eedf07c4950ccc3dd25dc087e1619e18a4f05e0ba82c3fad12e0a6d56",
+            ),
+            "pokka-mini-q8/voices/presets/hi.safetensors": (
+                8_592,
+                "143362e6ece2635639f54adcc57bd1920c9fe2497087d3bccb70d70b7a67762b",
+            ),
+            "pokka-mini-q8/voices/presets/it.safetensors": (
+                8_616,
+                "679f524fe0769eb3428b3fc3ad2fe53ce3591c514bb44804a65a704597390140",
+            ),
+            "pokka-mini-q8/voices/presets/ja-f.safetensors": (
+                8_616,
+                "5329c32d0710a25a4c457f90adb0cb001a443514fc9cad785f3f3724ceac2c0f",
+            ),
+            "pokka-mini-q8/voices/presets/ja.safetensors": (
+                8_624,
+                "8f2c217fc7eee69649d3f1cc82cb0aa01ac18f4c01e96ca7f800b06b128bdce1",
+            ),
+            "pokka-mini-q8/voices/presets/ko-f.safetensors": (
+                7_344,
+                "92e967f29a475d6794d9d37f1828f2fa189dc04b0da66957182defb7d3fd5459",
+            ),
+            "pokka-mini-q8/voices/presets/ko.safetensors": (
+                8_616,
+                "25680205d3c3cdc4ff418db7b933719a036a5147e675441df437c59316688881",
+            ),
+            "pokka-mini-q8/voices/presets/pt.safetensors": (
+                8_624,
+                "aa40e47ef166b881b024610d92178f53052787a0915748ae0533231f1c4d0fee",
+            ),
+            "pokka-mini-q8/voices/presets/ru-f.safetensors": (
+                8_624,
+                "2f5ef3e780ac2237c9b8bbee7a078979db67bf267f956a0d16363f615a2fd3c6",
+            ),
+            "pokka-mini-q8/voices/presets/ru.safetensors": (
+                8_616,
+                "dfd2c49b874690cab695c092841577facddf1063d36a2c009642852f34d17783",
+            ),
+            "pokka-mini-q8/voices/presets/uk.safetensors": (
+                8_584,
+                "535c1d68a21f67aa22550fc5009871597b36f57b7b258ac15d2e036ee54f4099",
+            ),
+            "pokka-mini-q8/voices/presets/zh.safetensors": (
+                8_584,
+                "ac9671f4f53fc58dc59d0d48b495043d9fea882678dc3a10547a15b78a501b2f",
+            ),
+            "pokka-mini-q8/voices/voices.json": (
+                19_620,
+                "59790571d77d2a0755769f8ffa9c86dd56fbc0e2f5da89b153944ced31081058",
+            ),
+        },
+    ),
     "supertonic-3": SpeechModel(  # 31 languages
         "sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
         "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
@@ -881,6 +1065,11 @@ async def borrow(name: str, at: str, computer: Computer) -> ModelServer | None:
     return None
 
 
+def _best_voice() -> str:
+    """Pokka gets amounts and names right that Supertonic doesn't, but isn't made for every computer."""
+    return "pokka-mini" if importlib.util.find_spec("pokka") else "supertonic-3"
+
+
 def _speech(kind: type, name: str, home: Path, fetcher: fetch.Fetcher, after: threading.Event):
     """What writes speech down, or speaks. It is downloaded if it isn't here, once `after` is set: the model goes
     first."""
@@ -890,7 +1079,8 @@ def _speech(kind: type, name: str, home: Path, fetcher: fetch.Fetcher, after: th
     needs_wasm = kind is Words and model.language
     if needs_wasm and not importlib.util.find_spec("wasmtime"):
         raise Problem(f'{name} needs more: uv tool install "openpersist[tinyasr]"')
-    if not needs_wasm and not importlib.util.find_spec("sherpa_onnx"):
+    package = "pokka" if name.startswith("pokka") else "sherpa_onnx"
+    if not needs_wasm and not importlib.util.find_spec(package):
         if kind is Words:
             print("Nothing can write speech down on this computer, so the model has to hear by itself.")
         else:
@@ -1139,8 +1329,8 @@ def main(arguments: list[str]) -> None:
     p.add_argument(
         "--voice",
         choices=[*VOICES, "none"],
-        default=next(iter(VOICES)),
-        help="what says answers aloud for apps that ask for speech; supertonic-3 knows 31 languages",
+        default=_best_voice(),
+        help="what says answers aloud for apps that ask for speech: pokka-mini knows 14 languages, supertonic-3 31",
     )
     p.add_argument(
         "--ahead",

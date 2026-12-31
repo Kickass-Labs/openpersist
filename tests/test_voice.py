@@ -3,6 +3,9 @@
 import asyncio
 import base64
 import json
+import sys
+import types
+from typing import ClassVar
 
 import numpy
 import pytest
@@ -15,7 +18,7 @@ from websockets.asyncio.client import connect
 import openpersist
 from openpersist.client.playback import Playback
 from openpersist.server.engine import EngineError, Reply
-from openpersist.server.voice import RATE, Aloud, Style, Voice, plain
+from openpersist.server.voice import POKKA, RATE, VOICES, Aloud, Style, Voice, plain, stretched
 
 SPOKEN = sound(0.6) + sound(0.6, loud=False)
 LETTER = 50  # milliseconds
@@ -359,3 +362,55 @@ async def test_a_pause_that_arrives_too_late_does_not_silence_the_new_answer(sto
         events = await until(socket, "output_audio_buffer.resume")
     cut = [e["item_id"] for e in events if e["type"] == "conversation.item.truncated"]
     assert cut == ([item] if kind is Talker else [])
+
+
+class Pokka:
+    """Stands in for pokka-tts: keeps what it was asked for."""
+
+    SAMPLE_RATE = RATE
+    asked: ClassVar[list] = []
+
+    @classmethod
+    def from_pretrained(cls, folder, backend):
+        cls.asked.append((folder.name, backend))
+        return cls()
+
+    def generate(self, text, lang, *, voice, variety=None):
+        self.asked.append((text, lang, voice, variety))
+        return numpy.full(RATE, 0.5, "float32"), {}
+
+
+async def test_the_folder_says_whether_it_is_pokka(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "pokka", types.SimpleNamespace(PokkaTTS=Pokka))
+    monkeypatch.setattr(Pokka, "asked", [])
+    (tmp_path / "pokka-mini-q8").mkdir()
+    (tmp_path / "pokka-mini-q8" / "frontend-pin.json").touch()
+    voice = Voice("", "voice", folder=str(tmp_path))
+    assert len(await voice.say("Hello.", "F1", "en-US")) == 2 * RATE
+    await voice.say("Hello.", "M3", "en")
+    await voice.say("Hallo.", "F1", "de")
+    await voice.say("Hm.", "F1")
+    assert Pokka.asked == [
+        ("pokka-mini-q8", "cpu"),
+        ("Hello.", "en", "en-us-f", "en-US"),
+        ("Hello.", "en", "en-gb-m", "en-GB"),
+        ("Hallo.", "de", "en-us-f", None),
+        ("Hm.", "auto", "en-us-f", None),
+    ]
+    with pytest.raises(EngineError, match="supertonic-3"):
+        await voice.say("Dzień dobry.", "F1", "pl")
+    await voice.close()
+
+
+@pytest.mark.parametrize("speed", [0.5, 1.5, 2])
+def test_faster_speech_is_not_higher(speed):
+    tone = numpy.sin(numpy.arange(2 * RATE) * 2 * numpy.pi * 200 / RATE).astype("float32")
+    said = stretched(tone, speed)
+    assert abs(len(said) / RATE - 2 / speed) < 0.05
+    middle = said[RATE // 4 : -RATE // 4]
+    assert abs((numpy.diff(numpy.signbit(middle)).sum() / 2) / (len(middle) / RATE) - 200) < 4
+    assert abs(middle).max() < 1.1
+
+
+def test_every_voice_has_one_in_pokka():
+    assert list(POKKA) == list(VOICES)

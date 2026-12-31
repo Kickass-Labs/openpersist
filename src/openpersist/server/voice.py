@@ -1,10 +1,10 @@
 """Says the model's answers aloud, inside this service and without a graphics card, whichever model it is.
 
-Any voice of Supertonic that `sherpa-onnx` can load works. In the file that MODELS names:
+Pokka works, and any voice of Supertonic that `sherpa-onnx` can load. In the file that MODELS names:
 
     [aloud]
-    engine = "sherpa-onnx-voice"
-    folder = "/models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+    engine = "pokka"           # or "sherpa-onnx-voice"
+    folder = "/models/pokka-mini-q8"
 
     [gemma-4-12b]
     voice = "aloud"
@@ -34,6 +34,21 @@ LANGUAGES = {
     *("ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hi", "hr", "hu", "id", "it"),
     *("ja", "ko", "lt", "lv", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi"),
 }
+# The voices of Pokka that these names stand for, and how they speak English
+POKKA = {
+    "F1": ("en-us-f", "en-US"),
+    "F2": ("en-us-f2", "en-US"),
+    "F3": ("en-gb-f", "en-GB"),
+    "F4": ("en-intl-f", "en-US"),
+    "F5": ("es", "en-US"),
+    "M1": ("en-us-m", "en-US"),
+    "M2": ("en-us-m2", "en-US"),
+    "M3": ("en-gb-m", "en-GB"),
+    "M4": ("en-gb-m2", "en-GB"),
+    "M5": ("en-au-m", "en-AU"),
+}
+# Of Pokka Mini. It also speaks Japanese, with a package that we don't bring.
+POKKA_SPEAKS = {"ar", "cs", "de", "en", "es", "fa", "fr", "hi", "it", "ko", "pt", "ru", "uk", "zh"}
 THREADS = 2  # for one sentence; with 4 it took as long
 AT_ONCE = max(1, min(4, (os.cpu_count() or 1) // 2))  # sentences, of different sessions
 STEPS = 5  # with 2 words blur, and with 8 it takes half as long again and is understood as well
@@ -103,7 +118,7 @@ class Voice(ModelServer):
             return await asyncio.get_running_loop().run_in_executor(
                 self._pool, self._say, text, voice, language, speed
             )
-        except (RuntimeError, ValueError) as e:
+        except (ImportError, RuntimeError, ValueError) as e:
             raise EngineError(f"the answer could not be said aloud: {e}") from e
 
     def _say(self, text: str, voice: str, language: str, speed: float) -> bytes:
@@ -296,6 +311,8 @@ def plain(text: str) -> str:
 
 
 def _load(folder: Path, threads: int):
+    if pokka := next(folder.glob("**/frontend-pin.json"), None):
+        return _load_pokka(pokka.parent)
     try:
         import sherpa_onnx as s
     except ImportError as e:
@@ -329,3 +346,46 @@ def _load(folder: Path, threads: int):
         return sound.samples, sound.sample_rate
 
     return say
+
+
+def _load_pokka(folder: Path):
+    try:
+        from pokka import PokkaTTS
+    except ImportError as e:
+        raise ValueError("speaking needs more here: pip install pokka-tts") from e
+    speaker = PokkaTTS.from_pretrained(folder, backend="cpu")  # the graphics card is the model's
+
+    def say(text: str, voice: int, language: str, speed: float):
+        language = language.split("-")[0].lower()
+        if language and language not in POKKA_SPEAKS:
+            raise ValueError(
+                f"this voice doesn't speak {language!r}; `openpersist up --voice supertonic-3` may"
+            )
+        name, variety = POKKA[VOICES[voice]]
+        about = {"variety": variety} if language == "en" else {}
+        samples, _ = speaker.generate(text, language or "auto", voice=name, **about)
+        return stretched(samples, speed), speaker.SAMPLE_RATE
+
+    return say
+
+
+def stretched(samples, speed: float):
+    """As fast as asked, and not higher or lower for it: pieces of 40 ms, laid over each other where they fit best."""
+    import numpy
+
+    size, half, near = 960, 480, 240
+    samples = numpy.asarray(samples, dtype=numpy.float32)
+    if speed == 1 or len(samples) < 2 * size:
+        return samples
+    window = numpy.hanning(size + 1)[:size].astype(numpy.float32)
+    pieces = int(len(samples) / speed / half)
+    padded = numpy.concatenate([samples, numpy.zeros(size + half + 2 * near, "float32")])
+    out, at = numpy.zeros((pieces + 1) * half, "float32"), 0
+    for n in range(pieces):
+        if n:
+            follows = padded[at + half : at + half + size]  # what would come next by itself
+            begin = max(0, min(round(n * half * speed), len(samples)) - near)
+            fits = numpy.correlate(padded[begin : begin + size + 2 * near], follows, "valid")
+            at = begin + int(fits.argmax())
+        out[n * half : n * half + size] += padded[at : at + size] * window
+    return out
