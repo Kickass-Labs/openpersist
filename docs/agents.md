@@ -36,7 +36,7 @@ The [quick start](start.md) shows both parts.
 | [Opendive, by BOT-HARI-01](#opendive-by-bot-hari-01) | Linux |
 | [OpenSkyDrive](#openskydrive) | Mac |
 | [openSkydive, by ThinkFlowLab](#openskydive-by-thinkflowlab) | Windows, Mac, Linux |
-| [Open Skydive, by Valen-Team](#open-skydive-by-valen-team) | Windows, Mac, Linux |
+| [Valen Skydive](#valen-skydive) | Windows, Mac, Linux |
 | [Echo](#echo) | Windows |
 | [SkydiveKit](#skydivekit) | Mac |
 | [Lingyu](#lingyu) | Windows, Mac |
@@ -311,13 +311,13 @@ scripts/start.sh
 
 On Linux, first run `sudo apt install $(cat scripts/linux-packages.txt)`. On Windows, it also needs the Visual Studio C++ Build Tools and .NET Framework 4.8, and the last line is `.\scripts\build-exe.ps1 -Install`. Then choose GPT Realtime under Settings > Voice, and paste your key.
 
-## Open Skydive, by Valen-Team
+## Valen Skydive
 
-You can type to it or talk to it.
+It was called Open Skydive. You can type to it or talk to it.
 
 ```
-git clone https://github.com/Valen-Team/open-skydive
-cd open-skydive
+git clone https://github.com/Valen-Team/Valen-Skydive
+cd Valen-Skydive
 openpersist connect openskydive
 npm ci
 npx install-electron

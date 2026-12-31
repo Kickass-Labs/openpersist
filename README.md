@@ -60,7 +60,7 @@ Leave `openpersist up` running, and run one command in the agent's folder:
 | [Opendive, by BOT-HARI-01](https://github.com/BOT-HARI-01/opendive) | Linux | `openpersist connect opendive` | [Steps](docs/agents.md#opendive-by-bot-hari-01) |
 | [OpenSkyDrive](https://github.com/OpenSkyDrive/openskydrive) | Mac | `openpersist connect openskydrive` | [Steps](docs/agents.md#openskydrive) |
 | [openSkydive, by ThinkFlowLab](https://github.com/ThinkFlowLab/openSkydive) | Windows, Mac, Linux | `openpersist connect openskydive` | [Steps](docs/agents.md#openskydive-by-thinkflowlab) |
-| [Open Skydive, by Valen-Team](https://github.com/Valen-Team/open-skydive) | Windows, Mac, Linux | `openpersist connect openskydive` | [Steps](docs/agents.md#open-skydive-by-valen-team) |
+| [Valen Skydive](https://github.com/Valen-Team/Valen-Skydive) | Windows, Mac, Linux | `openpersist connect openskydive` | [Steps](docs/agents.md#valen-skydive) |
 | [Echo](https://github.com/deegolol/echo) | Windows | `openpersist connect echo` | [Steps](docs/agents.md#echo) |
 | [SkydiveKit](https://github.com/weishuyue/SkydiveKit) | Mac | `openpersist connect skydivekit` | [Steps](docs/agents.md#skydivekit) |
 | [Lingyu](https://github.com/zejazefugob456-ctrl/lingyu) | Windows, Mac | `openpersist connect lingyu` | [Steps](docs/agents.md#lingyu) |

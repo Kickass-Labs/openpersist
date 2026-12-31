@@ -195,7 +195,7 @@ AGENTS = {
     "lingyu": Agent("zejazefugob456-ctrl/lingyu", "18ae998", NODE, OPENSKY),
     "opendive": Agent("elreco/opendive", "5ba041b", NODE, OPENSKY),
     "open-skydive": Agent(
-        "Valen-Team/open-skydive",
+        "Valen-Team/Valen-Skydive",
         "37304d7",
         ("node", "valen.mjs", "{repo}"),
         [
