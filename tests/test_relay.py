@@ -228,6 +228,42 @@ async def test_what_is_said_during_a_break_is_heard(store, cut_after):
     assert words["usage"]["seconds"] > cut_after + 1.8
 
 
+@pytest.mark.parametrize("swallowed", ["the words", "the end"])
+async def test_what_was_heard_and_answered_is_not_heard_again(store, swallowed):
+    """The line falls silent after the recording was complete, or before the agent knew that."""
+    engine = Talker(["I heard."])
+    async with beside(engine, store) as here, connect(here.url) as agent:
+        await start(agent)
+
+        async def speak(seconds, loud=True):
+            for _ in range(round(seconds / 0.05)):
+                await send(
+                    agent, "input_audio_buffer.append", audio=base64.b64encode(sound(0.05, loud)).decode()
+                )
+                await asyncio.sleep(0.01)
+
+        await speak(1)
+        before = await until(agent, "input_audio_buffer.speech_started")
+        here.line.silent = swallowed == "the end"
+        await speak(1, loud=False)
+        if swallowed == "the words":
+            before += await until(agent, "input_audio_buffer.committed")
+            here.line.silent = True
+        async with asyncio.timeout(5):
+            while not engine.prompts:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        here.line.cut()
+        here.line.mend()
+        events = before + await until(agent, "response.done")
+        with suppress(TimeoutError):
+            events += await until(agent, "response.done", within=1)
+        await asyncio.sleep(0.3)
+    assert len(engine.prompts) == 1
+    assert kinds(events).count("response.done") == 1 and text_of(events) == "I heard."
+    assert kinds(events).count("input_audio_buffer.committed") == 1
+
+
 @pytest.mark.parametrize("as_message", [True, False])
 async def test_the_newest_picture_is_shown_again(store, as_message):
     engine = Talker([press("a")], ["Pressed."], ["Gone."])

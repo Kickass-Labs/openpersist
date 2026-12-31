@@ -508,6 +508,7 @@ class Relay:
                 self._drop(sent)
                 for done in ("conversation.item.added", "conversation.item.done"):
                     await self._tell(done, item=sent.event["item"], previous_item_id=None)
+        await self._look_up_words(server, session)
         self._hear_again()
         for sent in [s for s in self.kept if s.kind == "shown"]:
             id = _id("item")
@@ -565,6 +566,27 @@ class Relay:
         self.kept = [s for s in self.kept if s not in sent]
         return sent[-1].event
 
+    async def _look_up_words(self, server, session: dict) -> None:
+        """The server may have written a recording down, or answered it, while nobody had noticed the break yet."""
+        now = {known: name for name, known in self._names.items()}
+        for talk in {s.talk: None for s in self.kept if s.kind == "sound" and s.talk}:
+            item = await self._look_up(server, now.get(talk, talk))
+            if not item:
+                continue  # it was still being said
+            words = " ".join(part["transcript"] for part in item["content"] if part.get("transcript"))
+            if not words:  # a model that hears answers the sound itself
+                last = await self._look_up(server, session.get("last_item_id"))
+                if not (last and last.get("role") == "assistant"):
+                    continue
+            if talk == self._talk:
+                self._talk = ""
+                self._owed = bool((self._ear().get("turn_detection") or {}).get("create_response"))
+                await self._tell("input_audio_buffer.committed", item_id=talk, previous_item_id=None)
+            done = ("conversation.item.input_audio_transcription.completed", talk)
+            if words and self._ear().get("transcription") and done not in self._told:
+                await self._tell(done[0], item_id=talk, content_index=0, transcript=words)
+            self._is_written_down(talk)
+
     def _hear_again(self) -> None:
         """Without its words, what the server has of a recording is no use, so the recording takes its place."""
         self._said_again = list(dict.fromkeys(s.talk for s in self.kept if s.kind == "sound" and s.talk))
@@ -584,14 +606,20 @@ class Relay:
         last = session.get("last_item_id")
         if not last or last in self._items:
             return None
-        await server.send(json.dumps({"type": "conversation.item.retrieve", "item_id": last}))
+        item = await self._look_up(server, last)
+        return item if item and item.get("role") == "assistant" and item.get("content") else None
+
+    async def _look_up(self, server, id: str | None) -> dict | None:
+        """An item as the server has it, if it does."""
+        if not id:
+            return None
+        await server.send(json.dumps({"type": "conversation.item.retrieve", "item_id": id}))
         async for message in server:
             event = json.loads(message)
             if event["type"] == "error":
                 return None
             if event["type"] == "conversation.item.retrieved":
-                item = event["item"]
-                return item if item.get("role") == "assistant" and item.get("content") else None
+                return event["item"]
         raise ConnectionClosed(None, None)
 
     # Events that the agent waits for and that the line swallowed, as the server would have sent them
