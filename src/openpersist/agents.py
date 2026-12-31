@@ -1268,8 +1268,8 @@ const undiciFetch: typeof direct = (url, init) => (ours(url) ? live : direct)(ur
     ),
     Agent(
         "openskydive",
-        "Open Skydive",
-        "Valen-Team/open-skydive",
+        "Valen Skydive",
+        "Valen-Team/Valen-Skydive",
         (
             Change(
                 "desktop/chat-vision.mjs",

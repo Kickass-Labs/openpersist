@@ -36,7 +36,7 @@ By default a stand-in takes the place of the model. It is never wrong: it reads 
 
 Freefall and DeskDive need a server that writes speech down. Both get the same, Whisper `base.en` ([`ears.py`](ears.py)). Freefall's Parakeet dropped words from short sentences here.
 
-Left out: Open Skydive by Anil-matcha, which is built from Freefall's code, and OpenDive, from Opensky's. Open Skydive by Valen-Team (0.7.0) was tried: it takes clicks that go back and forth between two places for a loop and stops after two files, whatever the model says (`detectABCycle` in `task-progress.mjs`).
+Left out: Open Skydive by Anil-matcha, which is built from Freefall's code, and OpenDive, from Opensky's. Valen Skydive (0.7.0) was tried: it takes clicks that go back and forth between two places for a loop and stops after two files, whatever the model says (`detectABCycle` in `task-progress.mjs`).
 
 The stand-in speaks each agent's own language ([`model.py`](model.py)). Freefall and BUA Dive get the two clicks for one file in one answer, the others one click. So those two can move one more file after a "stop" that comes in the middle.
 
