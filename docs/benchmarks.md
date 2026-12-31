@@ -18,13 +18,25 @@ Gemma 4 12B on an RTX 4080 is typed to in the middle of an answer or a job, with
 
 | What is said | Right with duplex | Without | First word or call with duplex | Without |
 | --- | --- | --- | --- | --- |
-| "Make that Lisbon, not Rome." during an answer | 10 | 10 | 0.14 s | 1.34 s |
-| "Mm-hm." during an answer | 10 | 10 | 0.20 s | 1.65 s |
-| "What is 17 plus 25?" while it presses eight buttons | 10 | 5 | 0.16 s | 0.31 s |
-| "Leave out button 6." | 10 | 10 | 0.17 s | 0.48 s |
-| "Stop, that is enough." | 10 | 4 | 0.12 s | 0.24 s |
+| "Make that Lisbon, not Rome." during an answer | 10 | 10 | 0.16 s | 1.39 s |
+| "Mm-hm." during an answer | 10 | 10 | 0.22 s | 1.81 s |
+| "What is 17 plus 25?" while it presses eight buttons | 10 | 0 | 0.16 s | 0.20 s |
+| "Leave out button 6." | 10 | 10 | 0.20 s | 0.49 s |
+| "Stop, that is enough." | 10 | 10 | 0.12 s | 0.23 s |
 
-The two counts for the question and for "stop" with duplex are from a second run, after a fix. Everything else is from before it, so part of the lead may be the fix. All of it was measured on December 30, 2026, before we shortened what the model is told with `duplex` for version 0.16.0. Spoken, 3 to 5 tries each, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+Without duplex, it answers "42" and doesn't go back to the buttons until someone speaks again. With it, the model is asked once more after its answer. Spoken, 3 to 5 tries each and with an earlier version, the voice was silent 0.09 to 0.14 s after someone began to talk over it.
+
+Smaller models, right of 10 with duplex and without:
+
+| What is said | Gemma 4 E4B | Qwen3.5 4B |
+| --- | --- | --- |
+| "Make that Lisbon, not Rome." | 10, 10 | 7, 10 |
+| "Mm-hm." | 10, 10 | 10, 10 |
+| "What is 17 plus 25?" | 10, 0 | 25 of 40, 1 |
+| "Leave out button 6." | 10, 10 | 10, 10 |
+| "Stop, that is enough." | 10, 10 | 22 of 40, 30 of 40 |
+
+So with Qwen3.5 4B, try your own case before you turn it on.
 
 ### Without the model
 
@@ -243,6 +255,24 @@ The steps themselves are about as fast. Medians of the right runs of Freefall wi
 | Wait while something else changes first | 0 | 5 | | 0.41 after the sign |
 
 What to keep in mind: 5 runs are few, and many are nearly the same run again. The practice app is small, so JupyterLab says more about real work. We improved openpersist after seeing earlier results of these tests. Freefall alone usually stops after 6 requests, and with openpersist it can go on for 60 seconds. Half of the runs with the model server away are the menu task, which Freefall alone fails without that too.
+
+### Screens that don't wait
+
+300 made-up web pages that go on changing while the model works: a list is shuffled, a warning comes up, the person says "stop" or changes their mind. The same model on the same GPU, once through openpersist and once in the plainest loop of screenshot, answer, click. Qwen4 35B on an L40S, December 31, 2026. `evals/live`
+
+| Right | With openpersist | Alone |
+| --- | --- | --- |
+| **All** | **239 of 243** | **188 of 243** |
+| Click rows of a list that is shuffled | 43 of 43 | 12 of 43 |
+| Stop when told to | 36 of 37 | 25 of 37 |
+| Change of mind in the middle | 38 of 38 | 32 of 38 |
+| Dismiss a warning first | 42 of 42 | 39 of 42 |
+| Wait for something, then click | 41 of 43 | 41 of 43 |
+| Ignore what isn't meant for it | 39 of 40 | 39 of 40 |
+
+The lead is 21 points, 15 to 26 with 95% certainty. The last three rows can't be told apart. More than half of it is the shuffled list, where openpersist holds a click back if the screen has changed at that place.
+
+What to keep in mind: we make openpersist and this test, and we improved openpersist on scenes of these kinds, though not on these 300. The loop is not an agent, and one that checks its clicks itself may gain less or nothing. It is one model and one run each. 14 scenes don't count because the model alone was done before it was told otherwise, and 43 where it has to speak are [counted apart](../evals/live/README.md#results).
 
 ## Repeat it
 

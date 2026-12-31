@@ -235,6 +235,21 @@ async def test_after_a_question_between_two_calls_the_work_goes_on(store):
     assert len(engine.prompts) == 8
 
 
+async def test_after_a_question_in_the_middle_of_a_word_about_the_work_it_goes_on(store):
+    engine = Talker([press("one")], ["One is pressed.", FOREVER], ["It is three."], [press("two")])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        await begin(socket, [PRESS])
+        await ask(socket, "Press both")
+        await answer(socket, the_call(await until(socket, "response.done")), "ok")
+        await send(socket, "response.create")
+        await until(socket, "response.output_text.delta")
+        await ask(socket, "What time is it?")
+        await until(socket, "response.done")
+        assert json.loads(the_call(await until(socket, "response.done"))["arguments"]) == {"button": "two"}
+    assert "while you were giving" in said(engine.prompts[2][-1])
+    assert "said nothing since" in said(engine.prompts[3][-1])
+
+
 class Quick(Talker):
     """Writes the space with the word behind it, as models do, and four sentences a second."""
 

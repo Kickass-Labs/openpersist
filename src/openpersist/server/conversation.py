@@ -2234,6 +2234,11 @@ class Conversation:
             hint = [_words(STILL_SPEAKING if answer.early else FINISHED)] if self.options.notes else []
         elif answer.cut and answer.said:
             hint = [] if self._unheard else [_words(CUT)]
+            roles = [message["role"] for message in history]
+            while roles[-1:] == ["assistant"]:  # what it wrote until then
+                roles.pop()
+            # A word about the last result, with more of the work to come: after the answer it is asked for the rest.
+            answer.beside_work = self.options.duplex and roles[-1:] == ["tool"] and self._speaks_up(said)
         elif answer.resumes:
             hint = [_words(answer.resumes)]
         elif self.options.duplex and history and history[-1]["role"] == "tool" and self._speaks_up(said):
