@@ -76,6 +76,7 @@ class Agent:
     settings: str = ""  # its settings file, in the home folder
     settings_here: bool = False  # or in its own
     values: tuple[tuple[str, str, str | bool | int], ...] = ()  # table, setting, value
+    unset: tuple[tuple[str, str, str], ...] = ()  # the same, unless they picked another company for it
     fresh: tuple[tuple[str, str, str], ...] = ()  # the same, only for someone who has not set it up yet
     app: str = ""  # its name for `defaults`, on a Mac
     defaults: tuple[tuple[str, str], ...] = ()  # what its app does not read from a file
@@ -209,6 +210,8 @@ FREEFALL_ADDS = (
     ("freefall.py", "<PACKAGE>/providers/openai_realtime.py"),
 )
 PLANNER = ("", "provider", "openai-realtime:<MODEL>")
+# Live asks a second model where something is on the screen. Without this, that is one of Google's, and it gets the picture.
+FINDER = ("", "grounder", "openai-realtime:<MODEL>")
 LIVE = (("liveProvider", "openai-realtime:<MODEL>"),)
 FREEFALL_SETTINGS = (
     ("", "live_provider", "openai-realtime:<MODEL>"),
@@ -226,6 +229,7 @@ AGENTS = (
         adds=FREEFALL_ADDS,
         settings=".config/freefall/config.toml",
         values=(*FREEFALL_SETTINGS, PLANNER),
+        unset=(FINDER,),
         app="ai.freefall.app",
         defaults=LIVE,
         build=("make app", "open app/build/Freefall.app"),
@@ -1391,6 +1395,7 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
     for ours, place in agent.adds:
         file = _place(folder, place)
         if agent.download and not file.parent.is_dir():  # the ready-made app does without
+            agent = replace(agent, unset=())  # it would ask our model for pixels
             if not server.ws.startswith("wss://"):  # but its own file there takes only encrypted addresses
                 agent = replace(agent, values=tuple(v for v in agent.values if v != PLANNER))
             continue
@@ -1401,6 +1406,8 @@ def change(agent: Agent, server: Server, folder: Path) -> list[Path]:
         before[file] = file.read_bytes().decode("utf-8-sig") if file.exists() else ""
         if not file.exists():
             agent = replace(agent, values=agent.values + agent.fresh)
+        chosen = tuple(value for value in agent.unset if not _is_theirs(before[file], value[1]))
+        agent = replace(agent, values=agent.values + chosen)
         texts[file] = before[file]
         for table, name, value in agent.values:
             texts[file] = setting(texts[file], table, name, server.fill(value))
@@ -1436,6 +1443,14 @@ def setting(text: str, table: str, name: str, value: str | bool | int) -> str:
     else:
         lines[at] = line
     return "\n".join(lines) + "\n"
+
+
+def _is_theirs(text: str, name: str) -> bool:
+    """Whether they picked another company for this. One of OpenAI's goes to our address now, and needs our model."""
+    try:
+        return not str(tomllib.loads(text).get(name, "openai:")).startswith(("openai:", "openai-realtime:"))
+    except tomllib.TOMLDecodeError:  # `_check` says so
+        return False
 
 
 def _check(file: Path, before: str, after: str, agent: Agent, server: Server) -> None:

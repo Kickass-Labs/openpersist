@@ -113,6 +113,25 @@ def test_settings_keep_what_is_there(home):
     assert file.with_name("config.toml.before-openpersist").read_text() == old
 
 
+def test_what_finds_things_for_freefall_is_theirs_to_choose(tmp_path, home):
+    for place in ("live/openai.py", "providers/openai_realtime.py"):
+        (tmp_path / "src/freefall" / place).parent.mkdir(parents=True)
+        (tmp_path / "src/freefall" / place).write_text(FREEFALL)
+    file = home / ".config/freefall/config.toml"
+    file.parent.mkdir(parents=True)
+    ours = 'grounder = "openai-realtime:gemma-4-12b"'
+    for theirs, then in (
+        ("", ours),  # Freefall would send its pictures to Google
+        ('grounder = "openai-realtime:another"', ours),
+        ('grounder = ""', 'grounder = ""'),  # only the names that apps give their buttons
+        ('grounder = "gemini-computer-use:a"', 'grounder = "gemini-computer-use:a"'),
+        ('grounder = "openai-compatible:a"', 'grounder = "openai-compatible:a"'),
+    ):
+        file.write_text(theirs + "\n")
+        connect(find("freefall", tmp_path), HERE, tmp_path)
+        assert then in file.read_text().splitlines()
+
+
 @pytest.mark.parametrize("name", ["freefall", "stardive", "anil-open-skydive", "echo"])
 def test_a_safety_check_changes_only_when_its_owner_says_so(name, monkeypatch, capsys):
     agent = next(a for a in agents.AGENTS if a.name == name)

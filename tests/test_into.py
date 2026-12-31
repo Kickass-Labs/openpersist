@@ -6,6 +6,7 @@ import shutil
 import sys
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -18,7 +19,12 @@ sys.modules["openpersist.into.openpersist_chat"] = chat  # its name in an agent
 from openpersist.into import calls
 
 sys.modules["openpersist.into.openpersist"] = calls
-from openpersist.into import opendive, transport
+
+sys.modules["openpersist.into.base"] = SimpleNamespace(
+    ProviderError=Exception, StreamTiming=object
+)  # Freefall's own
+from openpersist.client.tools import IN_PIXELS
+from openpersist.into import freefall, opendive, transport
 
 
 def said(role, content):
@@ -40,6 +46,15 @@ async def ask(store):
         yield ask
         for conversation in chat._chats.get((address, "test", ""), []):
             conversation._leave()
+
+
+@pytest.mark.parametrize(
+    ("model", "space"),
+    [("gemma-4-12b", "norm1000"), ("Qwen/Qwen3.5-4B", "norm1000"), ("qwen4-35b-a3b", "pixels")],
+)
+def test_freefall_asks_each_model_for_places_as_it_gives_them(model, space):
+    assert freefall.OpenAIRealtime(model, base_url="").coordinate_space == space
+    assert freefall.IN_PIXELS == IN_PIXELS
 
 
 def conversations(ask):
