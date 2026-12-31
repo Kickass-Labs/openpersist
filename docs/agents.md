@@ -102,6 +102,8 @@ open app/build/Freefall.app
 
 The app's live connection and its other OpenAI features share one address. So choose another company for its planner, or leave it off.
 
+Where something is on the screen, Freefall asks a model of Google's, unless its `grounder` setting names another. `connect` sets that to your model, if you haven't chosen one.
+
 ### On Windows
 
 In PowerShell:

@@ -7,6 +7,10 @@ import base64
 from .base import ProviderError, StreamTiming
 from .openpersist_chat import Failed, free_chat
 
+# These click better in pixels. The others answer from 0 to 1000, even when they are asked for pixels. The same names as in
+# openpersist's client/tools.py, which isn't here.
+IN_PIXELS = ("qwen435b", "inkling2small", "glm53flash", "ling33flash", "deepseekv41flash")
+
 
 class OpenAIRealtime:
     supports_images = True
@@ -14,6 +18,8 @@ class OpenAIRealtime:
 
     def __init__(self, model, *, api_key=None, base_url):
         self.model, self.name = model, f"openai-realtime:{model}"
+        name = "".join(filter(str.isalnum, model.lower()))
+        self.coordinate_space = "pixels" if any(part in name for part in IN_PIXELS) else "norm1000"
         self.address, self.api_key = base_url, api_key
 
     async def stream(self, messages, *, images=(), tools=(), max_tokens=800):

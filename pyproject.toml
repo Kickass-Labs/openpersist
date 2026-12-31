@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openpersist"
-version = "0.16.0"
+version = "0.16.1"
 dynamic = ["readme"]
 description = "Open source infrastructure for real-time agents. Stream video, voice and text to any open model, and get text and function calls back."
 license = "Apache-2.0"
