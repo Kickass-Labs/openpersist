@@ -131,6 +131,36 @@ async def test_a_question_is_answered_while_a_function_runs(store):
     assert "still running" in said(again.prompts[0]) and "saved to a.csv" in said(again.prompts[0])
 
 
+async def test_a_result_that_comes_before_the_answer_stands_in_front_of_the_words(store):
+    """Behind them, models went on with a call that had failed, and passed over what they were asked for."""
+    engine = Talker([press("Export")], [FOREVER], ["Receipts it is."], ["Yes."])
+    async with serving(engine, store=store) as url, connect(url) as socket:
+        id = await begin(socket, [PRESS])
+        await ask(socket, "Export it")
+        events = await until(socket, "response.done")
+        await ask(socket, "Do the receipts instead")
+        async with asyncio.timeout(5):
+            while len(engine.prompts) < 2:
+                await asyncio.sleep(0.01)
+        await answer(socket, the_call(events), "not allowed")
+        await send(socket, "response.create")
+        done = await until(socket, "response.done")
+        assert done[-1]["response"]["output"][0]["content"][0]["text"] == "Receipts it is."
+    assert "still running" in engine.prompts[1][2]["content"]
+    assert engine.prompts[2][2]["content"] == "not allowed"
+    assert said(engine.prompts[2]).count("not allowed") == 1 and "still running" not in said(
+        engine.prompts[2]
+    )
+    assert "Do the receipts instead" in said(engine.prompts[2][-1])
+
+    again = Talker(["Yes."])  # also after a restart of the service
+    async with serving(again, store=store) as url, connect(f"{url}&session={id}") as socket:
+        await receive(socket)
+        await ask(socket, "Done?")
+        await until(socket, "response.done")
+    assert again.prompts[0][2]["content"] == "not allowed"
+
+
 async def test_a_quick_function_is_waited_for(store):
     engine = Talker([press("Export")], ["Exported, and it is three."], [WAIT])
     async with serving(engine, store=store) as url, connect(url) as socket:
