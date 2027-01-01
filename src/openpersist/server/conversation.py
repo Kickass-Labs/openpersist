@@ -294,6 +294,7 @@ class Answer:
         self.id, self.item_id, self.options = _id("resp"), _id("item"), options
         self.early = early  # while someone is still speaking
         self.beside_work = False  # whether it is about something that was said between two calls
+        self.outdated = False  # whether a result came after it was asked for, and before it wrote anything
         self.resumes = ""  # what it is told, if it is there to go on with those
         self.sentence_over = asyncio.Event()  # whether its text ends with a whole sentence so far
         self.cut = False  # whether something new came while it was being written, and it goes on with that
@@ -647,7 +648,8 @@ class Conversation:
                 case "report":
                     self._add_report(data)
                 case "result":
-                    self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"])
+                    in_time = data.get("in_time", False)
+                    self._add_result(data.get("id") or _id("item"), data["call_id"], data["output"], in_time)
                 case "cut":
                     if data["id"] in self._items:
                         self._shorten(data["id"], data["text"])
@@ -739,12 +741,25 @@ class Conversation:
         self._items[item["id"]] = item
         self._reports[call["call_id"]] = call
 
-    def _add_result(self, id: str, call_id: str, output: str) -> None:
+    def _is_in_time(self, call_id: str) -> bool:
+        """Whether the model has done nothing yet since it was told that this call still runs. Its result then stands
+        where it belongs, in front of what was said meanwhile. Behind those words, Qwen4 35B went on with the failed call
+        and passed over what it was asked for."""
+        begun = self._now and (self._now.text or self._now.calls or self._now.released)
+        left = self._left.get(call_id)
+        if begun or left is None or left["content"] != RUNNING:
+            return False
+        for message in reversed(self._history):
+            if message is left or message["role"] != "tool":
+                return message is left
+        return False
+
+    def _add_result(self, id: str, call_id: str, output: str, in_time: bool = False) -> None:
         if self._reports.pop(call_id, None):
             self._items[id] = _result_item(id, call_id, output)
             return
         if message := self._left.pop(call_id, None):  # it comes after all
-            if message["content"] == RUNNING:  # the model was told so, and has gone on since
+            if message["content"] == RUNNING and not in_time:  # the model was told so, and has gone on since
                 text = f"(From the app, not from the user:)\n{message.name} has ended, and this came of it:\n{output}"
                 self._said.append(_words(text))
             else:
@@ -1421,9 +1436,13 @@ class Conversation:
                 raise BadEvent(f"output must be text of at most {MAX_TEXT_CHARS} characters")
             if id in self._items:
                 raise BadEvent("another item has this id")
-            await self._save("result", {"id": id, "call_id": call_id, "output": output})
+            in_time = self._is_in_time(call_id)
+            told = {"in_time": True} if in_time else {}
+            await self._save("result", {"id": id, "call_id": call_id, "output": output} | told)
             waited_for = call_id in self._calls
-            self._add_result(id, call_id, output)
+            self._add_result(id, call_id, output, in_time)
+            if self._now and in_time:
+                self._now.outdated = True
             if not waited_for:
                 return await self._send_item(self._items[id], before)
             if self._live:
@@ -1567,7 +1586,9 @@ class Conversation:
             if answer.text and not self._paused:  # half a sentence is begun anew by most models
                 with suppress(TimeoutError):
                     await asyncio.wait_for(answer.sentence_over.wait(), MAY_FINISH)
-            if self._now is answer and answer.asked and len(self._said) > answer.said and not self._once:
+            outdated = answer.outdated and not (answer.text or answer.calls or answer.released)
+            news = outdated or len(self._said) > answer.said
+            if self._now is answer and answer.asked and news and not self._once:
                 self._stop(JOINED)
 
         if self._joining:
@@ -2061,7 +2082,7 @@ class Conversation:
             try:
                 prompt = self._prompt(answer) + wrong_call
                 self._covered = away and self._asked and not self._once
-                answer.asked = True
+                answer.asked, answer.outdated = True, False
                 self._let_go()
                 if self.options.duplex and self._due and not self._once:  # all of it is in this prompt
                     self._due = self._asked = False
